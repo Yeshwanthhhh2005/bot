@@ -1,12 +1,23 @@
-import { Switch, Route } from "wouter";
+import { useEffect } from "react";
+import { Switch, Route, useLocation } from "wouter";
+import { ThemeProvider } from "next-themes";
 import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import NotFound from "@/pages/not-found";
 
+function RedirectToWidget() {
+  const [, setLocation] = useLocation();
+  useEffect(() => {
+    setLocation("/app/widget");
+  }, [setLocation]);
+  return null;
+}
+
 // Pages
 import Landing from "@/pages/landing";
+import Pricing from "@/pages/pricing";
 import Login from "@/pages/auth/login";
 import Signup from "@/pages/auth/signup";
 
@@ -18,11 +29,13 @@ import Analytics from "@/pages/dashboard/analytics";
 import Performance from "@/pages/dashboard/performance";
 import Customization from "@/pages/dashboard/customization";
 import Settings from "@/pages/dashboard/settings";
+import DashboardPricing from "@/pages/dashboard/pricing";
 
 function Router() {
   return (
     <Switch>
       <Route path="/" component={Landing} />
+      <Route path="/pricing" component={Pricing} />
       <Route path="/login" component={Login} />
       <Route path="/signup" component={Signup} />
       
@@ -36,8 +49,8 @@ function Router() {
             <Route path="/app/performance" component={Performance} />
             <Route path="/app/customization" component={Customization} />
             <Route path="/app/settings" component={Settings} />
-            
-            {/* Default redirect to widget */}
+            <Route path="/app/pricing" component={DashboardPricing} />
+            <Route path="/app" component={RedirectToWidget} />
             <Route component={EmbedWidget} />
           </Switch>
         </DashboardLayout>
@@ -50,12 +63,14 @@ function Router() {
 
 function App() {
   return (
-    <QueryClientProvider client={queryClient}>
-      <TooltipProvider>
-        <Toaster />
-        <Router />
-      </TooltipProvider>
-    </QueryClientProvider>
+    <ThemeProvider attribute="class" defaultTheme="dark" storageKey="botgpt-theme" enableSystem={false}>
+      <QueryClientProvider client={queryClient}>
+        <TooltipProvider>
+          <Toaster />
+          <Router />
+        </TooltipProvider>
+      </QueryClientProvider>
+    </ThemeProvider>
   );
 }
 

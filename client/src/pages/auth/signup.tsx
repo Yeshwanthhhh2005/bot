@@ -4,17 +4,21 @@ import { Bot, ArrowRight, Github } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { ThemeToggle } from "@/components/theme-toggle";
 
 export default function Signup() {
   const [, setLocation] = useLocation();
 
   const handleSignup = (e: React.FormEvent) => {
     e.preventDefault();
-    setLocation("/app"); // Mock login redirect
+    setLocation("/app/widget"); // Mock login redirect
   };
 
   return (
     <div className="min-h-screen bg-background flex flex-col justify-center py-12 sm:px-6 lg:px-8 relative overflow-hidden">
+      <div className="fixed top-4 right-4 z-20">
+        <ThemeToggle />
+      </div>
       <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[800px] h-[300px] bg-primary/10 blur-[120px] rounded-full opacity-50 pointer-events-none" />
 
       <div className="sm:mx-auto sm:w-full sm:max-w-md z-10">

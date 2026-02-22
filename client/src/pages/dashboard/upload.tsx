@@ -1,14 +1,148 @@
-import { useState } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { motion, AnimatePresence } from "framer-motion";
-import { UploadCloud, FileText, CheckCircle2, Trash2, AlertCircle } from "lucide-react";
+import { UploadCloud, FileText, CheckCircle2, Trash2, AlertCircle, Loader2 } from "lucide-react";
+import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 
+const API = "/api/documents";
+const UPLOAD_URL = "/api/documents/upload";
+
+const MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024; // 50MB
+const ALLOWED_EXTENSIONS = [".pdf", ".docx", ".csv", ".txt"];
+
+function isAllowedFile(file: File): boolean {
+  const name = file.name.toLowerCase();
+  return ALLOWED_EXTENSIONS.some((ext) => name.endsWith(ext));
+}
+
+function validateFiles(files: File[]): string | null {
+  for (const f of files) {
+    if (!isAllowedFile(f)) return `"${f.name}" has an unsupported format. Use PDF, DOCX, CSV, or TXT.`;
+    if (f.size > MAX_FILE_SIZE_BYTES) return `"${f.name}" is too large. Maximum size is 50MB.`;
+  }
+  return null;
+}
+
+type DocStatus = "uploaded" | "processing" | "embedding" | "done" | "error";
+
+interface DocumentRow {
+  id: string;
+  name: string;
+  status: DocStatus;
+  created_at: string;
+  size_bytes?: number | null;
+  chunks_total?: number;
+  chunks_embedded?: number;
+}
+
+function formatSize(bytes: number | null | undefined): string {
+  if (bytes == null) return "—";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function statusLabel(
+  status: DocStatus,
+  chunksEmbedded?: number,
+  chunksTotal?: number
+): string {
+  if (status === "embedding" && chunksTotal != null && chunksTotal > 0) {
+    const n = chunksEmbedded ?? 0;
+    return `Embedding: ${n}/${chunksTotal}`;
+  }
+  switch (status) {
+    case "uploaded":
+    case "processing":
+      return "Processing…";
+    case "embedding":
+      return "Embedding…";
+    case "done":
+      return "Trained & Ready";
+    case "error":
+      return "Processing Failed";
+    default:
+      return status;
+  }
+}
+
 export default function FileUpload() {
+  const queryClient = useQueryClient();
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [isDragging, setIsDragging] = useState(false);
-  const [files, setFiles] = useState<{ name: string; size: string; status: "uploading" | "ready" | "error"; progress: number }[]>([
-    { name: "company-policies.pdf", size: "2.4 MB", status: "ready", progress: 100 },
-    { name: "pricing-faq.docx", size: "1.1 MB", status: "ready", progress: 100 }
-  ]);
+  const [validationError, setValidationError] = useState<string | null>(null);
+
+  const { data: documents = [], isLoading, isError } = useQuery<DocumentRow[]>({
+    queryKey: [API],
+    refetchInterval: (query) => {
+      const list = query.state.data as DocumentRow[] | undefined;
+      const hasProcessing = list?.some(
+        (d) =>
+          d.status === "uploaded" ||
+          d.status === "processing" ||
+          d.status === "embedding" ||
+          (typeof d.chunks_total === "number" &&
+            typeof d.chunks_embedded === "number" &&
+            d.chunks_total > 0 &&
+            d.chunks_embedded < d.chunks_total)
+      );
+      return hasProcessing ? 2000 : false;
+    },
+  });
+
+  const uploadMutation = useMutation({
+    mutationFn: async (files: File[]) => {
+      const form = new FormData();
+      files.forEach((file) => form.append("files", file));
+      const res = await fetch(UPLOAD_URL, {
+        method: "POST",
+        body: form,
+        credentials: "include",
+      });
+      if (!res.ok) {
+        const text = await res.text();
+        throw new Error(`${res.status}: ${text}`);
+      }
+      return res.json() as Promise<DocumentRow[]>;
+    },
+    onSuccess: () => {
+      setValidationError(null);
+      queryClient.invalidateQueries({ queryKey: [API] });
+    },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: async (id: string) => {
+      const res = await fetch(`${API}/${id}`, {
+        method: "DELETE",
+        credentials: "include",
+      });
+      if (!res.ok) {
+        const text = await res.text();
+        throw new Error(`${res.status}: ${text}`);
+      }
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: [API] });
+    },
+  });
+
+  const reprocessMutation = useMutation({
+    mutationFn: async (id: string) => {
+      const res = await fetch(`${API}/${id}/reprocess`, {
+        method: "POST",
+        credentials: "include",
+      });
+      if (!res.ok) {
+        const text = await res.text();
+        throw new Error(`${res.status}: ${text}`);
+      }
+      return res.json() as Promise<DocumentRow>;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: [API] });
+    },
+  });
 
   const handleDragOver = (e: React.DragEvent) => {
     e.preventDefault();
@@ -22,30 +156,35 @@ export default function FileUpload() {
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     setIsDragging(false);
-    
-    // Mock upload simulation
-    const newFile = {
-      name: e.dataTransfer.files[0]?.name || "new-document.pdf",
-      size: "1.8 MB",
-      status: "uploading" as const,
-      progress: 0
-    };
-    
-    setFiles([newFile, ...files]);
-    
-    // Simulate progress
-    let prog = 0;
-    const interval = setInterval(() => {
-      prog += 10;
-      setFiles(current => 
-        current.map(f => f.name === newFile.name 
-          ? { ...f, progress: prog, status: prog >= 100 ? "ready" : "uploading" } 
-          : f
-        )
-      );
-      if (prog >= 100) clearInterval(interval);
-    }, 300);
+    setValidationError(null);
+    const all = Array.from(e.dataTransfer.files);
+    const dropped = all.filter(isAllowedFile);
+    if (dropped.length === 0) {
+      if (all.length > 0) setValidationError("Only PDF, DOCX, CSV, and TXT files are supported.");
+      return;
+    }
+    const err = validateFiles(dropped);
+    if (err) {
+      setValidationError(err);
+      return;
+    }
+    uploadMutation.mutate(dropped);
   };
+
+  const handleSelectFiles = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const selected = e.target.files ? Array.from(e.target.files) : [];
+    e.target.value = "";
+    setValidationError(null);
+    if (selected.length === 0) return;
+    const err = validateFiles(selected);
+    if (err) {
+      setValidationError(err);
+      return;
+    }
+    uploadMutation.mutate(selected);
+  };
+
+  const openFileDialog = () => fileInputRef.current?.click();
 
   return (
     <motion.div
@@ -60,14 +199,13 @@ export default function FileUpload() {
         </p>
       </div>
 
-      {/* Upload Zone */}
-      <div 
+      <div
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
         className={`relative overflow-hidden rounded-2xl border-2 border-dashed transition-all duration-300 flex flex-col items-center justify-center p-12 text-center
-          ${isDragging 
-            ? "border-primary bg-primary/5" 
+          ${isDragging
+            ? "border-primary bg-primary/5"
             : "border-white/10 bg-white/[0.02] hover:bg-white/[0.04] hover:border-white/20"
           }`}
       >
@@ -76,22 +214,61 @@ export default function FileUpload() {
         </div>
         <h3 className="text-lg font-medium mb-1">Click or drag file to this area to upload</h3>
         <p className="text-sm text-muted-foreground mb-6 max-w-sm">
-          Support for a single or bulk upload. Strictly prohibited from uploading company data or other band files.
+          Support for a single or bulk upload. Strictly prohibited from uploading company data or other banned files.
         </p>
-        <Button variant="secondary" className="rounded-full px-6">Select Files</Button>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".pdf,.docx,.csv,.txt"
+          multiple
+          className="hidden"
+          onChange={handleSelectFiles}
+        />
+        <Button
+          variant="secondary"
+          className="rounded-full px-6"
+          onClick={openFileDialog}
+          disabled={uploadMutation.isPending}
+        >
+          {uploadMutation.isPending ? (
+            <>
+              <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+              Uploading…
+            </>
+          ) : (
+            "Select Files"
+          )}
+        </Button>
+        {(validationError || uploadMutation.isError) && (
+          <p className="mt-3 text-sm text-destructive">
+            {validationError ?? String(uploadMutation.error?.message)}
+          </p>
+        )}
         <div className="mt-4 text-xs text-muted-foreground">
           Supported formats: PDF, DOCX, CSV, TXT (Max 50MB)
         </div>
       </div>
 
-      {/* File List */}
       <div className="space-y-4">
-        <h3 className="font-medium text-lg border-b border-white/5 pb-4">Trained Documents ({files.length})</h3>
-        
+        <h3 className="font-medium text-lg border-b border-white/5 pb-4">
+          Trained Documents ({documents.length})
+        </h3>
+
+        {isLoading && (
+          <div className="flex items-center gap-2 text-muted-foreground py-8">
+            <Loader2 className="w-5 h-5 animate-spin" />
+            Loading…
+          </div>
+        )}
+        {isError && (
+          <div className="py-8 text-destructive">
+            Failed to load documents. Check the backend and try again.
+          </div>
+        )}
         <AnimatePresence>
-          {files.map((file, i) => (
-            <motion.div 
-              key={file.name + i}
+          {!isLoading && !isError && documents.map((doc) => (
+            <motion.div
+              key={doc.id}
               initial={{ opacity: 0, height: 0 }}
               animate={{ opacity: 1, height: "auto" }}
               exit={{ opacity: 0, height: 0 }}
@@ -100,41 +277,69 @@ export default function FileUpload() {
               <div className="w-10 h-10 rounded-lg bg-white/5 flex items-center justify-center shrink-0">
                 <FileText className="w-5 h-5 text-muted-foreground" />
               </div>
-              
+
               <div className="flex-1 min-w-0">
                 <div className="flex items-center justify-between mb-1">
-                  <span className="font-medium text-sm truncate">{file.name}</span>
-                  <span className="text-xs text-muted-foreground">{file.size}</span>
+                  <span className="font-medium text-sm truncate">{doc.name}</span>
+                  <span className="text-xs text-muted-foreground shrink-0 ml-2">
+                    {formatSize(doc.size_bytes)}
+                  </span>
                 </div>
-                
-                {file.status === "uploading" ? (
-                  <div className="w-full h-1.5 bg-black/40 rounded-full overflow-hidden">
-                    <div 
-                      className="h-full bg-primary transition-all duration-300" 
-                      style={{ width: `${file.progress}%` }} 
-                    />
+
+                {(doc.status === "uploaded" || doc.status === "processing") ? (
+                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    {statusLabel(doc.status)}
                   </div>
-                ) : file.status === "ready" ? (
+                ) : doc.status === "embedding" ||
+                  (typeof doc.chunks_total === "number" &&
+                    doc.chunks_total > 0 &&
+                    typeof doc.chunks_embedded === "number" &&
+                    doc.chunks_embedded < doc.chunks_total) ? (
+                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    {statusLabel(doc.status, doc.chunks_embedded, doc.chunks_total)}
+                  </div>
+                ) : doc.status === "done" ? (
                   <div className="flex items-center gap-1.5 text-xs text-green-500">
                     <CheckCircle2 className="w-3.5 h-3.5" />
-                    Trained & Ready
+                    {statusLabel(doc.status, doc.chunks_embedded, doc.chunks_total)}
                   </div>
                 ) : (
                   <div className="flex items-center gap-1.5 text-xs text-destructive">
                     <AlertCircle className="w-3.5 h-3.5" />
-                    Processing Failed
+                    {statusLabel(doc.status, doc.chunks_embedded, doc.chunks_total)}
                   </div>
                 )}
               </div>
 
-              <Button variant="ghost" size="icon" className="shrink-0 text-muted-foreground hover:text-destructive hover:bg-destructive/10" onClick={() => setFiles(files.filter(f => f !== file))}>
-                <Trash2 className="w-4 h-4" />
-              </Button>
+              <div className="flex items-center gap-1 shrink-0">
+                {doc.status === "error" && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="text-muted-foreground"
+                    onClick={() => reprocessMutation.mutate(doc.id)}
+                    disabled={reprocessMutation.isPending}
+                  >
+                    Retry
+                  </Button>
+                )}
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="text-muted-foreground hover:text-destructive hover:bg-destructive/10"
+                  onClick={() => deleteMutation.mutate(doc.id)}
+                  disabled={deleteMutation.isPending}
+                >
+                  <Trash2 className="w-4 h-4" />
+                </Button>
+              </div>
             </motion.div>
           ))}
         </AnimatePresence>
 
-        {files.length === 0 && (
+        {!isLoading && !isError && documents.length === 0 && (
           <div className="text-center py-12 text-muted-foreground">
             <div className="w-16 h-16 rounded-full bg-white/5 flex items-center justify-center mx-auto mb-4">
               <FileText className="w-6 h-6 opacity-50" />

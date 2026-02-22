@@ -1,0 +1,211 @@
+"""
+FastAPI backend for BotGPT (Phase 1: Infrastructure & MVP).
+Serves API routes and, in production, static client + SPA fallback.
+
+Phase 2+ will use FastAPI BackgroundTasks (or Celery) for file parsing and embedding.
+"""
+from __future__ import annotations
+
+import logging
+import os
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+
+from server.database import close_db, init_db
+from server.middleware.logging_middleware import LoggingMiddleware
+from server.middleware.rate_limit import RateLimitMiddleware
+from server.metrics import get_metrics
+from server.routes import analytics, documents, health, projects, query, settings_routes, widget_public
+
+# Load .env from project root when running as uvicorn server.main:app
+try:
+    from dotenv import load_dotenv
+    load_dotenv(Path(__file__).resolve().parent.parent / ".env")
+except ImportError:
+    pass
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Startup: init DB pool and schema. Shutdown: close pool."""
+    try:
+        await init_db()
+        logger.info("Database pool and schema ready")
+    except Exception as e:
+        logger.exception("Database init failed: %s", e)
+        # Allow app to start without DB so /health and /status work; /api/health and /api/projects return 503
+        logger.warning("Running without database; set DATABASE_URL to connect to Postgres.")
+    try:
+        yield
+    finally:
+        await close_db()
+        logger.info("Database pool closed")
+
+
+app = FastAPI(
+    title="BotGPT API",
+    version="1.0.0",
+    description="RAG-powered chatbot backend: upload docs, embed, query with GPT-4o.",
+    lifespan=lifespan,
+)
+
+# CORS: dashboard (Vite) and widget on customer sites; set CORS_ORIGINS=* for any-origin widget
+def _cors_config():
+    from server.config import get_settings
+    s = get_settings()
+    raw = (getattr(s, "cors_origins", "") or "").strip()
+    if raw == "*":
+        return ["*"], False  # any origin for widget; credentials forbidden with *
+    base = [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:5000",
+        "http://127.0.0.1:5000",
+    ]
+    extra = [x.strip() for x in raw.split(",") if x.strip()]
+    return base + extra, True
+
+_origins, _credentials = _cors_config()
+
+# Phase 7: rate limit /api/query and /api/chat (per-IP, 429 when exceeded)
+def _rate_limit_rpm() -> int:
+    from server.config import get_settings
+    return getattr(get_settings(), "rate_limit_queries_per_minute", 60) or 60
+
+app.add_middleware(
+    RateLimitMiddleware,
+    requests_per_minute=_rate_limit_rpm(),
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_origins,
+    allow_credentials=_credentials,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Phase 7: structured request logging + Prometheus metrics (outermost so all responses logged)
+app.add_middleware(LoggingMiddleware)
+
+
+def _project_root() -> Path:
+    return Path(__file__).resolve().parent.parent
+
+
+# ----- Phase 7: Prometheus /metrics -----
+
+@app.get("/metrics")
+def metrics():
+    """Phase 7: Prometheus metrics (request count, latency). Scrape this endpoint for monitoring."""
+    body, content_type = get_metrics()
+    from fastapi.responses import Response
+    return Response(content=body, media_type=content_type)
+
+# ----- Routers -----
+
+app.include_router(health.router)
+app.include_router(projects.router)
+app.include_router(documents.router)
+app.include_router(query.router)
+app.include_router(widget_public.router)
+app.include_router(analytics.router)
+app.include_router(settings_routes.router)
+
+
+# ----- Phase 5: Widget (embed script + preview page) -----
+
+_widget_js_path = _project_root() / "server" / "static" / "widget.js"
+
+
+@app.get("/widget.js")
+def serve_widget_js():
+    """Serve the embeddable chat widget script (Phase 5)."""
+    if not _widget_js_path.exists():
+        return JSONResponse({"error": "Widget not found"}, status_code=404)
+    return FileResponse(str(_widget_js_path), media_type="application/javascript")
+
+
+@app.get("/widget-preview")
+def widget_preview(project_id: str = ""):
+    """Phase 5: Test Chat — minimal HTML that loads the widget (for dashboard iframe)."""
+    from fastapi.responses import HTMLResponse
+    pid = (project_id or "").strip() or "00000000-0000-0000-0000-000000000001"
+    # Use request base URL in production; for same-origin iframe, script and API share origin
+    html = f"""<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Chat Preview</title></head>
+<body>
+<script src="/widget.js" data-project-id="{pid}" data-api-base=""></script>
+</body></html>"""
+    return HTMLResponse(html)
+
+
+# ----- Dashboard: serve SPA (production) -----
+
+_dist_public = _project_root() / "dist" / "public"
+_serve_static = os.getenv("SERVE_STATIC", "1") != "0"
+
+if _dist_public.exists() and _serve_static:
+    _assets_dir = _dist_public / "assets"
+    if _assets_dir.exists():
+        app.mount("/assets", StaticFiles(directory=str(_assets_dir)), name="assets")
+
+
+@app.get("/")
+def index_html():
+    """Serve the SPA index (dashboard)."""
+    index = _dist_public / "index.html"
+    if not index.exists():
+        return JSONResponse(
+            {
+                "error": "Client not built",
+                "hint": "Run npm run build or start frontend with npm run dev:client",
+            },
+            status_code=503,
+        )
+    return FileResponse(str(index), media_type="text/html")
+
+
+@app.get("/dashboard")
+def dashboard_redirect():
+    """Serve dashboard app: redirect to SPA root."""
+    return RedirectResponse(url="/", status_code=302)
+
+
+@app.get("/{full_path:path}")
+def spa_fallback(full_path: str):
+    """
+    SPA fallback: unknown paths serve index.html for client-side routing.
+    """
+    if full_path.startswith("api/"):
+        return JSONResponse({"detail": "Not Found"}, status_code=404)
+    candidate = _dist_public / full_path
+    if candidate.is_file():
+        return FileResponse(str(candidate))
+    index = _dist_public / "index.html"
+    if index.exists():
+        return FileResponse(str(index), media_type="text/html")
+    return JSONResponse(
+        {"error": "Client not built", "hint": "Run npm run build"},
+        status_code=503,
+    )
+
+
+if __name__ == "__main__":
+    import uvicorn
+    from server.config import get_settings
+    s = get_settings()
+    uvicorn.run(
+        "server.main:app",
+        host=s.host,
+        port=s.port,
+        reload=(s.environment == "development"),
+    )

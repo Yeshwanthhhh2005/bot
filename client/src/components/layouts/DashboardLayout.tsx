@@ -6,12 +6,14 @@ import {
   BarChart, 
   Zap, 
   Palette, 
+  CreditCard,
   Settings as SettingsIcon,
   LogOut,
   Menu
 } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
 
 const NAV_ITEMS = [
@@ -20,6 +22,7 @@ const NAV_ITEMS = [
   { name: "Query Analytics", href: "/app/analytics", icon: BarChart },
   { name: "Performance", href: "/app/performance", icon: Zap },
   { name: "Customization", href: "/app/customization", icon: Palette },
+  { name: "Pricing", href: "/app/pricing", icon: CreditCard },
   { name: "Settings", href: "/app/settings", icon: SettingsIcon },
 ];
 
@@ -38,7 +41,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
       <nav className="flex-1 px-3 space-y-1">
         {NAV_ITEMS.map((item) => {
-          const isActive = location === item.href;
+          const isActive =
+            location === item.href ||
+            (item.href === "/app/widget" && (location === "/app" || location === "/app/"));
           return (
             <Link key={item.name} href={item.href}>
               <div 
@@ -57,11 +62,17 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         })}
       </nav>
 
-      <div className="p-4 mt-auto border-t border-white/5">
-        <div className="flex items-center gap-3 px-3 py-3 rounded-lg hover:bg-white/5 cursor-pointer text-muted-foreground hover:text-destructive transition-colors">
-          <LogOut className="w-5 h-5" />
-          <span className="text-sm font-medium">Log out</span>
+      <div className="p-4 mt-auto border-t border-white/5 space-y-1">
+        <div className="flex items-center justify-between px-3 py-2">
+          <span className="text-xs text-muted-foreground">Theme</span>
+          <ThemeToggle />
         </div>
+        <Link href="/">
+          <div className="flex items-center gap-3 px-3 py-3 rounded-lg hover:bg-white/5 cursor-pointer text-muted-foreground hover:text-destructive transition-colors">
+            <LogOut className="w-5 h-5" />
+            <span className="text-sm font-medium">Log out</span>
+          </div>
+        </Link>
       </div>
     </div>
   );
@@ -81,17 +92,19 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           </div>
           <span className="font-semibold tracking-tight text-lg">botGPT</span>
         </div>
-        
-        <Sheet open={isMobileOpen} onOpenChange={setIsMobileOpen}>
-          <SheetTrigger asChild>
-            <Button variant="ghost" size="icon">
-              <Menu className="w-5 h-5" />
-            </Button>
-          </SheetTrigger>
-          <SheetContent side="left" className="p-0 w-64 bg-card border-r-white/10">
-            <NavContent />
-          </SheetContent>
-        </Sheet>
+        <div className="flex items-center gap-2">
+          <ThemeToggle />
+          <Sheet open={isMobileOpen} onOpenChange={setIsMobileOpen}>
+            <SheetTrigger asChild>
+              <Button variant="ghost" size="icon">
+                <Menu className="w-5 h-5" />
+              </Button>
+            </SheetTrigger>
+            <SheetContent side="left" className="p-0 w-64 bg-card border-r-white/10">
+              <NavContent />
+            </SheetContent>
+          </Sheet>
+        </div>
       </div>
 
       {/* Main Content Area */}
