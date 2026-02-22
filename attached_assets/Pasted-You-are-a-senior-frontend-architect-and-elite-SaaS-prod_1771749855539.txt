@@ -1,0 +1,456 @@
+You are a senior frontend architect and elite SaaS product designer.
+
+Design and develop a production-ready, ultra-premium frontend UI for a SaaS platform called botGPT.
+
+botGPT is an AI chatbot automation platform where users upload FAQ files and generate an embeddable chatbot widget for their website.
+
+The UI must feel:
+
+Modern
+
+Premium
+
+Minimal
+
+Lightning fast
+
+Enterprise-grade
+
+Extremely clean
+
+Beautiful micro-interactions
+
+Top-tier UX like Stripe, Linear, or Notion
+
+⚙️ TECH STACK
+
+React (Vite)
+
+TailwindCSS
+
+Framer Motion (for animations)
+
+ShadCN UI (for components)
+
+Lucide icons
+
+Fully responsive (mobile + desktop)
+
+Dark mode default (with light mode toggle)
+
+Use:
+
+Glassmorphism
+
+Soft shadows
+
+Smooth transitions
+
+Subtle gradients
+
+Rounded-2xl components
+
+Clean typography hierarchy
+
+Proper spacing system (8px grid)
+
+Performance must be optimized:
+
+Lazy loading where possible
+
+Clean component separation
+
+No unnecessary re-renders
+
+Minimal bundle weight
+
+🌍 PUBLIC WEBSITE PAGES
+1️⃣ Hero Section
+
+Design a powerful landing hero:
+
+Big bold headline:
+“Upload Your FAQs. Get a 24/7 AI Support Agent.”
+
+Subtext:
+Short, powerful value-driven explanation.
+
+CTA buttons:
+
+“Get Started”
+
+“View Demo”
+
+Animated chatbot preview on the right side:
+
+Floating chat bubble
+
+Smooth typing animation
+
+AI response animation
+
+Pulsing online indicator
+
+Subtle background gradient animation
+
+Glass card UI effect
+
+2️⃣ Features Section
+
+Grid layout with animated reveal on scroll:
+
+File Upload Automation
+
+Smart RAG AI Engine
+
+Customizable Chat Widget
+
+Real-time Query Analytics
+
+Embed Anywhere with JS Snippet
+
+Each feature card:
+
+Icon
+
+Short description
+
+Hover elevation animation
+
+3️⃣ How It Works Section
+
+Step-based UI timeline:
+
+Upload File
+
+AI Trains Automatically
+
+Copy JS Snippet
+
+Chatbot Goes Live
+
+Add animated arrows and micro transitions.
+
+4️⃣ FAQ Section
+
+Accordion-based animated FAQs.
+
+Smooth expand/collapse animation.
+Clean UI.
+
+5️⃣ Auth Pages
+
+Design:
+
+Login
+
+Sign Up
+
+Forgot Password
+
+Must look:
+
+Clean
+
+Centered card layout
+
+Glass background
+
+Social login placeholders
+
+Proper validation UI states
+
+Loading animation on submit
+
+🧠 DASHBOARD UI (After Login)
+
+This is the most important part.
+
+Layout:
+
+Fixed Sidebar (left)
+
+Top Navbar
+
+Main Content Area
+
+Responsive collapse for mobile
+
+Sidebar items:
+
+Embedded Widget
+
+File Upload
+
+Query Analytics
+
+Performance
+
+Chatbot Customization
+
+Settings
+
+Sidebar must include:
+
+Logo
+
+Active state highlight
+
+Smooth hover animation
+
+Collapsible mode
+
+📂 1️⃣ FILE UPLOAD PAGE
+
+Design:
+
+Drag and drop upload zone
+
+Supports PDF, DOCX, CSV
+
+Animated upload progress bar
+
+File list with:
+
+File name
+
+Status
+
+Delete button
+
+Embedding status indicator
+
+Add:
+
+Empty state illustration
+
+Success animation on upload
+
+💬 2️⃣ EMBEDDED WIDGET PAGE
+
+Show:
+
+Auto-generated JS snippet box
+
+Copy button with animation
+
+Live chatbot preview panel
+
+Custom domain preview
+
+UI must feel like:
+
+Stripe API docs
+
+Clean code block styling
+
+📊 3️⃣ QUERY ANALYTICS PAGE
+
+Design clean analytics cards:
+
+Total queries
+
+Response accuracy
+
+Avg response time
+
+Active users
+
+Include:
+
+Interactive line graph
+
+Query trends chart
+
+Clean tooltips
+
+Charts must look modern and minimal.
+
+⚡ 4️⃣ PERFORMANCE PAGE
+
+Show:
+
+Token usage
+
+Monthly limits
+
+API usage
+
+System health indicator
+
+Include:
+
+Progress bars
+
+Radial performance indicators
+
+Smooth animated counters
+
+🎨 5️⃣ CHATBOT CUSTOMIZATION PAGE
+
+This must be beautiful.
+
+Allow customization of:
+
+Primary color
+
+Chat bubble style
+
+Border radius
+
+Chat header text
+
+Welcome message
+
+Avatar selection
+
+Include:
+
+Real-time chatbot preview panel
+
+Live style update animation
+
+Smooth transitions
+
+Chatbot animation:
+
+Typing dots
+
+AI message fade-in
+
+Smooth bubble entrance animation
+
+Make this feel magical.
+
+⚙️ 6️⃣ SETTINGS PAGE
+
+Include:
+
+Account info
+
+API key section
+
+Password change
+
+Billing placeholder
+
+Danger zone (Delete account)
+
+Clean section separation.
+Clear hierarchy.
+
+🎯 UX REQUIREMENTS
+
+Skeleton loaders
+
+Toast notifications
+
+Success animations
+
+Error states
+
+Clean empty states
+
+Proper spacing and hierarchy
+
+Micro interactions everywhere
+
+No clutter
+
+Zero amateur design feel
+
+🎨 DESIGN FEEL REFERENCE
+
+UI quality should feel like:
+
+Linear
+
+Stripe Dashboard
+
+Vercel
+
+Notion
+
+Not generic bootstrap template.
+
+🧩 COMPONENT ARCHITECTURE
+
+Use modular structure:
+
+components/
+
+layouts/
+
+pages/
+
+ui/
+
+hooks/
+
+utils/
+
+Reusable components only.
+Clean separation.
+Maintainable codebase.
+
+🚀 FINAL EXPECTATION
+
+This must look like:
+
+A $10M funded SaaS startup frontend.
+
+Not a student project.
+Not generic.
+Not basic.
+
+Premium.
+Smooth.
+Fast.
+Scalable.
+Enterprise-ready.
+
+If any UI decision is unclear, choose the most minimal, elegant, and modern approach.
+
+Focus heavily on:
+
+Spacing
+
+Typography
+
+Motion
+
+Visual hierarchy
+
+Interaction quality
+
+Deliver pixel-perfect frontend code.
+
+Done.
+
+Now listen carefully, founder.
+
+This prompt will give you a beautiful UI.
+
+But the real power?
+
+Speed + clarity + onboarding simplicity.
+
+You’re not just designing pages.
+You’re designing a money machine interface.
+
+If you want next, I can give you:
+
+A conversion-optimized landing copy version
+
+A design system guide
+
+Or a full UX flow map before coding
+
+Your move.
+
+Now give the prompt only for the pricing page. 
+
+Ohhh yes. Pricing page is where money is made or lost. This isn’t just a layout — this is psychology + positioning + conversion strategy.
+
+Here’s your master prompt only for the Pricing Page UI 👇
+(You can paste this directly into Cursor / v0 / Lovable.)
