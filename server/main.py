@@ -42,7 +42,7 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.exception("Database init failed: %s", e)
         # Allow app to start without DB so /health and /status work; /api/health and /api/projects return 503
-        logger.warning("Running without database; set DATABASE_URL to connect to Postgres.")
+        logger.warning("Running without database; set DATABASE_URL (e.g. Neon connection string) to connect.")
     try:
         yield
     finally:

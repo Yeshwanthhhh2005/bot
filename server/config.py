@@ -19,8 +19,11 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    # Database (Neon Postgres or any Postgres with pgvector)
-    database_url: str = "postgresql://localhost:5432/botgpt"
+    # Database: Neon Postgres (required). Set DATABASE_URL in .env to your Neon connection string.
+    # Get it from https://console.neon.tech → your project → Connect (use pooled connection).
+    database_url: str = ""
+    database_pool_min_size: int = 1
+    database_pool_max_size: int = 10
 
     # Server
     host: str = "127.0.0.1"

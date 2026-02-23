@@ -31,31 +31,16 @@ interface AnalyticsData {
   avg_response_time_ms: number | null;
 }
 
-const SAMPLE_DATA: AnalyticsData = {
-  queries_by_day: [
-    { date: "2025-01-01", count: 40 },
-    { date: "2025-01-02", count: 55 },
-    { date: "2025-01-03", count: 38 },
-    { date: "2025-01-04", count: 62 },
-    { date: "2025-01-05", count: 71 },
-    { date: "2025-01-06", count: 48 },
-    { date: "2025-01-07", count: 80 },
-  ],
-  top_questions: [
-    { question: "How do I reset my password?", count: 12 },
-    { question: "What are your pricing plans?", count: 8 },
-    { question: "How do I contact support?", count: 5 },
-    { question: "Where is my invoice?", count: 4 },
-    { question: "How do I cancel?", count: 3 },
-  ],
-  total_queries: 394,
-  avg_response_time_ms: 820,
+const emptyData: AnalyticsData = {
+  queries_by_day: [],
+  top_questions: [],
+  total_queries: 0,
+  avg_response_time_ms: null,
 };
 
 export default function Analytics() {
   const [range, setRange] = useState<DateRange>("30");
   const [data, setData] = useState<AnalyticsData | null>(null);
-  const [live, setLive] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -80,12 +65,10 @@ export default function Analytics() {
       .then((raw: AnalyticsData) => {
         if (cancelled) return;
         setData(raw);
-        setLive(true);
       })
       .catch((e) => {
         if (cancelled) return;
-        setData(SAMPLE_DATA);
-        setLive(false);
+        setData(null);
         setError(e instanceof Error ? e.message : "Failed to load");
       })
       .finally(() => {
@@ -96,7 +79,7 @@ export default function Analytics() {
     };
   }, [range]);
 
-  const display = data || SAMPLE_DATA;
+  const display = data ?? emptyData;
   const chartData = display.queries_by_day.map((r) => ({
     name: formatDayLabel(r.date),
     queries: r.count,
@@ -123,10 +106,10 @@ export default function Analytics() {
           {error && (
             <span className="text-xs text-amber-500 flex items-center gap-1">
               <AlertCircle className="w-3.5 h-3.5" />
-              Using sample data
+              {error}
             </span>
           )}
-          {live && !loading && (
+          {!loading && !error && data && (
             <span className="text-xs text-green-500/90 bg-green-500/10 px-2 py-1 rounded">
               Live Data
             </span>
@@ -143,6 +126,13 @@ export default function Analytics() {
         </div>
       </div>
 
+      {error && (
+        <div className="flex items-center gap-2 text-amber-500 bg-amber-500/10 rounded-lg px-4 py-3">
+          <AlertCircle className="w-4 h-4 flex-shrink-0" />
+          <span>Could not load analytics. Make sure the backend and database are running.</span>
+        </div>
+      )}
+
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="glass-card p-6 rounded-2xl border-white/5 relative overflow-hidden hover:border-white/10 transition-colors">
           <div className="w-10 h-10 rounded-xl bg-white/5 flex items-center justify-center mb-4">
@@ -150,7 +140,7 @@ export default function Analytics() {
           </div>
           <h4 className="text-muted-foreground text-sm mb-1">Total Queries</h4>
           <div className="text-3xl font-semibold tracking-tight">
-            {total.toLocaleString()}
+            {loading ? "—" : total.toLocaleString()}
           </div>
         </div>
         <div className="glass-card p-6 rounded-2xl border-white/5 relative overflow-hidden hover:border-white/10 transition-colors">
@@ -158,7 +148,7 @@ export default function Analytics() {
             <Clock className="w-5 h-5 text-muted-foreground" />
           </div>
           <h4 className="text-muted-foreground text-sm mb-1">Avg. Response Time</h4>
-          <div className="text-3xl font-semibold tracking-tight">{avgSec}s</div>
+          <div className="text-3xl font-semibold tracking-tight">{loading ? "—" : `${avgSec}s`}</div>
         </div>
       </div>
 

@@ -6,7 +6,7 @@ RAG-powered chatbot platform: upload FAQ/docs, embed into a vector DB, answer qu
 
 - **Frontend:** React (Vite) + TypeScript in `client/`
 - **Backend:** Python FastAPI in `server/`
-- **Database:** PostgreSQL (Neon recommended) with [pgvector](https://github.com/pgvector/pgvector) extension
+- **Database:** [Neon](https://neon.tech) Postgres (serverless, includes [pgvector](https://github.com/pgvector/pgvector))
 
 ---
 
@@ -15,15 +15,17 @@ RAG-powered chatbot platform: upload FAQ/docs, embed into a vector DB, answer qu
 ### Requirements
 
 - Python 3.10+
-- PostgreSQL with pgvector (e.g. [Neon](https://neon.tech) or local Postgres with `CREATE EXTENSION vector;`)
+- **Neon** Postgres (recommended; free tier, pgvector included) or any Postgres with pgvector
 
 ### Setup
 
-1. Copy env and set your database URL:
+1. **Neon database** (recommended):
    ```bash
    cp .env.example .env
-   # Edit .env: set DATABASE_URL (e.g. from Neon dashboard)
+   # Edit .env: set DATABASE_URL from Neon Console → Connect → copy connection string (use pooled)
    ```
+   See **[docs/NEON_SETUP.md](docs/NEON_SETUP.md)** for step-by-step Neon setup.
+2. Or use a local Postgres with pgvector: set `DATABASE_URL` and run `CREATE EXTENSION vector;` in the DB.
 
 2. Install dependencies and run the server:
    ```bash
@@ -74,9 +76,9 @@ RAG-powered chatbot platform: upload FAQ/docs, embed into a vector DB, answer qu
 - **Logging & observability:** Every request is logged (method, path, status, duration_ms). **Prometheus:** `GET /metrics` exposes `botgpt_http_requests_total`, `botgpt_http_request_duration_seconds`, and RAG-specific counters/histograms. Scrape this endpoint for Grafana or cloud monitoring.
 - **Security:** Filenames are sanitized; input is validated; OpenAI API key is server-side only. Auth is out of scope but the design allows adding it later.
 
-### Database
+### Database (Neon)
 
-On first start, the backend creates the extension and tables: `projects` (Phase 5: `widget_config`; Phase 6: `chatbot_config` JSONB), `documents` (with `stored_filename` for Phase 2), `chunks`, `embeddings`, `queries`, `users`. A default project is inserted.
+The app is configured for **Neon** Postgres. Set `DATABASE_URL` in `.env` to your Neon connection string (pooled recommended). On first start the backend creates the pgvector extension and tables: `projects`, `documents`, `chunks`, `embeddings`, `queries`, `users`, and a default project. See [docs/NEON_SETUP.md](docs/NEON_SETUP.md) for details.
 
 ### Tests (Phase 2)
 
@@ -104,7 +106,7 @@ Dashboard **Knowledge Base** (File Upload) uses the real API: list documents, up
 
 ## Production checklist
 
-- **Database:** Set `DATABASE_URL` in production; ensure pgvector extension is enabled (Neon has it).
+- **Database:** Set `DATABASE_URL` to your Neon connection string (pooled); Neon has pgvector enabled by default.
 - **CORS:** Set `CORS_ORIGINS` in `.env` to a comma-separated list of allowed origins (e.g. your dashboard and widget host). Defaults include localhost only.
 - **Uploads:** Files are stored under `uploads/` (configurable via `UPLOADS_DIR`). Ensure the app has write access; consider moving to object storage (S3) for scale.
 - **Request size:** Upload limit is 50MB per file and 20 files per request (configurable). Put a reverse proxy (e.g. nginx) in front with a matching or larger client body limit if needed.

@@ -26,7 +26,7 @@ def health_simple() -> dict[str, str]:
 @router.get("/api/health")
 async def health_detailed() -> JSONResponse:
     """
-    Detailed health: ok, timestamp, and database status.
+    Detailed health: ok, timestamp, and database status (Neon or any Postgres).
     Returns 503 if DB is unreachable (e.g. for readiness probes).
     """
     db_ok = await check_db()

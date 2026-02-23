@@ -5,6 +5,7 @@ POST /api/query and POST /api/chat; returns { answer, sources }; logs to queries
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
 from uuid import UUID
@@ -177,18 +178,19 @@ async def query(req: QueryIn) -> QueryOut:
 
 
 async def _log_query(pool, project_id: UUID, question: str, answer: str, sources: list[str], response_time_ms: int) -> None:
-    """Insert into queries table for analytics."""
+    """Insert into queries table for analytics. sources stored as JSONB (pass JSON string for asyncpg)."""
     try:
+        sources_json = json.dumps(sources) if sources is not None else "[]"
         async with pool.acquire() as conn:
             await conn.execute(
                 """
                 INSERT INTO queries (project_id, question, answer, sources, response_time_ms)
-                VALUES ($1, $2, $3, $4, $5)
+                VALUES ($1, $2, $3, $4::jsonb, $5)
                 """,
                 project_id,
                 question,
                 answer,
-                sources,
+                sources_json,
                 response_time_ms,
             )
     except Exception as e:

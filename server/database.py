@@ -1,11 +1,13 @@
 """
 Database connection pool and lifecycle.
-Uses asyncpg with pgvector for Neon Postgres.
+Uses asyncpg with pgvector for Neon Postgres (or any Postgres with pgvector).
+Neon: use pooled connection string from dashboard; SSL is enabled automatically.
 Phase 7: optional HNSW index on chunks.embedding for fast similarity search.
 """
 from __future__ import annotations
 
 import logging
+import ssl
 
 import asyncpg
 from pgvector.asyncpg import register_vector
@@ -16,6 +18,12 @@ logger = logging.getLogger(__name__)
 
 # Global pool; set during lifespan, used by routes
 _pool: asyncpg.Pool | None = None
+
+
+def _is_neon_or_ssl_required(database_url: str) -> bool:
+    """True if URL is Neon or explicitly requires SSL (Neon requires SSL)."""
+    url_lower = (database_url or "").lower()
+    return "neon.tech" in url_lower or "sslmode=require" in url_lower
 
 
 async def get_pool() -> asyncpg.Pool:
@@ -30,24 +38,49 @@ async def _init_connection(conn: asyncpg.Connection) -> None:
     await register_vector(conn)
 
 
-async def init_db() -> asyncpg.Pool:
+async def init_db() -> asyncpg.Pool | None:
     """
     Create connection pool and run schema migrations.
     Call once at startup (e.g. in FastAPI lifespan).
+    Neon: use DATABASE_URL from Neon Console (pooled connection recommended); SSL enabled automatically.
     """
     global _pool
     settings = get_settings()
+    database_url = (settings.database_url or "").strip()
+    if not database_url:
+        logger.warning(
+            "DATABASE_URL is not set. Set it in .env to your Neon connection string (https://console.neon.tech)."
+        )
+        return None  # App will run but DB routes return 503
+
+    min_size = getattr(settings, "database_pool_min_size", 1) or 1
+    max_size = getattr(settings, "database_pool_max_size", 10) or 10
+
+    # Neon (and any sslmode=require) requires SSL; asyncpg needs explicit ssl for some hosts
+    ssl_ctx = None
+    if _is_neon_or_ssl_required(database_url):
+        ssl_ctx = ssl.create_default_context()
+        logger.info("Database SSL enabled (Neon or sslmode=require)")
+
+    # Create extension before pool so that pool init (register_vector) can see the vector type
+    conn_one = await asyncpg.connect(database_url, ssl=ssl_ctx)
+    try:
+        await conn_one.execute("CREATE EXTENSION IF NOT EXISTS vector")
+    finally:
+        await conn_one.close()
+
     _pool = await asyncpg.create_pool(
-        settings.database_url,
-        min_size=1,
-        max_size=10,
+        database_url,
+        min_size=min_size,
+        max_size=max_size,
         command_timeout=60,
         init=_init_connection,
+        ssl=ssl_ctx,
     )
     async with _pool.acquire() as conn:
-        await conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
         await _run_schema(conn)
         await _ensure_hnsw_index(conn)
+    logger.info("Database pool ready (Neon Postgres + pgvector)")
     return _pool
 
 
@@ -62,20 +95,60 @@ async def _ensure_hnsw_index(conn: asyncpg.Connection) -> None:
         logger.warning("HNSW index not created (pgvector 0.5+ required): %s", e)
 
 
+def _split_sql_statements(sql: str) -> list[str]:
+    """
+    Split SQL into statements, respecting $$ ... $$ blocks (DO $$ ... $$ stays one statement).
+    Neon and standard Postgres; avoids breaking DO blocks that contain semicolons.
+    """
+    statements: list[str] = []
+    current: list[str] = []
+    i = 0
+    in_dollar = False
+    n = len(sql)
+    while i < n:
+        if not in_dollar:
+            if i < n - 1 and sql[i : i + 2] == "$$":
+                in_dollar = True
+                current.append("$$")
+                i += 2
+                continue
+            if sql[i] == ";":
+                stmt = "".join(current).strip()
+                if stmt and not stmt.startswith("--"):
+                    statements.append(stmt)
+                current = []
+                i += 1
+                continue
+            if sql[i] == "-" and i < n - 1 and sql[i + 1] == "-":
+                while i < n and sql[i] != "\n":
+                    i += 1
+                continue
+        else:
+            end = sql.find("$$", i)
+            if end == -1:
+                current.append(sql[i:])
+                break
+            current.append(sql[i : end + 2])
+            i = end + 2
+            in_dollar = False
+            continue
+        current.append(sql[i])
+        i += 1
+    stmt = "".join(current).strip()
+    if stmt and not stmt.startswith("--"):
+        statements.append(stmt)
+    return statements
+
+
 async def _run_schema(conn: asyncpg.Connection) -> None:
-    """Execute schema SQL to create tables if they do not exist. Runs one statement at a time."""
+    """Execute schema SQL for Neon (and any Postgres with pgvector). Handles DO $$ blocks correctly."""
     from pathlib import Path
 
     schema_path = Path(__file__).resolve().parent / "schema.sql"
     if not schema_path.exists():
         return
     sql = schema_path.read_text(encoding="utf-8")
-    # Strip comments and split by semicolon; execute each non-empty statement
-    statements = [
-        s.strip()
-        for s in sql.split(";")
-        if s.strip() and not s.strip().startswith("--")
-    ]
+    statements = _split_sql_statements(sql)
     for stmt in statements:
         if stmt:
             await conn.execute(stmt)

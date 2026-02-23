@@ -1,5 +1,6 @@
--- BotGPT Phase 1: Initial schema (Neon Postgres + pgvector)
--- Run once per database. Extension vector is created in database.py.
+-- BotGPT schema for Neon (neondb) / Postgres with pgvector
+-- Compatible with Neon serverless Postgres. Extension vector is created in database.py on first connect.
+-- Run automatically on app startup; idempotent (IF NOT EXISTS, ON CONFLICT DO NOTHING).
 
 -- Projects: tenant/workspace scope for documents and chatbot config
 CREATE TABLE IF NOT EXISTS projects (
@@ -93,7 +94,7 @@ DO $$ BEGIN
 EXCEPTION WHEN duplicate_column THEN NULL;
 END $$;
 
--- Ensure at least one project exists for MVP (Phase 1 mock data)
+-- Default project for Neon / single-tenant MVP (required by app and widget)
 INSERT INTO projects (id, name)
 VALUES ('00000000-0000-0000-0000-000000000001'::UUID, 'Default Project')
 ON CONFLICT (id) DO NOTHING;
