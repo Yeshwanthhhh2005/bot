@@ -5,14 +5,16 @@ GET /api/analytics/performance?project_id= → avg/p95 response time, total quer
 """
 from __future__ import annotations
 
+import logging
 from datetime import date, timedelta
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Request, HTTPException, Query
 from pydantic import BaseModel
 
 from server.database import get_pool
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/analytics", tags=["analytics"])
 
 DEFAULT_PROJECT_ID = UUID("00000000-0000-0000-0000-000000000001")
@@ -45,6 +47,7 @@ class PerformanceOut(BaseModel):
 
 @router.get("/queries", response_model=AnalyticsQueriesOut)
 async def get_analytics_queries(
+    request: Request,
     start: date | None = Query(default=None, description="Start date (YYYY-MM-DD)"),
     end: date | None = Query(default=None, description="End date (YYYY-MM-DD)"),
     project_id: UUID | None = Query(default=None),
@@ -57,6 +60,8 @@ async def get_analytics_queries(
     except RuntimeError:
         raise HTTPException(503, detail="Database not available")
     pid = project_id or DEFAULT_PROJECT_ID
+    request_id = getattr(request.state, "correlation_id", "") or ""
+    logger.info("analytics queries project_id=%s request_id=%s", pid, request_id)
     end_d = end or date.today()
     start_d = start or (end_d - timedelta(days=30))
     if start_d > end_d:
@@ -118,6 +123,7 @@ async def get_analytics_queries(
 
 @router.get("/performance", response_model=PerformanceOut)
 async def get_analytics_performance(
+    request: Request,
     project_id: UUID | None = Query(default=None),
     days: int = Query(default=30, ge=1, le=365),
 ) -> PerformanceOut:
@@ -129,6 +135,8 @@ async def get_analytics_performance(
     except RuntimeError:
         raise HTTPException(503, detail="Database not available")
     pid = project_id or DEFAULT_PROJECT_ID
+    request_id = getattr(request.state, "correlation_id", "") or ""
+    logger.info("analytics performance project_id=%s request_id=%s", pid, request_id)
     end_d = date.today()
     start_d = end_d - timedelta(days=days)
 

@@ -29,6 +29,12 @@ DO $$ BEGIN
 EXCEPTION WHEN duplicate_column THEN NULL;
 END $$;
 
+-- Error granularity: optional message when status is 'error' (e.g. parse failed vs embedding failed)
+DO $$ BEGIN
+    ALTER TABLE documents ADD COLUMN error_message TEXT;
+EXCEPTION WHEN duplicate_column THEN NULL;
+END $$;
+
 -- Chunks: text segments from parsed documents (Phase 3: embedding vector for semantic search)
 CREATE TABLE IF NOT EXISTS chunks (
     id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -51,7 +57,8 @@ ALTER TABLE documents DROP CONSTRAINT IF EXISTS documents_status_check;
 ALTER TABLE documents ADD CONSTRAINT documents_status_check
     CHECK (status IN ('uploaded', 'processing', 'embedding', 'done', 'error'));
 
--- Embeddings: vector storage per chunk (Phase 3 adds VECTOR column; placeholder for Phase 1)
+-- Legacy: embeddings table is unused; vector storage is in chunks.embedding.
+-- Kept for backward compatibility; can be dropped in a future migration.
 CREATE TABLE IF NOT EXISTS embeddings (
     id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     chunk_id    UUID NOT NULL REFERENCES chunks(id) ON DELETE CASCADE,
@@ -59,6 +66,7 @@ CREATE TABLE IF NOT EXISTS embeddings (
 );
 
 CREATE INDEX IF NOT EXISTS idx_embeddings_chunk_id ON embeddings(chunk_id);
+COMMENT ON TABLE embeddings IS 'Legacy unused - vectors stored in chunks.embedding';
 
 -- Queries: log of user questions and answers for analytics
 CREATE TABLE IF NOT EXISTS queries (

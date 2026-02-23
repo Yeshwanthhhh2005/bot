@@ -33,6 +33,7 @@ interface DocumentRow {
   size_bytes?: number | null;
   chunks_total?: number;
   chunks_embedded?: number;
+  error_message?: string | null;
 }
 
 function formatSize(bytes: number | null | undefined): string {
@@ -45,7 +46,8 @@ function formatSize(bytes: number | null | undefined): string {
 function statusLabel(
   status: DocStatus,
   chunksEmbedded?: number,
-  chunksTotal?: number
+  chunksTotal?: number,
+  errorMessage?: string | null
 ): string {
   if (status === "embedding" && chunksTotal != null && chunksTotal > 0) {
     const n = chunksEmbedded ?? 0;
@@ -60,7 +62,7 @@ function statusLabel(
     case "done":
       return "Trained & Ready";
     case "error":
-      return "Processing Failed";
+      return errorMessage && errorMessage.trim() ? errorMessage.trim() : "Processing Failed";
     default:
       return status;
   }
@@ -72,10 +74,25 @@ export default function FileUpload() {
   const [isDragging, setIsDragging] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
 
-  const { data: documents = [], isLoading, isError } = useQuery<DocumentRow[]>({
-    queryKey: [API],
+  const [page, setPage] = useState(0);
+  const limit = 50;
+  const { data, isLoading, isError } = useQuery<{
+    items: DocumentRow[];
+    total: number;
+    limit: number;
+    offset: number;
+  }>({
+    queryKey: [API, page, limit],
+    queryFn: async () => {
+      const res = await fetch(`${API}?limit=${limit}&offset=${page * limit}`, { credentials: "include" });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ detail: res.statusText }));
+        throw new Error(typeof err.detail === "string" ? err.detail : JSON.stringify(err.detail));
+      }
+      return res.json();
+    },
     refetchInterval: (query) => {
-      const list = query.state.data as DocumentRow[] | undefined;
+      const list = (query.state.data as { items?: DocumentRow[] } | undefined)?.items;
       const hasProcessing = list?.some(
         (d) =>
           d.status === "uploaded" ||
@@ -89,6 +106,9 @@ export default function FileUpload() {
       return hasProcessing ? 2000 : false;
     },
   });
+  const documents = data?.items ?? [];
+  const total = data?.total ?? 0;
+  const totalPages = Math.ceil(total / limit) || 1;
 
   const uploadMutation = useMutation({
     mutationFn: async (files: File[]) => {
@@ -100,8 +120,8 @@ export default function FileUpload() {
         credentials: "include",
       });
       if (!res.ok) {
-        const text = await res.text();
-        throw new Error(`${res.status}: ${text}`);
+        const message = await parseApiError(res);
+        throw new Error(message);
       }
       return res.json() as Promise<DocumentRow[]>;
     },
@@ -110,6 +130,23 @@ export default function FileUpload() {
       queryClient.invalidateQueries({ queryKey: [API] });
     },
   });
+  const parseApiError = async (res: Response): Promise<string> => {
+    if (res.status === 429) {
+      const retryAfter = res.headers.get("Retry-After");
+      return retryAfter
+        ? `Too many requests. Please try again in ${retryAfter} seconds.`
+        : "Too many requests. Please try again in a minute.";
+    }
+    try {
+      const err = await res.json();
+      const detail = err?.detail;
+      if (typeof detail === "string") return detail;
+      if (Array.isArray(detail)) return detail.map((e: { msg?: string }) => e?.msg ?? "").filter(Boolean).join(". ") || res.statusText;
+      return err?.message || res.statusText || "Request failed";
+    } catch {
+      return res.statusText || "Request failed";
+    }
+  };
 
   const deleteMutation = useMutation({
     mutationFn: async (id: string) => {
@@ -118,8 +155,8 @@ export default function FileUpload() {
         credentials: "include",
       });
       if (!res.ok) {
-        const text = await res.text();
-        throw new Error(`${res.status}: ${text}`);
+        const message = await parseApiError(res);
+        throw new Error(message);
       }
     },
     onSuccess: () => {
@@ -134,8 +171,8 @@ export default function FileUpload() {
         credentials: "include",
       });
       if (!res.ok) {
-        const text = await res.text();
-        throw new Error(`${res.status}: ${text}`);
+        const message = await parseApiError(res);
+        throw new Error(message);
       }
       return res.json() as Promise<DocumentRow>;
     },
@@ -298,17 +335,17 @@ export default function FileUpload() {
                     doc.chunks_embedded < doc.chunks_total) ? (
                   <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    {statusLabel(doc.status, doc.chunks_embedded, doc.chunks_total)}
+                    {statusLabel(doc.status, doc.chunks_embedded, doc.chunks_total, doc.error_message)}
                   </div>
                 ) : doc.status === "done" ? (
                   <div className="flex items-center gap-1.5 text-xs text-green-500">
                     <CheckCircle2 className="w-3.5 h-3.5" />
-                    {statusLabel(doc.status, doc.chunks_embedded, doc.chunks_total)}
+                    {statusLabel(doc.status, doc.chunks_embedded, doc.chunks_total, doc.error_message)}
                   </div>
                 ) : (
                   <div className="flex items-center gap-1.5 text-xs text-destructive">
                     <AlertCircle className="w-3.5 h-3.5" />
-                    {statusLabel(doc.status, doc.chunks_embedded, doc.chunks_total)}
+                    {statusLabel(doc.status, doc.chunks_embedded, doc.chunks_total, doc.error_message)}
                   </div>
                 )}
               </div>
@@ -345,6 +382,32 @@ export default function FileUpload() {
               <FileText className="w-6 h-6 opacity-50" />
             </div>
             <p>No documents uploaded yet.</p>
+          </div>
+        )}
+
+        {totalPages > 1 && (
+          <div className="flex items-center justify-between pt-4 border-t border-white/5">
+            <p className="text-sm text-muted-foreground">
+              Showing {page * limit + 1}–{Math.min((page + 1) * limit, total)} of {total}
+            </p>
+            <div className="flex gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setPage((p) => Math.max(0, p - 1))}
+                disabled={page === 0 || isLoading}
+              >
+                Previous
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
+                disabled={page >= totalPages - 1 || isLoading}
+              >
+                Next
+              </Button>
+            </div>
           </div>
         )}
       </div>

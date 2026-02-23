@@ -199,6 +199,7 @@
           } catch (_) {}
           if (!res.ok) {
             var detail = (data && data.detail) ? (typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail)) : res.statusText || "Request failed";
+            if (data && data.request_id) detail += " (Ref: " + data.request_id + ")";
             throw new Error(detail);
           }
           return data || {};

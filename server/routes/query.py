@@ -10,7 +10,7 @@ import logging
 import time
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Request, HTTPException
 from pydantic import BaseModel, Field
 
 from pgvector import Vector
@@ -89,14 +89,35 @@ def _call_gpt4o(messages: list[dict], model: str) -> str:
 
 @router.post("/api/query", response_model=QueryOut)
 @router.post("/api/chat", response_model=QueryOut)
-async def query(req: QueryIn) -> QueryOut:
+async def query(request: Request, req: QueryIn) -> QueryOut:
     """
     RAG query: embed question, retrieve top-K chunks, generate answer with GPT-4o.
     Returns { answer, sources }. Logs to queries table for analytics.
     """
     t0 = time.monotonic()
-    settings = get_settings()
     project_id = req.project_id or DEFAULT_PROJECT_ID
+    request_id = getattr(request.state, "correlation_id", "") or ""
+    logger.info("query start project_id=%s request_id=%s question_len=%s", project_id, request_id, len(req.question or ""))
+    try:
+        return await _query_impl(request, req, t0, request_id, project_id)
+    except HTTPException:
+        raise
+    except Exception as e:
+        from server.config import get_settings
+        logger.exception(
+            "query unhandled error project_id=%s request_id=%s error=%s",
+            project_id,
+            request_id,
+            e,
+        )
+        detail = "Query service temporarily unavailable. Please try again. If this persists, contact support with request_id: " + (request_id or "none")
+        if get_settings().environment == "development":
+            detail += " [Dev: " + type(e).__name__ + ": " + str(e) + "]"
+        raise HTTPException(status_code=503, detail=detail)
+
+
+async def _query_impl(request: Request, req: QueryIn, t0: float, request_id: str, project_id: UUID) -> QueryOut:
+    settings = get_settings()
     top_k = getattr(settings, "rag_top_k", 5) or 5
     system_prompt = getattr(settings, "rag_system_prompt", "") or ""
     fallback = getattr(settings, "rag_fallback_answer", "") or ""
@@ -107,13 +128,23 @@ async def query(req: QueryIn) -> QueryOut:
     except RuntimeError:
         raise HTTPException(503, detail="Database not available")
 
-    # Phase 6: override from project chatbot_config if present
-    async with pool.acquire() as conn:
-        proj_row = await conn.fetchrow(
-            "SELECT chatbot_config FROM projects WHERE id = $1",
+    # Phase 6: override from project chatbot_config if present (proj_row can be None if project missing)
+    proj_row = None
+    try:
+        async with pool.acquire() as conn:
+            proj_row = await conn.fetchrow(
+                "SELECT chatbot_config FROM projects WHERE id = $1",
+                project_id,
+            )
+    except Exception as e:
+        logger.warning(
+            "Project config fetch failed (using defaults) project_id=%s request_id=%s: %s",
             project_id,
+            request_id,
+            e,
+            exc_info=True,
         )
-    if proj_row and proj_row.get("chatbot_config"):
+    if proj_row is not None and proj_row.get("chatbot_config"):
         cfg = proj_row["chatbot_config"] or {}
         if cfg.get("fallback_answer"):
             fallback = cfg["fallback_answer"]
@@ -131,7 +162,7 @@ async def query(req: QueryIn) -> QueryOut:
         query_vectors = get_embeddings_batch([req.question.strip()])
         query_embedding = query_vectors[0] if query_vectors else None
     except Exception as e:
-        logger.exception("Query embedding failed: %s", e)
+        logger.exception("Query embedding failed project_id=%s request_id=%s: %s", project_id, request_id, e)
         raise HTTPException(503, detail="Embedding service unavailable")
 
     if not query_embedding:
@@ -143,7 +174,7 @@ async def query(req: QueryIn) -> QueryOut:
     try:
         chunks = await _retrieve_chunks_async(project_id, query_embedding, top_k)
     except Exception as e:
-        logger.exception("Retrieval failed: %s", e)
+        logger.exception("Retrieval failed project_id=%s request_id=%s: %s", project_id, request_id, e)
         elapsed_ms = int((time.monotonic() - t0) * 1000)
         await _log_query(pool, project_id, req.question, fallback, [], elapsed_ms)
         return QueryOut(answer=fallback, sources=[])
@@ -168,12 +199,18 @@ async def query(req: QueryIn) -> QueryOut:
     try:
         answer = await asyncio.to_thread(_call_gpt4o, messages, chat_model)
     except Exception as e:
-        logger.exception("GPT-4o call failed: %s", e)
+        logger.exception("GPT-4o call failed project_id=%s request_id=%s: %s", project_id, request_id, e)
         answer = fallback
 
     elapsed_ms = int((time.monotonic() - t0) * 1000)
     await _log_query(pool, project_id, req.question, answer, sources, elapsed_ms)
-
+    logger.info(
+        "query done project_id=%s request_id=%s elapsed_ms=%s sources_count=%s",
+        project_id,
+        request_id,
+        elapsed_ms,
+        len(sources),
+    )
     return QueryOut(answer=answer, sources=sources)
 
 

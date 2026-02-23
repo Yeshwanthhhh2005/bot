@@ -54,13 +54,21 @@ def _sanitize_filename(name: str) -> str:
     return base
 
 
-async def _set_status(pool, doc_id: UUID, status: str) -> None:
+async def _set_status(pool, doc_id: UUID, status: str, error_message: str | None = None) -> None:
     async with pool.acquire() as conn:
-        await conn.execute(
-            "UPDATE documents SET status = $1, updated_at = now() WHERE id = $2",
-            status,
-            doc_id,
-        )
+        if error_message is not None:
+            await conn.execute(
+                "UPDATE documents SET status = $1, updated_at = now(), error_message = $2 WHERE id = $3",
+                status,
+                error_message[:500] if len(error_message) > 500 else error_message,
+                doc_id,
+            )
+        else:
+            await conn.execute(
+                "UPDATE documents SET status = $1, updated_at = now(), error_message = NULL WHERE id = $2",
+                status,
+                doc_id,
+            )
 
 
 async def _process_document_task(doc_id: UUID) -> None:
@@ -73,36 +81,42 @@ async def _process_document_task(doc_id: UUID) -> None:
     upload_root = _upload_root()
     doc_dir = upload_root / str(doc_id)
     if not doc_dir.exists():
-        await _set_status(pool, doc_id, "error")
+        await _set_status(pool, doc_id, "error", "File not found")
         return
     try:
         doc_dir_resolved = doc_dir.resolve()
         upload_root_resolved = upload_root.resolve()
     except OSError:
-        await _set_status(pool, doc_id, "error")
+        await _set_status(pool, doc_id, "error", "File access error")
         return
     files = [f for f in doc_dir.iterdir() if f.is_file()]
     if not files:
-        await _set_status(pool, doc_id, "error")
+        await _set_status(pool, doc_id, "error", "File not found")
         return
     path = files[0]
     try:
         path_resolved = path.resolve()
         if os.path.commonpath([str(path_resolved), str(upload_root_resolved)]) != str(upload_root_resolved):
-            await _set_status(pool, doc_id, "error")
+            await _set_status(pool, doc_id, "error", "Invalid path")
             return
     except (OSError, ValueError):
-        await _set_status(pool, doc_id, "error")
+        await _set_status(pool, doc_id, "error", "File access error")
         return
     suffix = path.suffix.lower()
     if suffix not in ALLOWED_EXTENSIONS:
-        await _set_status(pool, doc_id, "error")
+        await _set_status(pool, doc_id, "error", "Unsupported format")
         return
     try:
         text = parse_document(path, suffix)
     except Exception as e:
-        logger.exception("parse_document failed for %s: %s", doc_id, e)
-        await _set_status(pool, doc_id, "error")
+        logger.exception(
+            "parse_document failed doc_id=%s path=%s error=%s",
+            doc_id,
+            path,
+            e,
+            extra={"doc_id": str(doc_id)},
+        )
+        await _set_status(pool, doc_id, "error", "Parse failed")
         return
     chunks = chunk_text(text)
     async with pool.acquire() as conn:
@@ -153,13 +167,15 @@ async def _embed_document_task(doc_id: UUID) -> None:
             batch = rows[i : i + batch_size]
             texts = [r["text"] for r in batch]
             vectors = get_embeddings_batch(texts)
+            # Single transaction per batch for performance and consistency
             async with pool.acquire() as conn:
-                for row, vec in zip(batch, vectors):
-                    await conn.execute(
-                        "UPDATE chunks SET embedding = $1 WHERE id = $2",
-                        vec,
-                        row["id"],
-                    )
+                async with conn.transaction():
+                    for row, vec in zip(batch, vectors):
+                        await conn.execute(
+                            "UPDATE chunks SET embedding = $1 WHERE id = $2",
+                            vec,
+                            row["id"],
+                        )
         async with pool.acquire() as conn:
             await conn.execute(
                 "UPDATE documents SET status = $1, updated_at = now() WHERE id = $2",
@@ -170,7 +186,7 @@ async def _embed_document_task(doc_id: UUID) -> None:
         logger.info("embed_document done: doc_id=%s chunks=%s elapsed=%.2fs", doc_id, len(rows), elapsed)
     except Exception as e:
         logger.exception("embed_document failed for %s: %s", doc_id, e)
-        await _set_status(pool, doc_id, "error")
+        await _set_status(pool, doc_id, "error", "Embedding failed")
 
 
 class DocumentOut(BaseModel):
@@ -181,6 +197,7 @@ class DocumentOut(BaseModel):
     size_bytes: int | None = None
     chunks_total: int = 0
     chunks_embedded: int = 0
+    error_message: str | None = None
 
 
 @router.post("/upload", response_model=list[DocumentOut])
@@ -213,15 +230,15 @@ async def upload_documents(
     except RuntimeError:
         raise HTTPException(503, detail="Database not available")
 
+    # Chunk size for streaming write (avoid loading entire file into memory)
+    STREAM_CHUNK_SIZE = 1024 * 1024  # 1 MiB
+
     result: list[DocumentOut] = []
     for uf in files:
         filename = uf.filename or "document"
         ext = Path(filename).suffix.lower()
         if ext not in allowed:
             raise HTTPException(400, detail=f"File type not allowed: {ext}")
-        content = await uf.read()
-        if len(content) > max_bytes:
-            raise HTTPException(400, detail=f"File too large: {filename} (max {settings.upload_max_size_mb}MB)")
         safe_name = _sanitize_filename(filename)
         async with pool.acquire() as conn:
             row = await conn.fetchrow(
@@ -236,7 +253,32 @@ async def upload_documents(
         doc_dir = upload_root / str(doc_id)
         doc_dir.mkdir(parents=True, exist_ok=True)
         out_path = doc_dir / safe_name
-        out_path.write_bytes(content)
+        try:
+            total_read = 0
+            with open(out_path, "wb") as f:
+                while True:
+                    chunk = await uf.read(STREAM_CHUNK_SIZE)
+                    if not chunk:
+                        break
+                    total_read += len(chunk)
+                    if total_read > max_bytes:
+                        f.close()
+                        shutil.rmtree(doc_dir, ignore_errors=True)
+                        async with pool.acquire() as conn:
+                            await conn.execute("DELETE FROM documents WHERE id = $1", doc_id)
+                        raise HTTPException(
+                            400,
+                            detail=f"File too large: {filename} (max {settings.upload_max_size_mb}MB)",
+                        )
+                    f.write(chunk)
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.exception("Upload write failed for doc_id=%s: %s", doc_id, e)
+            shutil.rmtree(doc_dir, ignore_errors=True)
+            async with pool.acquire() as conn:
+                await conn.execute("DELETE FROM documents WHERE id = $1", doc_id)
+            raise HTTPException(500, detail="File upload failed. Please try again.")
         background_tasks.add_task(_process_document_task, doc_id)
         result.append(
             DocumentOut(
@@ -244,7 +286,7 @@ async def upload_documents(
                 name=filename,
                 status="processing",
                 created_at=created_at.isoformat() if hasattr(created_at, "isoformat") else str(created_at),
-                size_bytes=len(content),
+                size_bytes=total_read,
                 chunks_total=0,
                 chunks_embedded=0,
             )
@@ -252,57 +294,82 @@ async def upload_documents(
     return result
 
 
-@router.get("", response_model=list[DocumentOut])
-async def list_documents(project_id: UUID | None = None) -> list[DocumentOut]:
-    """List documents for a project (default project if omitted). Phase 3: includes chunks_total/chunks_embedded."""
-    pid = project_id or DEFAULT_PROJECT_ID
+class DocumentListOut(BaseModel):
+    """Paginated list response."""
+
+    items: list[DocumentOut]
+    total: int
+    limit: int
+    offset: int
+
+
+@router.get("", response_model=DocumentListOut)
+async def list_documents(
+    project_id: UUID | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> DocumentListOut:
+    """List documents for a project with pagination. Default project if omitted. Phase 3: includes chunks_total/chunks_embedded."""
+    if limit < 1 or limit > 200:
+        limit = 50
+    if offset < 0:
+        offset = 0
     try:
         pool = await get_pool()
     except RuntimeError:
         raise HTTPException(503, detail="Database not available")
+    pid = project_id or DEFAULT_PROJECT_ID
     upload_root = _upload_root()
     async with pool.acquire() as conn:
-        rows = await conn.fetch(
-            "SELECT id, filename, status, created_at FROM documents WHERE project_id = $1 ORDER BY created_at DESC",
+        total_row = await conn.fetchrow(
+            "SELECT count(*) AS n FROM documents WHERE project_id = $1",
             pid,
         )
-    if not rows:
-        return []
-    async with pool.acquire() as conn:
-        chunk_counts = await conn.fetch(
-            """
-            SELECT document_id,
-                   count(*) AS total,
-                   count(embedding) AS embedded
-            FROM chunks
-            WHERE document_id = ANY($1::uuid[])
-            GROUP BY document_id
-            """,
-            [r["id"] for r in rows],
+        total = int(total_row["n"]) if total_row else 0
+        rows = await conn.fetch(
+            """SELECT id, filename, status, created_at, error_message FROM documents
+               WHERE project_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3""",
+            pid,
+            limit,
+            offset,
         )
-    count_by_doc = {(r["document_id"]): (r["total"], r["embedded"]) for r in chunk_counts}
-    out = []
-    for r in rows:
-        doc_dir = upload_root / str(r["id"])
-        size_bytes = None
-        if doc_dir.exists():
-            for f in doc_dir.iterdir():
-                if f.is_file():
-                    size_bytes = f.stat().st_size
-                    break
-        total, embedded = count_by_doc.get(r["id"], (0, 0))
-        out.append(
-            DocumentOut(
-                id=r["id"],
-                name=r["filename"],
-                status=r["status"],
-                created_at=r["created_at"].isoformat() if hasattr(r["created_at"], "isoformat") else str(r["created_at"]),
-                size_bytes=size_bytes,
-                chunks_total=total,
-                chunks_embedded=embedded,
+    out: list[DocumentOut] = []
+    if rows:
+        async with pool.acquire() as conn:
+            chunk_counts = await conn.fetch(
+                """
+                SELECT document_id,
+                       count(*) AS total,
+                       count(embedding) AS embedded
+                FROM chunks
+                WHERE document_id = ANY($1::uuid[])
+                GROUP BY document_id
+                """,
+                [r["id"] for r in rows],
             )
-        )
-    return out
+        count_by_doc = {(r["document_id"]): (r["total"], r["embedded"]) for r in chunk_counts}
+        for r in rows:
+            doc_dir = upload_root / str(r["id"])
+            size_bytes = None
+            if doc_dir.exists():
+                for f in doc_dir.iterdir():
+                    if f.is_file():
+                        size_bytes = f.stat().st_size
+                        break
+            chunk_total, embedded = count_by_doc.get(r["id"], (0, 0))
+            out.append(
+                DocumentOut(
+                    id=r["id"],
+                    name=r["filename"],
+                    status=r["status"],
+                    created_at=r["created_at"].isoformat() if hasattr(r["created_at"], "isoformat") else str(r["created_at"]),
+                    size_bytes=size_bytes,
+                    chunks_total=chunk_total,
+                    chunks_embedded=embedded,
+                    error_message=r.get("error_message"),
+                )
+            )
+    return DocumentListOut(items=out, total=total, limit=limit, offset=offset)
 
 
 @router.delete("/{document_id}", status_code=204, response_class=Response)
@@ -335,12 +402,12 @@ async def reprocess_document(document_id: UUID, background_tasks: BackgroundTask
         raise HTTPException(404, detail="Document or file not found")
     async with pool.acquire() as conn:
         await conn.execute(
-            "UPDATE documents SET status = $1, updated_at = now() WHERE id = $2",
+            "UPDATE documents SET status = $1, updated_at = now(), error_message = NULL WHERE id = $2",
             "processing",
             document_id,
         )
         row = await conn.fetchrow(
-            "SELECT id, filename, status, created_at FROM documents WHERE id = $1",
+            "SELECT id, filename, status, created_at, error_message FROM documents WHERE id = $1",
             document_id,
         )
     if not row:
@@ -354,4 +421,5 @@ async def reprocess_document(document_id: UUID, background_tasks: BackgroundTask
         size_bytes=None,
         chunks_total=0,
         chunks_embedded=0,
+        error_message=row.get("error_message"),
     )

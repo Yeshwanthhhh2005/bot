@@ -33,7 +33,8 @@ class Settings(BaseSettings):
     # Optional: serve built frontend from this server
     serve_static: bool = True
 
-    # CORS: comma-separated extra origins (e.g. https://yourdomain.com for production)
+    # CORS: comma-separated extra origins (e.g. https://yourdomain.com for production).
+    # In production, set this explicitly; avoid "*" or empty for public APIs.
     cors_origins: str = ""
 
     # Phase 2: file uploads (directory under project root)

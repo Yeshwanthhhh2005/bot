@@ -11,10 +11,11 @@ import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from server.database import close_db, init_db
 from server.middleware.logging_middleware import LoggingMiddleware
@@ -57,11 +58,55 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+
+def _get_correlation_id(request: Request | None) -> str:
+    if request is None:
+        return ""
+    return getattr(request.state, "correlation_id", "") or ""
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_exception_handler(request: Request, exc: StarletteHTTPException):
+    """Return consistent JSON for HTTP exceptions; include correlation_id for support."""
+    correlation_id = _get_correlation_id(request)
+    body = {"detail": exc.detail, "status_code": exc.status_code}
+    if correlation_id:
+        body["request_id"] = correlation_id
+    return JSONResponse(status_code=exc.status_code, content=body)
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    """Production-safe 500: no stack trace; log full error server-side; return clean message."""
+    import traceback
+    correlation_id = _get_correlation_id(request)
+    logger.exception(
+        "unhandled_exception request_id=%s path=%s error=%s traceback=%s",
+        correlation_id,
+        getattr(request.scope, "path", ""),
+        exc,
+        traceback.format_exc(),
+    )
+    # User-friendly message only; never expose internals
+    body = {
+        "detail": "An unexpected error occurred. Please try again or contact support.",
+        "status_code": 500,
+    }
+    if correlation_id:
+        body["request_id"] = correlation_id
+    return JSONResponse(status_code=500, content=body)
+
 # CORS: dashboard (Vite) and widget on customer sites; set CORS_ORIGINS=* for any-origin widget
+# In production, set CORS_ORIGINS to explicit comma-separated origins (e.g. https://app.example.com) for security.
 def _cors_config():
     from server.config import get_settings
     s = get_settings()
     raw = (getattr(s, "cors_origins", "") or "").strip()
+    if s.environment == "production" and (not raw or raw == "*"):
+        logger.warning(
+            "Production CORS: set CORS_ORIGINS to explicit origins (e.g. https://yourdomain.com). "
+            "Currently allowing default dev origins only."
+        )
     if raw == "*":
         return ["*"], False  # any origin for widget; credentials forbidden with *
     base = [
@@ -148,12 +193,21 @@ def widget_preview(project_id: str = ""):
     return HTMLResponse(html)
 
 
-# ----- Dashboard: serve SPA (production) -----
+# ----- Dashboard: serve SPA only in production -----
+# In development, the backend port is API-only; use the frontend dev server (e.g. port 5173) for the UI.
+
+def _should_serve_spa() -> bool:
+    """Serve built SPA from backend only in production (or when SERVE_STATIC=1 in production)."""
+    from server.config import get_settings
+    s = get_settings()
+    if s.environment != "production":
+        return False
+    return os.getenv("SERVE_STATIC", "1") != "0"
 
 _dist_public = _project_root() / "dist" / "public"
-_serve_static = os.getenv("SERVE_STATIC", "1") != "0"
+_serve_spa = _should_serve_spa() and _dist_public.exists()
 
-if _dist_public.exists() and _serve_static:
+if _serve_spa:
     _assets_dir = _dist_public / "assets"
     if _assets_dir.exists():
         app.mount("/assets", StaticFiles(directory=str(_assets_dir)), name="assets")
@@ -161,42 +215,47 @@ if _dist_public.exists() and _serve_static:
 
 @app.get("/")
 def index_html():
-    """Serve the SPA index (dashboard)."""
+    """In development: API-only message. In production: serve SPA index."""
+    if not _serve_spa:
+        return JSONResponse(
+            {
+                "message": "BotGPT API",
+                "docs": "/docs",
+                "health": "/health",
+                "frontend": "In development, use the frontend at http://localhost:5173",
+            },
+            status_code=200,
+        )
     index = _dist_public / "index.html"
     if not index.exists():
         return JSONResponse(
-            {
-                "error": "Client not built",
-                "hint": "Run npm run build or start frontend with npm run dev:client",
-            },
+            {"error": "Client not built", "hint": "Run npm run build"},
             status_code=503,
         )
     return FileResponse(str(index), media_type="text/html")
 
 
-@app.get("/dashboard")
-def dashboard_redirect():
-    """Serve dashboard app: redirect to SPA root."""
-    return RedirectResponse(url="/", status_code=302)
+if _serve_spa:
+    @app.get("/dashboard")
+    def dashboard_redirect():
+        """Serve dashboard app: redirect to SPA root."""
+        return RedirectResponse(url="/", status_code=302)
 
-
-@app.get("/{full_path:path}")
-def spa_fallback(full_path: str):
-    """
-    SPA fallback: unknown paths serve index.html for client-side routing.
-    """
-    if full_path.startswith("api/"):
-        return JSONResponse({"detail": "Not Found"}, status_code=404)
-    candidate = _dist_public / full_path
-    if candidate.is_file():
-        return FileResponse(str(candidate))
-    index = _dist_public / "index.html"
-    if index.exists():
-        return FileResponse(str(index), media_type="text/html")
-    return JSONResponse(
-        {"error": "Client not built", "hint": "Run npm run build"},
-        status_code=503,
-    )
+    @app.get("/{full_path:path}")
+    def spa_fallback(full_path: str):
+        """SPA fallback: unknown paths serve index.html for client-side routing."""
+        if full_path.startswith("api/"):
+            return JSONResponse({"detail": "Not Found"}, status_code=404)
+        candidate = _dist_public / full_path
+        if candidate.is_file():
+            return FileResponse(str(candidate))
+        index = _dist_public / "index.html"
+        if index.exists():
+            return FileResponse(str(index), media_type="text/html")
+        return JSONResponse(
+            {"error": "Client not built", "hint": "Run npm run build"},
+            status_code=503,
+        )
 
 
 if __name__ == "__main__":

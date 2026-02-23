@@ -69,7 +69,7 @@ async def init_db() -> asyncpg.Pool | None:
     finally:
         await conn_one.close()
 
-    _pool = await asyncpg.create_pool(
+    pool = await asyncpg.create_pool(
         database_url,
         min_size=min_size,
         max_size=max_size,
@@ -77,9 +77,15 @@ async def init_db() -> asyncpg.Pool | None:
         init=_init_connection,
         ssl=ssl_ctx,
     )
-    async with _pool.acquire() as conn:
-        await _run_schema(conn)
-        await _ensure_hnsw_index(conn)
+    try:
+        async with pool.acquire() as conn:
+            await _run_schema(conn)
+            await _ensure_hnsw_index(conn)
+    except Exception as e:
+        await pool.close()
+        logger.exception("Schema or index setup failed: %s", e)
+        raise
+    _pool = pool
     logger.info("Database pool ready (Neon Postgres + pgvector)")
     return _pool
 

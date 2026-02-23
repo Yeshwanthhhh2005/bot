@@ -44,7 +44,7 @@ RAG-powered chatbot platform: upload FAQ/docs, embed into a vector DB, answer qu
 
 **Phase 2**
 - `POST /api/documents/upload` — upload file(s) (multipart). Body: form field `files` (PDF, DOCX, CSV, TXT; max 50MB each). Returns `[{ "id", "name", "status": "processing", "created_at", "size_bytes", "chunks_total", "chunks_embedded" }]`. Parsing/chunking runs in background.
-- `GET /api/documents` — list documents (optional query: `project_id`). Returns list with `status`: `uploaded` | `processing` | `embedding` | `done` | `error`, and `chunks_total` / `chunks_embedded` for progress.
+- `GET /api/documents` — list documents with pagination (query: `project_id`, `limit` default 50, `offset` default 0). Returns `{ "items": [...], "total", "limit", "offset" }`; each item has `status`: `uploaded` | `processing` | `embedding` | `done` | `error`, and `chunks_total` / `chunks_embedded` for progress.
 - `DELETE /api/documents/{id}` — delete document and its file (204).
 - `POST /api/documents/{id}/reprocess` — re-run parsing/chunking (e.g. after fix).
 
