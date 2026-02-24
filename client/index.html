@@ -22,7 +22,7 @@
   <body>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
-    <!-- BotGPT chat widget (same project); in dev /widget.js is proxied to backend -->
+    <!-- BotGPT widget: data-project-id=default project UUID; data-api-base=API root (empty in dev = use current origin, Vite proxies /api to backend) -->
     <script src="/widget.js" data-project-id="00000000-0000-0000-0000-000000000001" data-api-base=""></script>
   </body>
 </html>

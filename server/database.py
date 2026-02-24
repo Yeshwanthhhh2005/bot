@@ -6,6 +6,7 @@ Phase 7: optional HNSW index on chunks.embedding for fast similarity search.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import ssl
 
@@ -18,6 +19,11 @@ logger = logging.getLogger(__name__)
 
 # Global pool; set during lifespan, used by routes
 _pool: asyncpg.Pool | None = None
+
+# Neon can be slow on first connect; allow 45s and retry up to 3 times
+CONNECT_TIMEOUT = 45
+INIT_DB_RETRIES = 3
+INIT_DB_RETRY_DELAY = 5
 
 
 def _is_neon_or_ssl_required(database_url: str) -> bool:
@@ -49,9 +55,16 @@ async def init_db() -> asyncpg.Pool | None:
     database_url = (settings.database_url or "").strip()
     if not database_url:
         logger.warning(
-            "DATABASE_URL is not set. Set it in .env to your Neon connection string (https://console.neon.tech)."
+            "DATABASE_URL is not set. Set it in .env (project root) to your Neon connection string (https://console.neon.tech)."
         )
         return None  # App will run but DB routes return 503
+    # Log that we're attempting connection (mask URL for security)
+    try:
+        from urllib.parse import urlparse
+        p = urlparse(database_url)
+        logger.info("Connecting to database at %s (Neon/Postgres)", p.hostname or "?")
+    except Exception:
+        pass
 
     min_size = getattr(settings, "database_pool_min_size", 1) or 1
     max_size = getattr(settings, "database_pool_max_size", 10) or 10
@@ -62,32 +75,50 @@ async def init_db() -> asyncpg.Pool | None:
         ssl_ctx = ssl.create_default_context()
         logger.info("Database SSL enabled (Neon or sslmode=require)")
 
-    # Create extension before pool so that pool init (register_vector) can see the vector type
-    conn_one = await asyncpg.connect(database_url, ssl=ssl_ctx)
-    try:
-        await conn_one.execute("CREATE EXTENSION IF NOT EXISTS vector")
-    finally:
-        await conn_one.close()
+    last_error: Exception | None = None
+    for attempt in range(1, INIT_DB_RETRIES + 1):
+        try:
+            if attempt > 1:
+                logger.info("Database connection attempt %s/%s...", attempt, INIT_DB_RETRIES)
+                await asyncio.sleep(INIT_DB_RETRY_DELAY)
+            # Create extension before pool so that pool init (register_vector) can see the vector type
+            conn_one = await asyncpg.connect(database_url, ssl=ssl_ctx, timeout=CONNECT_TIMEOUT)
+            try:
+                await conn_one.execute("CREATE EXTENSION IF NOT EXISTS vector")
+            finally:
+                await conn_one.close()
 
-    pool = await asyncpg.create_pool(
-        database_url,
-        min_size=min_size,
-        max_size=max_size,
-        command_timeout=60,
-        init=_init_connection,
-        ssl=ssl_ctx,
-    )
-    try:
-        async with pool.acquire() as conn:
-            await _run_schema(conn)
-            await _ensure_hnsw_index(conn)
-    except Exception as e:
-        await pool.close()
-        logger.exception("Schema or index setup failed: %s", e)
-        raise
-    _pool = pool
-    logger.info("Database pool ready (Neon Postgres + pgvector)")
-    return _pool
+            pool = await asyncpg.create_pool(
+                database_url,
+                min_size=min_size,
+                max_size=max_size,
+                command_timeout=60,
+                init=_init_connection,
+                ssl=ssl_ctx,
+                timeout=CONNECT_TIMEOUT,
+            )
+            try:
+                async with (await pool.acquire()) as conn:
+                    await _run_schema(conn)
+                    await _ensure_hnsw_index(conn)
+            except Exception as e:
+                await pool.close()
+                logger.exception("Schema or index setup failed: %s", e)
+                raise
+            _pool = pool
+            logger.info("Database pool ready (Neon Postgres + pgvector)")
+            return _pool
+        except asyncio.TimeoutError as e:
+            last_error = e
+            logger.warning("Database connection attempt %s timed out after %ss: %s", attempt, CONNECT_TIMEOUT, e)
+        except Exception as e:
+            last_error = e
+            logger.warning("Database connection attempt %s failed: %s %s", attempt, type(e).__name__, e)
+
+    if last_error is not None:
+        logger.exception("Database init failed after %s attempts. Last error: %s", INIT_DB_RETRIES, last_error)
+        raise last_error
+    return None
 
 
 async def _ensure_hnsw_index(conn: asyncpg.Connection) -> None:
@@ -164,7 +195,10 @@ async def close_db() -> None:
     """Close the connection pool. Call once at shutdown."""
     global _pool
     if _pool is not None:
-        await _pool.close()
+        try:
+            await asyncio.wait_for(_pool.close(), timeout=10)
+        except asyncio.TimeoutError:
+            logger.warning("Pool close timed out after 10s")
         _pool = None
 
 
@@ -175,7 +209,7 @@ async def check_db() -> bool:
     """
     try:
         pool = await get_pool()
-        async with pool.acquire() as conn:
+        async with (await pool.acquire()) as conn:
             await conn.fetchval("SELECT 1")
         return True
     except Exception:

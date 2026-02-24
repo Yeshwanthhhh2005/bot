@@ -53,7 +53,7 @@ async def main() -> None:
         return
 
     try:
-        async with pool.acquire() as conn:
+        async with (await pool.acquire()) as conn:
             # 1. Extension
             ext = await conn.fetchval(
                 "SELECT 1 FROM pg_extension WHERE extname = 'vector'"

@@ -55,7 +55,7 @@ def _sanitize_filename(name: str) -> str:
 
 
 async def _set_status(pool, doc_id: UUID, status: str, error_message: str | None = None) -> None:
-    async with pool.acquire() as conn:
+    async with (await pool.acquire()) as conn:
         if error_message is not None:
             await conn.execute(
                 "UPDATE documents SET status = $1, updated_at = now(), error_message = $2 WHERE id = $3",
@@ -119,7 +119,7 @@ async def _process_document_task(doc_id: UUID) -> None:
         await _set_status(pool, doc_id, "error", "Parse failed")
         return
     chunks = chunk_text(text)
-    async with pool.acquire() as conn:
+    async with (await pool.acquire()) as conn:
         await conn.execute("DELETE FROM chunks WHERE document_id = $1", doc_id)
         for i, c in enumerate(chunks):
             await conn.execute(
@@ -148,13 +148,13 @@ async def _embed_document_task(doc_id: UUID) -> None:
         return
     settings = get_settings()
     batch_size = getattr(settings, "embedding_batch_size", 50) or 50
-    async with pool.acquire() as conn:
+    async with (await pool.acquire()) as conn:
         rows = await conn.fetch(
             "SELECT id, text FROM chunks WHERE document_id = $1 AND embedding IS NULL ORDER BY chunk_index",
             doc_id,
         )
     if not rows:
-        async with pool.acquire() as conn:
+        async with (await pool.acquire()) as conn:
             await conn.execute(
                 "UPDATE documents SET status = $1, updated_at = now() WHERE id = $2",
                 "done",
@@ -168,7 +168,7 @@ async def _embed_document_task(doc_id: UUID) -> None:
             texts = [r["text"] for r in batch]
             vectors = get_embeddings_batch(texts)
             # Single transaction per batch for performance and consistency
-            async with pool.acquire() as conn:
+            async with (await pool.acquire()) as conn:
                 async with conn.transaction():
                     for row, vec in zip(batch, vectors):
                         await conn.execute(
@@ -176,7 +176,7 @@ async def _embed_document_task(doc_id: UUID) -> None:
                             vec,
                             row["id"],
                         )
-        async with pool.acquire() as conn:
+        async with (await pool.acquire()) as conn:
             await conn.execute(
                 "UPDATE documents SET status = $1, updated_at = now() WHERE id = $2",
                 "done",
@@ -228,7 +228,10 @@ async def upload_documents(
     try:
         pool = await get_pool()
     except RuntimeError:
-        raise HTTPException(503, detail="Database not available")
+        raise HTTPException(
+            503,
+            detail="Database not available. Add DATABASE_URL to .env in the project root (Neon or Postgres connection string) and restart the server.",
+        )
 
     # Chunk size for streaming write (avoid loading entire file into memory)
     STREAM_CHUNK_SIZE = 1024 * 1024  # 1 MiB
@@ -240,7 +243,7 @@ async def upload_documents(
         if ext not in allowed:
             raise HTTPException(400, detail=f"File type not allowed: {ext}")
         safe_name = _sanitize_filename(filename)
-        async with pool.acquire() as conn:
+        async with (await pool.acquire()) as conn:
             row = await conn.fetchrow(
                 "INSERT INTO documents (project_id, filename, status, stored_filename) VALUES ($1, $2, $3, $4) RETURNING id, created_at",
                 pid,
@@ -264,7 +267,7 @@ async def upload_documents(
                     if total_read > max_bytes:
                         f.close()
                         shutil.rmtree(doc_dir, ignore_errors=True)
-                        async with pool.acquire() as conn:
+                        async with (await pool.acquire()) as conn:
                             await conn.execute("DELETE FROM documents WHERE id = $1", doc_id)
                         raise HTTPException(
                             400,
@@ -276,7 +279,7 @@ async def upload_documents(
         except Exception as e:
             logger.exception("Upload write failed for doc_id=%s: %s", doc_id, e)
             shutil.rmtree(doc_dir, ignore_errors=True)
-            async with pool.acquire() as conn:
+            async with (await pool.acquire()) as conn:
                 await conn.execute("DELETE FROM documents WHERE id = $1", doc_id)
             raise HTTPException(500, detail="File upload failed. Please try again.")
         background_tasks.add_task(_process_document_task, doc_id)
@@ -317,10 +320,13 @@ async def list_documents(
     try:
         pool = await get_pool()
     except RuntimeError:
-        raise HTTPException(503, detail="Database not available")
+        raise HTTPException(
+            503,
+            detail="Database not available. Add DATABASE_URL to .env in the project root (Neon or Postgres connection string) and restart the server.",
+        )
     pid = project_id or DEFAULT_PROJECT_ID
     upload_root = _upload_root()
-    async with pool.acquire() as conn:
+    async with (await pool.acquire()) as conn:
         total_row = await conn.fetchrow(
             "SELECT count(*) AS n FROM documents WHERE project_id = $1",
             pid,
@@ -335,7 +341,7 @@ async def list_documents(
         )
     out: list[DocumentOut] = []
     if rows:
-        async with pool.acquire() as conn:
+        async with (await pool.acquire()) as conn:
             chunk_counts = await conn.fetch(
                 """
                 SELECT document_id,
@@ -378,8 +384,11 @@ async def delete_document(document_id: UUID) -> Response:
     try:
         pool = await get_pool()
     except RuntimeError:
-        raise HTTPException(503, detail="Database not available")
-    async with pool.acquire() as conn:
+        raise HTTPException(
+            503,
+            detail="Database not available. Add DATABASE_URL to .env in the project root (Neon or Postgres connection string) and restart the server.",
+        )
+    async with (await pool.acquire()) as conn:
         deleted = await conn.execute("DELETE FROM documents WHERE id = $1", document_id)
     if deleted == "DELETE 0":
         raise HTTPException(404, detail="Document not found")
@@ -395,12 +404,15 @@ async def reprocess_document(document_id: UUID, background_tasks: BackgroundTask
     try:
         pool = await get_pool()
     except RuntimeError:
-        raise HTTPException(503, detail="Database not available")
+        raise HTTPException(
+            503,
+            detail="Database not available. Add DATABASE_URL to .env in the project root (Neon or Postgres connection string) and restart the server.",
+        )
     upload_root = _upload_root()
     doc_dir = upload_root / str(document_id)
     if not doc_dir.exists():
         raise HTTPException(404, detail="Document or file not found")
-    async with pool.acquire() as conn:
+    async with (await pool.acquire()) as conn:
         await conn.execute(
             "UPDATE documents SET status = $1, updated_at = now(), error_message = NULL WHERE id = $2",
             "processing",

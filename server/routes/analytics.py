@@ -67,7 +67,7 @@ async def get_analytics_queries(
     if start_d > end_d:
         start_d, end_d = end_d, start_d
 
-    async with pool.acquire() as conn:
+    async with (await pool.acquire()) as conn:
         # Queries by day (date truncate)
         rows_day = await conn.fetch(
             """
@@ -140,7 +140,7 @@ async def get_analytics_performance(
     end_d = date.today()
     start_d = end_d - timedelta(days=days)
 
-    async with pool.acquire() as conn:
+    async with (await pool.acquire()) as conn:
         row = await conn.fetchrow(
             """
             SELECT

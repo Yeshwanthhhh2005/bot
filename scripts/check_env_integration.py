@@ -33,7 +33,7 @@ async def check_db() -> tuple[bool, str]:
         pool = await init_db()
         if pool is None:
             return False, "init_db returned None"
-        async with pool.acquire() as conn:
+        async with (await pool.acquire()) as conn:
             one = await conn.fetchval("SELECT 1")
             if one != 1:
                 return False, "SELECT 1 failed"

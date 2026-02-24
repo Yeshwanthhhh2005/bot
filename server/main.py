@@ -37,6 +37,23 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Startup: init DB pool and schema. Shutdown: close pool."""
+    from server.config import get_settings
+
+    # Force fresh .env load and clear cached settings so this process always sees DATABASE_URL
+    # (avoids empty settings if get_settings() was ever called before .env was loaded)
+    _env_path = Path(__file__).resolve().parent.parent / ".env"
+    try:
+        from dotenv import load_dotenv
+        load_dotenv(_env_path, override=True)
+    except ImportError:
+        pass
+    get_settings.cache_clear()
+
+    s = get_settings()
+    if (s.database_url or "").strip():
+        logger.info("DATABASE_URL is set (Neon/Postgres); connecting...")
+    else:
+        logger.warning("DATABASE_URL is empty. Set it in .env (project root) and restart.")
     try:
         await init_db()
         logger.info("Database pool and schema ready")

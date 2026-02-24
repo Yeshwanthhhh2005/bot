@@ -36,7 +36,7 @@ async def get_widget_config_public(
         pool = await get_pool()
     except RuntimeError:
         raise HTTPException(503, detail="Service unavailable")
-    async with pool.acquire() as conn:
+    async with (await pool.acquire()) as conn:
         row = await conn.fetchrow(
             "SELECT widget_config FROM projects WHERE id = $1",
             pid,

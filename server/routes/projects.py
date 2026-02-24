@@ -57,7 +57,7 @@ async def list_projects() -> list[ProjectOut]:
         pool = await get_pool()
     except RuntimeError:
         raise HTTPException(503, detail="Database not available")
-    async with pool.acquire() as conn:
+    async with (await pool.acquire()) as conn:
         rows = await conn.fetch(
             "SELECT id, name FROM projects ORDER BY created_at ASC"
         )
@@ -71,7 +71,7 @@ async def get_widget_config(project_id: UUID) -> WidgetConfigOut:
         pool = await get_pool()
     except RuntimeError:
         raise HTTPException(503, detail="Database not available")
-    async with pool.acquire() as conn:
+    async with (await pool.acquire()) as conn:
         row = await conn.fetchrow(
             "SELECT widget_config FROM projects WHERE id = $1",
             project_id,
@@ -94,7 +94,7 @@ async def put_widget_config(project_id: UUID, body: WidgetConfigIn) -> WidgetCon
         "theme_color": body.theme_color,
         "welcome_message": body.welcome_message,
     }
-    async with pool.acquire() as conn:
+    async with (await pool.acquire()) as conn:
         await conn.execute(
             """
             UPDATE projects SET widget_config = $1::jsonb, updated_at = now()
@@ -147,7 +147,7 @@ async def get_chatbot_config(project_id: UUID) -> ChatbotConfigOut:
         pool = await get_pool()
     except RuntimeError:
         raise HTTPException(503, detail="Database not available")
-    async with pool.acquire() as conn:
+    async with (await pool.acquire()) as conn:
         row = await conn.fetchrow(
             "SELECT chatbot_config FROM projects WHERE id = $1",
             project_id,
@@ -171,7 +171,7 @@ async def put_chatbot_config(project_id: UUID, body: ChatbotConfigIn) -> Chatbot
         "personality": body.personality,
         "language": body.language,
     }
-    async with pool.acquire() as conn:
+    async with (await pool.acquire()) as conn:
         await conn.execute(
             """
             UPDATE projects SET chatbot_config = $1::jsonb, updated_at = now()

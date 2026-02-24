@@ -6,9 +6,14 @@ from __future__ import annotations
 
 def test_embedding_mock_returns_correct_shape():
     """PDF: mock zero vectors when no API key; 1536 dimensions (text-embedding-3-small)."""
+    from unittest.mock import patch
+
     from server.embedding import get_embeddings_batch, EMBEDDING_DIM
 
-    vectors = get_embeddings_batch(["hello", "world"])
+    with patch("server.embedding.get_settings") as m:
+        m.return_value.openai_api_key = ""
+        m.return_value.embedding_dimensions = EMBEDDING_DIM
+        vectors = get_embeddings_batch(["hello", "world"])
     assert len(vectors) == 2
     assert len(vectors[0]) == EMBEDDING_DIM == 1536
     assert all(x == 0.0 for x in vectors[0])

@@ -5,16 +5,28 @@ Uses pydantic-settings for validation and .env loading.
 from __future__ import annotations
 
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Load .env from project root (parent of server/) so it works regardless of cwd
+_env_path = Path(__file__).resolve().parent.parent / ".env"
+
+# Ensure .env is loaded before Settings() reads it (e.g. when uvicorn --reload runs from another cwd)
+try:
+    from dotenv import load_dotenv
+    if _env_path.exists():
+        load_dotenv(_env_path, override=False)
+except ImportError:
+    pass
 
 
 class Settings(BaseSettings):
     """BotGPT server settings. Load from env and .env file."""
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=_env_path,
         env_file_encoding="utf-8",
         extra="ignore",
     )

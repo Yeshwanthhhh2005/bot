@@ -42,7 +42,7 @@ async def _retrieve_chunks_async(project_id: UUID, query_embedding: list[float],
     pool = await get_pool()
     # pgvector: pass Vector so asyncpg encodes correctly for ORDER BY embedding <-> $2
     query_vec = Vector(query_embedding)
-    async with pool.acquire() as conn:
+    async with (await pool.acquire()) as conn:
         rows = await conn.fetch(
             """
             SELECT c.text, d.filename
@@ -131,7 +131,7 @@ async def _query_impl(request: Request, req: QueryIn, t0: float, request_id: str
     # Phase 6: override from project chatbot_config if present (proj_row can be None if project missing)
     proj_row = None
     try:
-        async with pool.acquire() as conn:
+        async with (await pool.acquire()) as conn:
             proj_row = await conn.fetchrow(
                 "SELECT chatbot_config FROM projects WHERE id = $1",
                 project_id,
@@ -218,7 +218,7 @@ async def _log_query(pool, project_id: UUID, question: str, answer: str, sources
     """Insert into queries table for analytics. sources stored as JSONB (pass JSON string for asyncpg)."""
     try:
         sources_json = json.dumps(sources) if sources is not None else "[]"
-        async with pool.acquire() as conn:
+        async with (await pool.acquire()) as conn:
             await conn.execute(
                 """
                 INSERT INTO queries (project_id, question, answer, sources, response_time_ms)
