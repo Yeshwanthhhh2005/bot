@@ -55,23 +55,23 @@ def test_projects_widget_config_contract():
     """Dashboard: GET/PUT /api/projects/{id}/widget-config."""
     from fastapi.testclient import TestClient
     from server.main import app
-    client = TestClient(app)
-    pid = "00000000-0000-0000-0000-000000000001"
-    r = client.get(f"/api/projects/{pid}/widget-config")
-    assert r.status_code in (200, 503, 404)
-    if r.status_code == 200:
-        data = r.json()
-        assert "bot_name" in data and "theme_color" in data
-    # PUT with valid body
-    r2 = client.put(
-        f"/api/projects/{pid}/widget-config",
-        json={"bot_name": "TestBot", "theme_color": "#ff0000", "welcome_message": "Hello!"},
-    )
-    assert r2.status_code in (200, 503, 404)
-    if r2.status_code == 200:
-        data = r2.json()
-        assert data.get("bot_name") == "TestBot"
-        assert data.get("theme_color") == "#ff0000"
+    with TestClient(app) as client:
+        pid = "00000000-0000-0000-0000-000000000001"
+        r = client.get(f"/api/projects/{pid}/widget-config")
+        assert r.status_code in (200, 503, 404)
+        if r.status_code == 200:
+            data = r.json()
+            assert "bot_name" in data and "theme_color" in data
+        # PUT with valid body
+        r2 = client.put(
+            f"/api/projects/{pid}/widget-config",
+            json={"bot_name": "TestBot", "theme_color": "#ff0000", "welcome_message": "Hello!"},
+        )
+        assert r2.status_code in (200, 503, 404)
+        if r2.status_code == 200:
+            data = r2.json()
+            assert data.get("bot_name") == "TestBot"
+            assert data.get("theme_color") == "#ff0000"
 
 
 def test_embed_snippet_generator():

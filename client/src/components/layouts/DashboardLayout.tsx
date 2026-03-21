@@ -1,11 +1,12 @@
 import { Link, useLocation } from "wouter";
-import { 
-  Bot, 
-  Code, 
-  UploadCloud, 
-  BarChart, 
-  Zap, 
-  Palette, 
+import {
+  Bot,
+  Code,
+  UploadCloud,
+  BarChart,
+  Zap,
+  Palette,
+  Brain,
   CreditCard,
   Settings as SettingsIcon,
   LogOut,
@@ -15,6 +16,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
+import { useAuth } from "@/hooks/useAuth";
 
 const NAV_ITEMS = [
   { name: "Embedded Widget", href: "/app/widget", icon: Code },
@@ -22,6 +24,7 @@ const NAV_ITEMS = [
   { name: "Query Analytics", href: "/app/analytics", icon: BarChart },
   { name: "Performance", href: "/app/performance", icon: Zap },
   { name: "Customization", href: "/app/customization", icon: Palette },
+  { name: "Behavior", href: "/app/behavior", icon: Brain },
   { name: "Pricing", href: "/app/pricing", icon: CreditCard },
   { name: "Settings", href: "/app/settings", icon: SettingsIcon },
 ];
@@ -29,6 +32,7 @@ const NAV_ITEMS = [
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const [location] = useLocation();
   const [isMobileOpen, setIsMobileOpen] = useState(false);
+  const { user, logout } = useAuth();
 
   const NavContent = () => (
     <div className="flex flex-col h-full">
@@ -63,16 +67,22 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       </nav>
 
       <div className="p-4 mt-auto border-t border-white/5 space-y-1">
+        {user && (
+          <div className="px-3 py-2">
+            <p className="text-xs text-muted-foreground truncate">{user.email}</p>
+          </div>
+        )}
         <div className="flex items-center justify-between px-3 py-2">
           <span className="text-xs text-muted-foreground">Theme</span>
           <ThemeToggle />
         </div>
-        <Link href="/">
-          <div className="flex items-center gap-3 px-3 py-3 rounded-lg hover:bg-white/5 cursor-pointer text-muted-foreground hover:text-destructive transition-colors">
-            <LogOut className="w-5 h-5" />
-            <span className="text-sm font-medium">Log out</span>
-          </div>
-        </Link>
+        <div
+          onClick={logout}
+          className="flex items-center gap-3 px-3 py-3 rounded-lg hover:bg-white/5 cursor-pointer text-muted-foreground hover:text-destructive transition-colors"
+        >
+          <LogOut className="w-5 h-5" />
+          <span className="text-sm font-medium">Log out</span>
+        </div>
       </div>
     </div>
   );

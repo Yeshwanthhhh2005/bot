@@ -9,15 +9,37 @@ import logging
 from datetime import date, timedelta
 from uuid import UUID
 
-from fastapi import APIRouter, Request, HTTPException, Query
+from fastapi import APIRouter, Depends, Request, HTTPException, Query
 from pydantic import BaseModel
 
+from server.auth import TokenData, get_current_user
 from server.database import get_pool
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/analytics", tags=["analytics"])
 
-DEFAULT_PROJECT_ID = UUID("00000000-0000-0000-0000-000000000001")
+
+async def _get_user_default_project(pool, user_id: UUID) -> UUID:
+    """Return the user's first project. Raises 404 if the user has no projects."""
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT id FROM projects WHERE user_id = $1 ORDER BY created_at ASC LIMIT 1",
+            user_id,
+        )
+    if not row:
+        raise HTTPException(404, detail="No project found. Please complete login to initialize your workspace.")
+    return row["id"]
+
+
+async def _verify_project_ownership(pool, project_id: UUID, user_id: UUID) -> None:
+    """Raise 404 if project_id does not belong to user_id."""
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT id FROM projects WHERE id = $1 AND user_id = $2",
+            project_id, user_id,
+        )
+    if not row:
+        raise HTTPException(404, detail="Project not found")
 
 
 class QueriesByDay(BaseModel):
@@ -51,6 +73,7 @@ async def get_analytics_queries(
     start: date | None = Query(default=None, description="Start date (YYYY-MM-DD)"),
     end: date | None = Query(default=None, description="End date (YYYY-MM-DD)"),
     project_id: UUID | None = Query(default=None),
+    current_user: TokenData = Depends(get_current_user),
 ) -> AnalyticsQueriesOut:
     """
     Phase 6: Query analytics. Returns number of queries by day, top 5 questions, total count, avg response time.
@@ -59,7 +82,11 @@ async def get_analytics_queries(
         pool = await get_pool()
     except RuntimeError:
         raise HTTPException(503, detail="Database not available")
-    pid = project_id or DEFAULT_PROJECT_ID
+    if project_id:
+        await _verify_project_ownership(pool, project_id, current_user.user_id)
+        pid = project_id
+    else:
+        pid = await _get_user_default_project(pool, current_user.user_id)
     request_id = getattr(request.state, "correlation_id", "") or ""
     logger.info("analytics queries project_id=%s request_id=%s", pid, request_id)
     end_d = end or date.today()
@@ -67,7 +94,7 @@ async def get_analytics_queries(
     if start_d > end_d:
         start_d, end_d = end_d, start_d
 
-    async with (await pool.acquire()) as conn:
+    async with pool.acquire() as conn:
         # Queries by day (date truncate)
         rows_day = await conn.fetch(
             """
@@ -88,7 +115,7 @@ async def get_analytics_queries(
             """
             SELECT question, count(*) AS c
             FROM queries
-            WHERE project_id = $1 AND created_at >= $2::date AND created_at < ($3::date + interval '1 day')
+            WHERE project_id = $1 AND date(created_at) >= $2 AND date(created_at) <= $3
             GROUP BY question
             ORDER BY c DESC
             LIMIT 5
@@ -126,6 +153,7 @@ async def get_analytics_performance(
     request: Request,
     project_id: UUID | None = Query(default=None),
     days: int = Query(default=30, ge=1, le=365),
+    current_user: TokenData = Depends(get_current_user),
 ) -> PerformanceOut:
     """
     Phase 6: Performance metrics — avg and p95 LLM response time, total queries in period.
@@ -134,13 +162,17 @@ async def get_analytics_performance(
         pool = await get_pool()
     except RuntimeError:
         raise HTTPException(503, detail="Database not available")
-    pid = project_id or DEFAULT_PROJECT_ID
+    if project_id:
+        await _verify_project_ownership(pool, project_id, current_user.user_id)
+        pid = project_id
+    else:
+        pid = await _get_user_default_project(pool, current_user.user_id)
     request_id = getattr(request.state, "correlation_id", "") or ""
     logger.info("analytics performance project_id=%s request_id=%s", pid, request_id)
     end_d = date.today()
     start_d = end_d - timedelta(days=days)
 
-    async with (await pool.acquire()) as conn:
+    async with pool.acquire() as conn:
         row = await conn.fetchrow(
             """
             SELECT

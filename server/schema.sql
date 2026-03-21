@@ -102,6 +102,43 @@ DO $$ BEGIN
 EXCEPTION WHEN duplicate_column THEN NULL;
 END $$;
 
+-- Phase 8: Auth - add email column to users for login identity
+DO $$ BEGIN
+    ALTER TABLE users ADD COLUMN email TEXT;
+EXCEPTION WHEN duplicate_column THEN NULL;
+END $$;
+-- Backfill email from username for any existing rows
+UPDATE users SET email = username WHERE email IS NULL;
+-- Make email NOT NULL once backfilled
+DO $$ BEGIN
+    ALTER TABLE users ALTER COLUMN email SET NOT NULL;
+EXCEPTION WHEN others THEN NULL;
+END $$;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email);
+
+-- Phase 8: Multi-tenancy - bind projects to users (nullable: default project has user_id = NULL)
+DO $$ BEGIN
+    ALTER TABLE projects ADD COLUMN user_id UUID REFERENCES users(id) ON DELETE CASCADE;
+EXCEPTION WHEN duplicate_column THEN NULL;
+END $$;
+CREATE INDEX IF NOT EXISTS idx_projects_user_id ON projects(user_id);
+-- Composite index speeds up ownership checks: WHERE id = $1 AND user_id = $2
+CREATE UNIQUE INDEX IF NOT EXISTS idx_projects_id_user_id ON projects(id, user_id);
+
+-- Supabase auth: make username/password optional (Supabase manages credentials)
+DO $$ BEGIN
+    ALTER TABLE users ALTER COLUMN password DROP NOT NULL;
+EXCEPTION WHEN others THEN NULL;
+END $$;
+DO $$ BEGIN
+    ALTER TABLE users ALTER COLUMN username DROP NOT NULL;
+EXCEPTION WHEN others THEN NULL;
+END $$;
+DO $$ BEGIN
+    ALTER TABLE users DROP CONSTRAINT users_username_key;
+EXCEPTION WHEN others THEN NULL;
+END $$;
+
 -- Default project for Neon / single-tenant MVP (required by app and widget)
 INSERT INTO projects (id, name)
 VALUES ('00000000-0000-0000-0000-000000000001'::UUID, 'Default Project')

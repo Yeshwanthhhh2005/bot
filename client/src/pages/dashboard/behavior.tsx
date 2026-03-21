@@ -1,0 +1,768 @@
+import { useState, useEffect } from "react";
+import { motion } from "framer-motion";
+import {
+  Save, Loader2, Smile, Briefcase, Zap, Heart,
+  AlignLeft, AlignJustify, BookOpen,
+  ShieldCheck, MessageSquareOff, Check, Globe, X,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
+import { useToast } from "@/hooks/use-toast";
+import { useAuth } from "@/hooks/useAuth";
+
+// ── Types ──────────────────────────────────────────────────────────────────────
+interface BehaviorConfig {
+  welcome_message: string;
+  greeting: string;
+  fallback_answer: string;
+  personality: string;
+  language: string;
+  response_length: string;
+  use_emojis: boolean;
+  strict_mode: boolean;
+  custom_instructions: string;
+  topics_to_avoid: string;
+}
+
+// ── Constants ─────────────────────────────────────────────────────────────────
+const PERSONALITIES = [
+  {
+    value: "friendly",
+    label: "Friendly",
+    desc: "Warm, approachable, and conversational.",
+    Icon: Smile,
+  },
+  {
+    value: "formal",
+    label: "Formal",
+    desc: "Professional, precise, and structured.",
+    Icon: Briefcase,
+  },
+  {
+    value: "concise",
+    label: "Concise",
+    desc: "Brief, direct, and to the point.",
+    Icon: Zap,
+  },
+  {
+    value: "supportive",
+    label: "Supportive",
+    desc: "Empathetic, encouraging, and patient.",
+    Icon: Heart,
+  },
+];
+
+const RESPONSE_LENGTHS = [
+  {
+    value: "short",
+    label: "Short",
+    desc: "1–2 sentences. Best for quick FAQs.",
+    Icon: AlignLeft,
+  },
+  {
+    value: "medium",
+    label: "Medium",
+    desc: "A short paragraph. Balanced detail.",
+    Icon: AlignJustify,
+  },
+  {
+    value: "detailed",
+    label: "Detailed",
+    desc: "Full explanation. Best for complex topics.",
+    Icon: BookOpen,
+  },
+];
+
+const LANGUAGES = [
+  { value: "en", label: "English" },
+  { value: "es", label: "Spanish" },
+  { value: "fr", label: "French" },
+  { value: "de", label: "German" },
+  { value: "hi", label: "Hindi" },
+  { value: "pt", label: "Portuguese" },
+  { value: "zh", label: "Chinese" },
+  { value: "ar", label: "Arabic" },
+  { value: "ja", label: "Japanese" },
+  { value: "ko", label: "Korean" },
+];
+
+// ── World language browser (grouped by region) ────────────────────────────────
+const REGION_LANGUAGES: Record<string, { value: string; label: string }[]> = {
+  India: [
+    { value: "hi", label: "Hindi" },
+    { value: "bn", label: "Bengali" },
+    { value: "te", label: "Telugu" },
+    { value: "mr", label: "Marathi" },
+    { value: "ta", label: "Tamil" },
+    { value: "ur", label: "Urdu" },
+    { value: "gu", label: "Gujarati" },
+    { value: "kn", label: "Kannada" },
+    { value: "ml", label: "Malayalam" },
+    { value: "pa", label: "Punjabi" },
+    { value: "or", label: "Odia" },
+    { value: "as", label: "Assamese" },
+    { value: "ne", label: "Nepali" },
+    { value: "si", label: "Sinhala" },
+    { value: "sa", label: "Sanskrit" },
+  ],
+  Asia: [
+    { value: "zh", label: "Chinese (Mandarin)" },
+    { value: "ja", label: "Japanese" },
+    { value: "ko", label: "Korean" },
+    { value: "th", label: "Thai" },
+    { value: "vi", label: "Vietnamese" },
+    { value: "id", label: "Indonesian" },
+    { value: "ms", label: "Malay" },
+    { value: "tl", label: "Filipino" },
+    { value: "my", label: "Burmese" },
+    { value: "km", label: "Khmer" },
+    { value: "lo", label: "Lao" },
+    { value: "mn", label: "Mongolian" },
+    { value: "kk", label: "Kazakh" },
+    { value: "uz", label: "Uzbek" },
+    { value: "tk", label: "Turkmen" },
+  ],
+  "North America": [
+    { value: "en", label: "English" },
+    { value: "es", label: "Spanish (Mexico)" },
+    { value: "fr", label: "French (Canada)" },
+    { value: "ht", label: "Haitian Creole" },
+  ],
+  "South America": [
+    { value: "es", label: "Spanish" },
+    { value: "pt", label: "Portuguese (Brazil)" },
+    { value: "qu", label: "Quechua" },
+    { value: "gn", label: "Guaraní" },
+    { value: "ay", label: "Aymara" },
+  ],
+  Europe: [
+    { value: "en", label: "English" },
+    { value: "fr", label: "French" },
+    { value: "de", label: "German" },
+    { value: "es", label: "Spanish" },
+    { value: "it", label: "Italian" },
+    { value: "pt", label: "Portuguese" },
+    { value: "ru", label: "Russian" },
+    { value: "pl", label: "Polish" },
+    { value: "nl", label: "Dutch" },
+    { value: "sv", label: "Swedish" },
+    { value: "no", label: "Norwegian" },
+    { value: "da", label: "Danish" },
+    { value: "fi", label: "Finnish" },
+    { value: "cs", label: "Czech" },
+    { value: "sk", label: "Slovak" },
+    { value: "hu", label: "Hungarian" },
+    { value: "ro", label: "Romanian" },
+    { value: "bg", label: "Bulgarian" },
+    { value: "el", label: "Greek" },
+    { value: "hr", label: "Croatian" },
+    { value: "sr", label: "Serbian" },
+    { value: "uk", label: "Ukrainian" },
+    { value: "lt", label: "Lithuanian" },
+    { value: "lv", label: "Latvian" },
+    { value: "et", label: "Estonian" },
+    { value: "sl", label: "Slovenian" },
+    { value: "is", label: "Icelandic" },
+    { value: "ga", label: "Irish" },
+    { value: "cy", label: "Welsh" },
+    { value: "eu", label: "Basque" },
+    { value: "ca", label: "Catalan" },
+    { value: "mt", label: "Maltese" },
+  ],
+  Africa: [
+    { value: "ar", label: "Arabic" },
+    { value: "sw", label: "Swahili" },
+    { value: "am", label: "Amharic" },
+    { value: "ha", label: "Hausa" },
+    { value: "yo", label: "Yoruba" },
+    { value: "ig", label: "Igbo" },
+    { value: "zu", label: "Zulu" },
+    { value: "xh", label: "Xhosa" },
+    { value: "af", label: "Afrikaans" },
+    { value: "so", label: "Somali" },
+    { value: "fr", label: "French" },
+    { value: "pt", label: "Portuguese" },
+    { value: "mg", label: "Malagasy" },
+    { value: "rw", label: "Kinyarwanda" },
+    { value: "sn", label: "Shona" },
+    { value: "st", label: "Sesotho" },
+  ],
+  "Middle East": [
+    { value: "ar", label: "Arabic" },
+    { value: "he", label: "Hebrew" },
+    { value: "fa", label: "Persian (Farsi)" },
+    { value: "tr", label: "Turkish" },
+    { value: "ku", label: "Kurdish" },
+    { value: "ps", label: "Pashto" },
+  ],
+};
+
+// Flat lookup: language code → display label (used for "Selected language:" line)
+const LANG_LABELS: Record<string, string> = Object.fromEntries(
+  [...LANGUAGES, ...Object.values(REGION_LANGUAGES).flat()].map(({ value, label }) => [value, label])
+);
+
+// ── Language modal ─────────────────────────────────────────────────────────────
+function LanguageModal({
+  current, onSelect, onClose,
+}: {
+  current: string;
+  onSelect: (value: string) => void;
+  onClose: () => void;
+}) {
+  const [region, setRegion] = useState<string | null>(null);
+  const regionNames = Object.keys(REGION_LANGUAGES);
+  const langList = region ? REGION_LANGUAGES[region] : [];
+
+  return (
+    <div
+      className="fixed inset-0 z-[9999] flex items-center justify-center p-4"
+      style={{ background: "rgba(0,0,0,0.72)", backdropFilter: "blur(6px)" }}
+      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+    >
+      <motion.div
+        initial={{ opacity: 0, scale: 0.96, y: 8 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        transition={{ duration: 0.15 }}
+        className="bg-card border border-white/10 rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden flex flex-col"
+        style={{ maxHeight: "85vh" }}
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between px-5 py-4 border-b border-white/5 flex-shrink-0">
+          <div className="flex items-center gap-2">
+            <Globe className="w-4 h-4 text-primary" />
+            <h3 className="font-semibold text-sm">Select Language</h3>
+            <span className="text-xs text-muted-foreground ml-1">— Browse by region</span>
+          </div>
+          <button
+            onClick={onClose}
+            className="w-7 h-7 rounded-lg hover:bg-white/10 flex items-center justify-center transition-colors"
+          >
+            <X size={15} />
+          </button>
+        </div>
+
+        <div className="p-5 space-y-4 overflow-y-auto flex-1">
+          {/* Region selector */}
+          <div>
+            <p className="text-xs text-muted-foreground uppercase tracking-wide mb-3">Region</p>
+            <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+              {regionNames.map((r) => {
+                const isActive = region === r;
+                const hasSelected = REGION_LANGUAGES[r].some((l) => l.value === current);
+                return (
+                  <button
+                    key={r}
+                    type="button"
+                    onClick={() => setRegion(isActive ? null : r)}
+                    className={`relative py-2.5 px-3 rounded-xl border text-sm font-medium transition-all text-left ${
+                      isActive
+                        ? "border-primary bg-primary/10 text-primary"
+                        : "border-white/10 bg-white/[0.02] text-muted-foreground hover:border-white/20 hover:bg-white/5"
+                    }`}
+                  >
+                    {r}
+                    {hasSelected && !isActive && (
+                      <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-primary/60" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Language list for active region */}
+          {region && (
+            <div>
+              <p className="text-xs text-muted-foreground uppercase tracking-wide mb-3">
+                {region}
+              </p>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {langList.map(({ value, label }) => {
+                  const active = current === value;
+                  return (
+                    <button
+                      key={`${region}-${value}`}
+                      type="button"
+                      onClick={() => { onSelect(value); onClose(); }}
+                      className={`relative flex items-center justify-between gap-2 py-2.5 px-3 rounded-xl border text-sm font-medium transition-all text-left ${
+                        active
+                          ? "border-primary bg-primary/10 text-primary"
+                          : "border-white/10 bg-white/[0.02] text-muted-foreground hover:border-white/20 hover:bg-white/5"
+                      }`}
+                    >
+                      <span className="truncate">{label}</span>
+                      {active && (
+                        <span className="w-4 h-4 rounded-full bg-primary flex items-center justify-center flex-shrink-0">
+                          <Check size={9} className="text-white" />
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {!region && (
+            <p className="text-xs text-muted-foreground text-center py-4">
+              Click a region above to browse its languages.
+            </p>
+          )}
+        </div>
+
+        {/* Footer — selected language */}
+        <div className="px-5 py-3.5 border-t border-white/5 bg-white/[0.015] flex-shrink-0">
+          <p className="text-sm text-muted-foreground">
+            Selected language:{" "}
+            <span className="text-foreground font-semibold">
+              {LANG_LABELS[current] || current}
+            </span>
+          </p>
+        </div>
+      </motion.div>
+    </div>
+  );
+}
+
+const DEFAULT_FALLBACK =
+  "I'm not sure about that, but I'm here to help with questions about our product and services! Feel free to ask me anything.";
+
+const defaults: BehaviorConfig = {
+  welcome_message: "Hi! How can I help you today?",
+  greeting: "Hi! How can I help you today?",
+  fallback_answer: DEFAULT_FALLBACK,
+  personality: "friendly",
+  language: "en",
+  response_length: "medium",
+  use_emojis: false,
+  strict_mode: false,
+  custom_instructions: "",
+  topics_to_avoid: "",
+};
+
+// ── Toggle row ─────────────────────────────────────────────────────────────────
+function ToggleRow({
+  label, desc, value, onChange,
+}: {
+  label: string; desc: string; value: boolean; onChange: (v: boolean) => void;
+}) {
+  return (
+    <div
+      className={`flex items-start justify-between gap-4 p-4 rounded-xl border transition-colors cursor-pointer ${
+        value ? "border-primary/40 bg-primary/5" : "border-white/8 bg-white/[0.02] hover:bg-white/[0.04]"
+      }`}
+      onClick={() => onChange(!value)}
+    >
+      <div className="flex-1 min-w-0">
+        <p className={`text-sm font-medium ${value ? "text-primary" : ""}`}>{label}</p>
+        <p className="text-xs text-muted-foreground mt-0.5">{desc}</p>
+      </div>
+      <div
+        className={`relative flex-shrink-0 w-11 h-6 rounded-full transition-colors mt-0.5 ${
+          value ? "bg-primary" : "bg-white/15"
+        }`}
+      >
+        <div
+          className={`absolute top-1 w-4 h-4 rounded-full bg-white shadow transition-transform ${
+            value ? "translate-x-5" : "translate-x-1"
+          }`}
+        />
+      </div>
+    </div>
+  );
+}
+
+// ── Section card ──────────────────────────────────────────────────────────────
+function SectionCard({
+  title, desc, children,
+}: {
+  title: string; desc?: string; children: React.ReactNode;
+}) {
+  return (
+    <div className="glass-card rounded-2xl border-white/5 overflow-hidden">
+      <div className="px-6 py-4 border-b border-white/5 bg-white/[0.02]">
+        <h3 className="font-medium">{title}</h3>
+        {desc && <p className="text-xs text-muted-foreground mt-0.5">{desc}</p>}
+      </div>
+      <div className="p-6">{children}</div>
+    </div>
+  );
+}
+
+// ── Main component ─────────────────────────────────────────────────────────────
+export default function Behavior() {
+  const [config, setConfig] = useState<BehaviorConfig>(defaults);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [showLangModal, setShowLangModal] = useState(false);
+  const { toast } = useToast();
+  const { projectId, token } = useAuth();
+  const pid = projectId ?? "";
+
+  const set = <K extends keyof BehaviorConfig>(key: K, val: BehaviorConfig[K]) =>
+    setConfig((c) => ({ ...c, [key]: val }));
+
+  // Load both configs on mount
+  useEffect(() => {
+    if (!pid) return;
+    let cancelled = false;
+    const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+    Promise.all([
+      fetch(`/api/projects/${pid}/widget-config`, { headers }).then((r) => (r.ok ? r.json() : null)),
+      fetch(`/api/projects/${pid}/chatbot-config`, { headers }).then((r) => (r.ok ? r.json() : null)),
+    ])
+      .then(([wc, cc]) => {
+        if (cancelled) return;
+        setConfig({
+          welcome_message: wc?.welcome_message || defaults.welcome_message,
+          greeting:          cc?.greeting          || defaults.greeting,
+          fallback_answer:   cc?.fallback_answer   || defaults.fallback_answer,
+          personality:       cc?.personality       || defaults.personality,
+          language:          cc?.language          || defaults.language,
+          response_length:   cc?.response_length   || defaults.response_length,
+          use_emojis:        cc?.use_emojis        ?? defaults.use_emojis,
+          strict_mode:       cc?.strict_mode       ?? defaults.strict_mode,
+          custom_instructions: cc?.custom_instructions ?? defaults.custom_instructions,
+          topics_to_avoid:   cc?.topics_to_avoid   ?? defaults.topics_to_avoid,
+        });
+      })
+      .catch(() => {})
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [pid]);
+
+  const handleSave = async () => {
+    if (!pid) return;
+    setSaving(true);
+    try {
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      };
+      // Fetch existing widget-config so we only overwrite welcome_message
+      const existingWc = await fetch(`/api/projects/${pid}/widget-config`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      }).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
+
+      const [wcRes, ccRes] = await Promise.all([
+        fetch(`/api/projects/${pid}/widget-config`, {
+          method: "PUT", headers,
+          body: JSON.stringify({ ...existingWc, welcome_message: config.welcome_message }),
+        }),
+        fetch(`/api/projects/${pid}/chatbot-config`, {
+          method: "PUT", headers,
+          body: JSON.stringify({
+            greeting:            config.greeting,
+            fallback_answer:     config.fallback_answer,
+            personality:         config.personality,
+            language:            config.language,
+            response_length:     config.response_length,
+            use_emojis:          config.use_emojis,
+            strict_mode:         config.strict_mode,
+            custom_instructions: config.custom_instructions,
+            topics_to_avoid:     config.topics_to_avoid,
+          }),
+        }),
+      ]);
+
+      if (wcRes.ok && ccRes.ok) {
+        toast({ title: "Saved", description: "Behavior settings saved successfully." });
+      } else {
+        const errBody = await (wcRes.ok ? ccRes : wcRes).json().catch(() => ({}));
+        toast({
+          title: "Error",
+          description: (errBody as { detail?: string }).detail || "Failed to save",
+          variant: "destructive",
+        });
+      }
+    } catch {
+      toast({ title: "Error", description: "Failed to save", variant: "destructive" });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="flex items-center gap-2 text-muted-foreground">
+        <Loader2 className="w-5 h-5 animate-spin" />
+        <span>Loading…</span>
+      </motion.div>
+    );
+  }
+
+  return (
+    <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="max-w-3xl space-y-6">
+
+      {/* Header */}
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-3xl font-semibold tracking-tight">Behavior</h1>
+          <p className="text-muted-foreground mt-1.5">
+            Control how your chatbot thinks, responds, and communicates.
+          </p>
+        </div>
+        <Button onClick={handleSave} disabled={saving} className="rounded-full gap-2 px-5">
+          {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+          {saving ? "Saving…" : "Save Changes"}
+        </Button>
+      </div>
+
+      {/* ── 1. Messages ──────────────────────────────────────────────────────── */}
+      <SectionCard
+        title="Messages"
+        desc="What your bot says at the start of every conversation."
+      >
+        <div className="space-y-5">
+          <div>
+            <Label className="text-xs text-muted-foreground uppercase tracking-wide">Welcome message</Label>
+            <p className="text-xs text-muted-foreground mt-0.5 mb-2">
+              The first message bubble shown automatically when a user opens the chat (no user input needed).
+            </p>
+            <input
+              value={config.welcome_message}
+              onChange={(e) => set("welcome_message", e.target.value)}
+              className="w-full bg-black/40 border border-white/10 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary/50"
+              placeholder="Hi! How can I help you today?"
+            />
+          </div>
+          <div>
+            <Label className="text-xs text-muted-foreground uppercase tracking-wide">Greeting message</Label>
+            <p className="text-xs text-muted-foreground mt-0.5 mb-2">
+              What the AI says when a user greets it ("hi", "hello", etc.). The AI adapts the wording naturally.
+            </p>
+            <textarea
+              value={config.greeting}
+              onChange={(e) => set("greeting", e.target.value)}
+              rows={2}
+              className="w-full bg-black/40 border border-white/10 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary/50 resize-none"
+              placeholder="Hi! How can I help you today?"
+            />
+          </div>
+          <div>
+            <Label className="text-xs text-muted-foreground uppercase tracking-wide">Fallback answer</Label>
+            <p className="text-xs text-muted-foreground mt-0.5 mb-2">
+              Response when the bot can't find a relevant answer in your documents.
+            </p>
+            <textarea
+              value={config.fallback_answer}
+              onChange={(e) => set("fallback_answer", e.target.value)}
+              rows={3}
+              className="w-full bg-black/40 border border-white/10 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary/50 resize-none"
+              placeholder={DEFAULT_FALLBACK}
+            />
+          </div>
+        </div>
+      </SectionCard>
+
+      {/* ── 2. Personality ───────────────────────────────────────────────────── */}
+      <SectionCard
+        title="Personality"
+        desc="Sets the overall tone and communication style across all responses."
+      >
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          {PERSONALITIES.map(({ value, label, desc, Icon }) => {
+            const active = config.personality === value;
+            return (
+              <button
+                key={value}
+                type="button"
+                onClick={() => set("personality", value)}
+                className={`relative flex flex-col items-center gap-2.5 p-4 rounded-xl border transition-all text-center ${
+                  active
+                    ? "border-primary bg-primary/10 text-primary"
+                    : "border-white/10 bg-white/[0.02] text-muted-foreground hover:border-white/20 hover:bg-white/5"
+                }`}
+              >
+                <Icon className={`w-6 h-6 ${active ? "text-primary" : "opacity-60"}`} />
+                <div>
+                  <p className={`text-sm font-medium leading-none ${active ? "text-primary" : "text-foreground"}`}>{label}</p>
+                  <p className="text-[10px] text-muted-foreground mt-1 leading-snug">{desc}</p>
+                </div>
+                {active && (
+                  <span className="absolute top-2 right-2 w-4 h-4 bg-primary rounded-full flex items-center justify-center">
+                    <Check size={9} className="text-white" />
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </SectionCard>
+
+      {/* ── 3. Response Style ────────────────────────────────────────────────── */}
+      <SectionCard
+        title="Response Style"
+        desc="Control how the bot formats and structures its answers."
+      >
+        <div className="space-y-5">
+          {/* Response length */}
+          <div>
+            <Label className="text-xs text-muted-foreground uppercase tracking-wide">Response length</Label>
+            <p className="text-xs text-muted-foreground mt-0.5 mb-3">
+              How long the bot's answers should be.
+            </p>
+            <div className="grid grid-cols-3 gap-3">
+              {RESPONSE_LENGTHS.map(({ value, label, desc, Icon }) => {
+                const active = config.response_length === value;
+                return (
+                  <button
+                    key={value}
+                    type="button"
+                    onClick={() => set("response_length", value)}
+                    className={`relative flex flex-col items-center gap-2 p-4 rounded-xl border transition-all text-center ${
+                      active
+                        ? "border-primary bg-primary/10"
+                        : "border-white/10 bg-white/[0.02] hover:border-white/20 hover:bg-white/5"
+                    }`}
+                  >
+                    <Icon className={`w-5 h-5 ${active ? "text-primary" : "text-muted-foreground opacity-60"}`} />
+                    <div>
+                      <p className={`text-sm font-medium leading-none ${active ? "text-primary" : "text-foreground"}`}>{label}</p>
+                      <p className="text-[10px] text-muted-foreground mt-1 leading-snug">{desc}</p>
+                    </div>
+                    {active && (
+                      <span className="absolute top-2 right-2 w-4 h-4 bg-primary rounded-full flex items-center justify-center">
+                        <Check size={9} className="text-white" />
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Toggles */}
+          <div className="space-y-3">
+            <ToggleRow
+              label="Use emojis"
+              desc="Allow the bot to use emojis to make responses more expressive and engaging."
+              value={config.use_emojis}
+              onChange={(v) => set("use_emojis", v)}
+            />
+            <ToggleRow
+              label="Strict mode"
+              desc="Bot only answers from your uploaded documents. If the answer isn't found, it says so instead of guessing."
+              value={config.strict_mode}
+              onChange={(v) => set("strict_mode", v)}
+            />
+          </div>
+        </div>
+      </SectionCard>
+
+      {/* ── 4. Language ──────────────────────────────────────────────────────── */}
+      <SectionCard
+        title="Language"
+        desc="The language your bot will respond in, regardless of the language the user types in."
+      >
+        <div className="space-y-3">
+          {/* Quick-access grid */}
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+            {LANGUAGES.map(({ value, label }) => {
+              const active = config.language === value;
+              return (
+                <button
+                  key={value}
+                  type="button"
+                  onClick={() => set("language", value)}
+                  className={`relative flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl border text-sm font-medium transition-all ${
+                    active
+                      ? "border-primary bg-primary/10 text-primary"
+                      : "border-white/10 bg-white/[0.02] text-muted-foreground hover:border-white/20 hover:bg-white/5"
+                  }`}
+                >
+                  <span className="truncate">{label}</span>
+                  {active && (
+                    <span className="w-3.5 h-3.5 rounded-full bg-primary flex items-center justify-center flex-shrink-0">
+                      <Check size={8} className="text-white" />
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* More button */}
+          <button
+            type="button"
+            onClick={() => setShowLangModal(true)}
+            className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground border border-white/10 rounded-lg px-3 py-2 transition-all hover:bg-white/5 hover:border-white/20"
+          >
+            <Globe size={13} />
+            More languages
+          </button>
+
+          {/* Selected language display */}
+          <p className="text-xs text-muted-foreground pt-0.5">
+            Selected language:{" "}
+            <span className="text-foreground font-medium">
+              {LANG_LABELS[config.language] || config.language}
+            </span>
+          </p>
+        </div>
+      </SectionCard>
+
+      {/* ── 5. Topics to Avoid ───────────────────────────────────────────────── */}
+      <SectionCard title="Topics to Avoid">
+        <div className="space-y-2">
+          <div className="flex items-center gap-2">
+            <MessageSquareOff className="w-4 h-4 text-muted-foreground flex-shrink-0" />
+            <p className="text-xs text-muted-foreground">
+              List topics the bot should never discuss. The bot will politely decline and redirect. Separate topics with commas.
+            </p>
+          </div>
+          <textarea
+            value={config.topics_to_avoid}
+            onChange={(e) => set("topics_to_avoid", e.target.value)}
+            rows={3}
+            className="w-full bg-black/40 border border-white/10 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary/50 resize-none"
+            placeholder="e.g. politics, religion, competitor products, pricing discounts"
+          />
+        </div>
+      </SectionCard>
+
+      {/* ── 6. Custom Instructions ───────────────────────────────────────────── */}
+      <SectionCard title="Custom Instructions">
+        <div className="space-y-2">
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4 text-muted-foreground flex-shrink-0" />
+            <p className="text-xs text-muted-foreground">
+              Advanced: additional instructions added directly to the bot's system prompt. Use this to define specific rules, personas, or response formats.
+            </p>
+          </div>
+          <textarea
+            value={config.custom_instructions}
+            onChange={(e) => set("custom_instructions", e.target.value)}
+            rows={5}
+            className="w-full bg-black/40 border border-white/10 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary/50 resize-none font-mono"
+            placeholder={"e.g. Always end responses with a follow-up question.\nNever mention pricing unless explicitly asked.\nRefer to the user as 'valued customer'."}
+          />
+          <p className="text-[11px] text-muted-foreground">
+            {config.custom_instructions.length} / 2000 characters
+          </p>
+        </div>
+      </SectionCard>
+
+      {/* Bottom save */}
+      <div className="flex flex-col items-start gap-2 pt-2 pb-4">
+        <Button onClick={handleSave} disabled={saving} className="rounded-full gap-2 px-6">
+          {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+          {saving ? "Saving…" : "Save Changes"}
+        </Button>
+        <p className="text-xs text-muted-foreground">
+          Save changes and restart your webpage to see the changes in your chatbot.
+        </p>
+      </div>
+
+      {/* Language modal */}
+      {showLangModal && (
+        <LanguageModal
+          current={config.language}
+          onSelect={(v) => set("language", v)}
+          onClose={() => setShowLangModal(false)}
+        />
+      )}
+    </motion.div>
+  );
+}

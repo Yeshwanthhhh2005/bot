@@ -1,8 +1,7 @@
 import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import { Loader2, AlertCircle } from "lucide-react";
-
-const DEFAULT_PROJECT_ID = "00000000-0000-0000-0000-000000000001";
+import { useAuth } from "@/hooks/useAuth";
 
 interface PerformanceData {
   avg_response_time_ms: number | null;
@@ -16,10 +15,15 @@ export default function Performance() {
   const [data, setData] = useState<PerformanceData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const { projectId, token } = useAuth();
+  const pid = projectId ?? "";
 
   useEffect(() => {
+    if (!pid) return;
     let cancelled = false;
-    fetch(`/api/analytics/performance?project_id=${DEFAULT_PROJECT_ID}&days=30`)
+    fetch(`/api/analytics/performance?project_id=${pid}&days=30`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    })
       .then((r) => {
         if (!r.ok) throw new Error(r.statusText);
         return r.json();
@@ -38,7 +42,7 @@ export default function Performance() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [pid, token]);
 
   const avgMs = data?.avg_response_time_ms;
   const p95Ms = data?.p95_response_time_ms;

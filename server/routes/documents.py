@@ -11,10 +11,11 @@ import shutil
 from pathlib import Path
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, File, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel
 
+from server.auth import TokenData, get_current_user
 from server.chunking import chunk_text
 from server.config import get_settings
 from server.database import get_pool
@@ -25,8 +26,27 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/documents", tags=["documents"])
 
-# Default project (same as schema seed)
-DEFAULT_PROJECT_ID = UUID("00000000-0000-0000-0000-000000000001")
+async def _get_user_default_project(pool, user_id: UUID) -> UUID:
+    """Return the user's first project. Raises 400 if the user has no projects yet."""
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT id FROM projects WHERE user_id = $1 ORDER BY created_at ASC LIMIT 1",
+            user_id,
+        )
+    if not row:
+        raise HTTPException(400, detail="No project found. Please complete login to initialize your workspace.")
+    return row["id"]
+
+
+async def _verify_project_ownership(pool, project_id: UUID, user_id: UUID) -> None:
+    """Raise 404 if project_id does not belong to user_id."""
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT id FROM projects WHERE id = $1 AND user_id = $2",
+            project_id, user_id,
+        )
+    if not row:
+        raise HTTPException(404, detail="Project not found")
 
 ALLOWED_EXTENSIONS = {".pdf", ".docx", ".csv", ".txt"}
 
@@ -34,6 +54,19 @@ ALLOWED_EXTENSIONS = {".pdf", ".docx", ".csv", ".txt"}
 def _upload_root() -> Path:
     root = Path(__file__).resolve().parent.parent.parent
     return root / get_settings().uploads_dir
+
+
+def _db_unavailable_detail() -> str:
+    """Return user-facing message when get_pool() fails (pool not ready or DATABASE_URL missing)."""
+    if (get_settings().database_url or "").strip():
+        return (
+            "Database is still connecting or connection failed. "
+            "Wait a few seconds and try again, or check DATABASE_URL and network."
+        )
+    return (
+        "Database not available. Add DATABASE_URL to .env in the project root "
+        "(Neon or Postgres connection string) and restart the server."
+    )
 
 
 # Max filename length on disk; extension preserved
@@ -55,7 +88,7 @@ def _sanitize_filename(name: str) -> str:
 
 
 async def _set_status(pool, doc_id: UUID, status: str, error_message: str | None = None) -> None:
-    async with (await pool.acquire()) as conn:
+    async with pool.acquire() as conn:
         if error_message is not None:
             await conn.execute(
                 "UPDATE documents SET status = $1, updated_at = now(), error_message = $2 WHERE id = $3",
@@ -73,6 +106,8 @@ async def _set_status(pool, doc_id: UUID, status: str, error_message: str | None
 
 async def _process_document_task(doc_id: UUID) -> None:
     """Background: parse file, chunk, insert chunks, set document status done/error."""
+    import asyncio
+    logger.info("process_document start: doc_id=%s", doc_id)
     try:
         pool = await get_pool()
     except RuntimeError:
@@ -81,6 +116,7 @@ async def _process_document_task(doc_id: UUID) -> None:
     upload_root = _upload_root()
     doc_dir = upload_root / str(doc_id)
     if not doc_dir.exists():
+        logger.warning("process_document: file not found doc_id=%s path=%s", doc_id, doc_dir)
         await _set_status(pool, doc_id, "error", "File not found")
         return
     try:
@@ -107,7 +143,9 @@ async def _process_document_task(doc_id: UUID) -> None:
         await _set_status(pool, doc_id, "error", "Unsupported format")
         return
     try:
-        text = parse_document(path, suffix)
+        logger.info("process_document parsing: doc_id=%s path=%s", doc_id, path.name)
+        # Run blocking file parse in a thread so the event loop stays free
+        text = await asyncio.to_thread(parse_document, path, suffix)
     except Exception as e:
         logger.exception(
             "parse_document failed doc_id=%s path=%s error=%s",
@@ -118,8 +156,10 @@ async def _process_document_task(doc_id: UUID) -> None:
         )
         await _set_status(pool, doc_id, "error", "Parse failed")
         return
-    chunks = chunk_text(text)
-    async with (await pool.acquire()) as conn:
+    # Chunking is CPU-bound — run in thread too
+    chunks = await asyncio.to_thread(chunk_text, text)
+    logger.info("process_document chunking done: doc_id=%s chunks=%s", doc_id, len(chunks))
+    async with pool.acquire() as conn:
         await conn.execute("DELETE FROM chunks WHERE document_id = $1", doc_id)
         for i, c in enumerate(chunks):
             await conn.execute(
@@ -139,8 +179,10 @@ async def _process_document_task(doc_id: UUID) -> None:
 
 async def _embed_document_task(doc_id: UUID) -> None:
     """Phase 3: embed all chunks for a document, then set status done. Batches and retries."""
+    import asyncio
     import time
     t0 = time.monotonic()
+    logger.info("embed_document start: doc_id=%s", doc_id)
     try:
         pool = await get_pool()
     except RuntimeError:
@@ -148,13 +190,13 @@ async def _embed_document_task(doc_id: UUID) -> None:
         return
     settings = get_settings()
     batch_size = getattr(settings, "embedding_batch_size", 50) or 50
-    async with (await pool.acquire()) as conn:
+    async with pool.acquire() as conn:
         rows = await conn.fetch(
             "SELECT id, text FROM chunks WHERE document_id = $1 AND embedding IS NULL ORDER BY chunk_index",
             doc_id,
         )
     if not rows:
-        async with (await pool.acquire()) as conn:
+        async with pool.acquire() as conn:
             await conn.execute(
                 "UPDATE documents SET status = $1, updated_at = now() WHERE id = $2",
                 "done",
@@ -163,12 +205,15 @@ async def _embed_document_task(doc_id: UUID) -> None:
         logger.info("embed_document: no chunks to embed doc_id=%s", doc_id)
         return
     try:
-        for i in range(0, len(rows), batch_size):
+        total_batches = (len(rows) + batch_size - 1) // batch_size
+        for batch_num, i in enumerate(range(0, len(rows), batch_size), start=1):
             batch = rows[i : i + batch_size]
             texts = [r["text"] for r in batch]
-            vectors = get_embeddings_batch(texts)
+            logger.info("embed_document batch %s/%s: doc_id=%s chunks=%s", batch_num, total_batches, doc_id, len(batch))
+            # Run blocking OpenAI API call in a thread to keep event loop free
+            vectors = await asyncio.to_thread(get_embeddings_batch, texts)
             # Single transaction per batch for performance and consistency
-            async with (await pool.acquire()) as conn:
+            async with pool.acquire() as conn:
                 async with conn.transaction():
                     for row, vec in zip(batch, vectors):
                         await conn.execute(
@@ -176,7 +221,7 @@ async def _embed_document_task(doc_id: UUID) -> None:
                             vec,
                             row["id"],
                         )
-        async with (await pool.acquire()) as conn:
+        async with pool.acquire() as conn:
             await conn.execute(
                 "UPDATE documents SET status = $1, updated_at = now() WHERE id = $2",
                 "done",
@@ -205,6 +250,7 @@ async def upload_documents(
     background_tasks: BackgroundTasks,
     project_id: UUID | None = None,
     files: list[UploadFile] = File(...),
+    current_user: TokenData = Depends(get_current_user),
 ) -> list[DocumentOut]:
     """
     Upload one or more documents. Files are saved, document rows created with status
@@ -224,14 +270,15 @@ async def upload_documents(
     allowed = set(settings.allowed_upload_extensions)
     upload_root = _upload_root()
     upload_root.mkdir(parents=True, exist_ok=True)
-    pid = project_id or DEFAULT_PROJECT_ID
     try:
         pool = await get_pool()
     except RuntimeError:
-        raise HTTPException(
-            503,
-            detail="Database not available. Add DATABASE_URL to .env in the project root (Neon or Postgres connection string) and restart the server.",
-        )
+        raise HTTPException(503, detail=_db_unavailable_detail())
+    if project_id:
+        await _verify_project_ownership(pool, project_id, current_user.user_id)
+        pid = project_id
+    else:
+        pid = await _get_user_default_project(pool, current_user.user_id)
 
     # Chunk size for streaming write (avoid loading entire file into memory)
     STREAM_CHUNK_SIZE = 1024 * 1024  # 1 MiB
@@ -243,7 +290,7 @@ async def upload_documents(
         if ext not in allowed:
             raise HTTPException(400, detail=f"File type not allowed: {ext}")
         safe_name = _sanitize_filename(filename)
-        async with (await pool.acquire()) as conn:
+        async with pool.acquire() as conn:
             row = await conn.fetchrow(
                 "INSERT INTO documents (project_id, filename, status, stored_filename) VALUES ($1, $2, $3, $4) RETURNING id, created_at",
                 pid,
@@ -267,7 +314,7 @@ async def upload_documents(
                     if total_read > max_bytes:
                         f.close()
                         shutil.rmtree(doc_dir, ignore_errors=True)
-                        async with (await pool.acquire()) as conn:
+                        async with pool.acquire() as conn:
                             await conn.execute("DELETE FROM documents WHERE id = $1", doc_id)
                         raise HTTPException(
                             400,
@@ -279,7 +326,7 @@ async def upload_documents(
         except Exception as e:
             logger.exception("Upload write failed for doc_id=%s: %s", doc_id, e)
             shutil.rmtree(doc_dir, ignore_errors=True)
-            async with (await pool.acquire()) as conn:
+            async with pool.acquire() as conn:
                 await conn.execute("DELETE FROM documents WHERE id = $1", doc_id)
             raise HTTPException(500, detail="File upload failed. Please try again.")
         background_tasks.add_task(_process_document_task, doc_id)
@@ -311,6 +358,7 @@ async def list_documents(
     project_id: UUID | None = None,
     limit: int = 50,
     offset: int = 0,
+    current_user: TokenData = Depends(get_current_user),
 ) -> DocumentListOut:
     """List documents for a project with pagination. Default project if omitted. Phase 3: includes chunks_total/chunks_embedded."""
     if limit < 1 or limit > 200:
@@ -320,28 +368,32 @@ async def list_documents(
     try:
         pool = await get_pool()
     except RuntimeError:
-        raise HTTPException(
-            503,
-            detail="Database not available. Add DATABASE_URL to .env in the project root (Neon or Postgres connection string) and restart the server.",
-        )
-    pid = project_id or DEFAULT_PROJECT_ID
+        raise HTTPException(503, detail=_db_unavailable_detail())
+    if project_id:
+        await _verify_project_ownership(pool, project_id, current_user.user_id)
+        pid = project_id
+    else:
+        pid = await _get_user_default_project(pool, current_user.user_id)
     upload_root = _upload_root()
-    async with (await pool.acquire()) as conn:
+    async with pool.acquire() as conn:
         total_row = await conn.fetchrow(
-            "SELECT count(*) AS n FROM documents WHERE project_id = $1",
-            pid,
+            """SELECT count(*) AS n FROM documents d
+               JOIN projects p ON p.id = d.project_id
+               WHERE d.project_id = $1 AND p.user_id = $2""",
+            pid, current_user.user_id,
         )
         total = int(total_row["n"]) if total_row else 0
         rows = await conn.fetch(
-            """SELECT id, filename, status, created_at, error_message FROM documents
-               WHERE project_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3""",
-            pid,
-            limit,
-            offset,
+            """SELECT d.id, d.filename, d.status, d.created_at, d.error_message
+               FROM documents d
+               JOIN projects p ON p.id = d.project_id
+               WHERE d.project_id = $1 AND p.user_id = $2
+               ORDER BY d.created_at DESC LIMIT $3 OFFSET $4""",
+            pid, current_user.user_id, limit, offset,
         )
     out: list[DocumentOut] = []
     if rows:
-        async with (await pool.acquire()) as conn:
+        async with pool.acquire() as conn:
             chunk_counts = await conn.fetch(
                 """
                 SELECT document_id,
@@ -379,17 +431,21 @@ async def list_documents(
 
 
 @router.delete("/{document_id}", status_code=204, response_class=Response)
-async def delete_document(document_id: UUID) -> Response:
+async def delete_document(
+    document_id: UUID,
+    current_user: TokenData = Depends(get_current_user),
+) -> Response:
     """Delete a document, its file(s) on disk, and its chunks (cascade)."""
     try:
         pool = await get_pool()
     except RuntimeError:
-        raise HTTPException(
-            503,
-            detail="Database not available. Add DATABASE_URL to .env in the project root (Neon or Postgres connection string) and restart the server.",
+        raise HTTPException(503, detail=_db_unavailable_detail())
+    async with pool.acquire() as conn:
+        deleted = await conn.execute(
+            """DELETE FROM documents d USING projects p
+               WHERE d.id = $1 AND d.project_id = p.id AND p.user_id = $2""",
+            document_id, current_user.user_id,
         )
-    async with (await pool.acquire()) as conn:
-        deleted = await conn.execute("DELETE FROM documents WHERE id = $1", document_id)
     if deleted == "DELETE 0":
         raise HTTPException(404, detail="Document not found")
     doc_dir = _upload_root() / str(document_id)
@@ -399,31 +455,34 @@ async def delete_document(document_id: UUID) -> Response:
 
 
 @router.post("/{document_id}/reprocess", response_model=DocumentOut)
-async def reprocess_document(document_id: UUID, background_tasks: BackgroundTasks) -> DocumentOut:
+async def reprocess_document(
+    document_id: UUID,
+    background_tasks: BackgroundTasks,
+    current_user: TokenData = Depends(get_current_user),
+) -> DocumentOut:
     """Re-run parsing and chunking for an existing document."""
     try:
         pool = await get_pool()
     except RuntimeError:
-        raise HTTPException(
-            503,
-            detail="Database not available. Add DATABASE_URL to .env in the project root (Neon or Postgres connection string) and restart the server.",
-        )
+        raise HTTPException(503, detail=_db_unavailable_detail())
     upload_root = _upload_root()
     doc_dir = upload_root / str(document_id)
     if not doc_dir.exists():
         raise HTTPException(404, detail="Document or file not found")
-    async with (await pool.acquire()) as conn:
+    async with pool.acquire() as conn:
+        # Verify ownership before reprocessing
+        row = await conn.fetchrow(
+            """SELECT d.id, d.filename, d.status, d.created_at, d.error_message
+               FROM documents d JOIN projects p ON p.id = d.project_id
+               WHERE d.id = $1 AND p.user_id = $2""",
+            document_id, current_user.user_id,
+        )
+        if not row:
+            raise HTTPException(404, detail="Document not found")
         await conn.execute(
             "UPDATE documents SET status = $1, updated_at = now(), error_message = NULL WHERE id = $2",
-            "processing",
-            document_id,
+            "processing", document_id,
         )
-        row = await conn.fetchrow(
-            "SELECT id, filename, status, created_at, error_message FROM documents WHERE id = $1",
-            document_id,
-        )
-    if not row:
-        raise HTTPException(404, detail="Document not found")
     background_tasks.add_task(_process_document_task, document_id)
     return DocumentOut(
         id=row["id"],

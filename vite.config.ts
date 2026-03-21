@@ -36,6 +36,8 @@ export default defineConfig({
     },
   },
   root: path.resolve(import.meta.dirname, "client"),
+  // Load .env from project root (BotGPT/) so VITE_* vars share the same file as backend vars
+  envDir: path.resolve(import.meta.dirname),
   build: {
     outDir: path.resolve(import.meta.dirname, "dist/public"),
     emptyOutDir: true,
@@ -44,8 +46,8 @@ export default defineConfig({
     host: "0.0.0.0",
     allowedHosts: true,
     proxy: {
-      "/api": { target: "http://127.0.0.1:5000", changeOrigin: true },
-      "/widget.js": { target: "http://127.0.0.1:5000", changeOrigin: true },
+      "/api": { target: "http://127.0.0.1:5055", changeOrigin: true },
+      "/widget.js": { target: "http://127.0.0.1:5055", changeOrigin: true },
     },
     fs: {
       strict: true,

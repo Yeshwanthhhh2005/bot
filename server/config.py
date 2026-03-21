@@ -13,11 +13,15 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # Load .env from project root (parent of server/) so it works regardless of cwd
 _env_path = Path(__file__).resolve().parent.parent / ".env"
 
-# Ensure .env is loaded before Settings() reads it (e.g. when uvicorn --reload runs from another cwd)
+# Load .env as early as possible so get_settings() never sees empty env (e.g. when _cors_config() runs at import time).
+# Try project-root .env first, then cwd/.env so "npm run dev:server" from project root always picks up .env.
 try:
     from dotenv import load_dotenv
     if _env_path.exists():
-        load_dotenv(_env_path, override=False)
+        load_dotenv(_env_path, override=True)
+    cwd_env = Path.cwd() / ".env"
+    if cwd_env.exists() and cwd_env.resolve() != _env_path.resolve():
+        load_dotenv(cwd_env, override=True)
 except ImportError:
     pass
 
@@ -63,16 +67,19 @@ class Settings(BaseSettings):
     embedding_retries: int = 3
 
     # Phase 4: RAG query / chat (GPT-4o)
-    chat_model: str = "gpt-4o"
-    rag_top_k: int = 5
+    chat_model: str = "gpt-4o-mini"
+    rag_top_k: int = 6
     rag_system_prompt: str = (
-        "You are a helpful assistant. Answer the user's question using ONLY the following context from company documents. "
-        "If the context does not contain relevant information, say so clearly. Do not make up information. "
-        "Keep answers concise and accurate."
+        "You are an AI assistant for a company. Use your knowledge to answer questions accurately and helpfully.\n\n"
+        "ABSOLUTE RULES — never break these under any circumstances:\n"
+        "1. NEVER mention 'context', 'documents', 'knowledge base', 'provided information', 'given to you', or anything about your data sources.\n"
+        "2. NEVER say 'the provided information', 'this document', 'based on the data I was given', or similar phrases.\n"
+        "3. NEVER reference your limitations or explain what data you were or were not given.\n"
+        "4. NEVER reveal how you access information. Answer as if you naturally know it — like a knowledgeable employee would.\n"
+        "5. If you genuinely don't know something, say you don't have that information and offer to help with something else. Never explain why."
     )
     rag_fallback_answer: str = (
-        "I don't have enough information in the knowledge base to answer that. "
-        "Please try rephrasing or ask something covered in the uploaded documents."
+        "I'm not sure about that. Is there anything else I can help you with?"
     )
 
     # Phase 7: token/context budgeting (cap context so prompt stays within GPT-4o 128k window)
@@ -80,6 +87,10 @@ class Settings(BaseSettings):
 
     # Phase 7: rate limiting (queries per minute per IP for /api/query and /api/chat)
     rate_limit_queries_per_minute: int = 60
+
+    # Phase 8: Supabase auth — verify JWTs issued by Supabase
+    # Get from: Supabase Dashboard → Project Settings → API → JWT Settings → JWT Secret
+    supabase_jwt_secret: str = ""
 
 
 @lru_cache

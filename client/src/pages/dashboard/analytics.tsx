@@ -10,8 +10,7 @@ import {
   ResponsiveContainer,
 } from "recharts";
 import { MessageSquare, Clock, Loader2, AlertCircle } from "lucide-react";
-
-const DEFAULT_PROJECT_ID = "00000000-0000-0000-0000-000000000001";
+import { useAuth } from "@/hooks/useAuth";
 
 type DateRange = "7" | "30" | "90";
 
@@ -43,8 +42,11 @@ export default function Analytics() {
   const [data, setData] = useState<AnalyticsData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const { projectId, token } = useAuth();
+  const pid = projectId ?? "";
 
   useEffect(() => {
+    if (!pid) return;
     let cancelled = false;
     const end = new Date();
     const start = new Date();
@@ -56,7 +58,8 @@ export default function Analytics() {
     setLoading(true);
     setError(null);
     fetch(
-      `/api/analytics/queries?start=${startStr}&end=${endStr}&project_id=${DEFAULT_PROJECT_ID}`
+      `/api/analytics/queries?start=${startStr}&end=${endStr}&project_id=${pid}`,
+      { headers: token ? { Authorization: `Bearer ${token}` } : {} }
     )
       .then((r) => {
         if (!r.ok) throw new Error(r.statusText);
@@ -77,7 +80,7 @@ export default function Analytics() {
     return () => {
       cancelled = true;
     };
-  }, [range]);
+  }, [range, pid, token]);
 
   const display = data ?? emptyData;
   const chartData = display.queries_by_day.map((r) => ({

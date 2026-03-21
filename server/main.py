@@ -6,10 +6,22 @@ Phase 2+ will use FastAPI BackgroundTasks (or Celery) for file parsing and embed
 """
 from __future__ import annotations
 
+# Load .env before any other server imports so get_settings() always sees DATABASE_URL
+# (e.g. when _cors_config() runs at module load time)
+from pathlib import Path
+if True:
+    _root = Path(__file__).resolve().parent.parent
+    try:
+        from dotenv import load_dotenv
+        load_dotenv(_root / ".env", override=True)
+        load_dotenv(Path.cwd() / ".env", override=True)
+    except ImportError:
+        pass
+
+import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager
-from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -21,14 +33,7 @@ from server.database import close_db, init_db
 from server.middleware.logging_middleware import LoggingMiddleware
 from server.middleware.rate_limit import RateLimitMiddleware
 from server.metrics import get_metrics
-from server.routes import analytics, documents, health, projects, query, settings_routes, widget_public
-
-# Load .env from project root when running as uvicorn server.main:app
-try:
-    from dotenv import load_dotenv
-    load_dotenv(Path(__file__).resolve().parent.parent / ".env")
-except ImportError:
-    pass
+from server.routes import analytics, auth_routes, documents, health, projects, query, settings_routes, widget_public
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -50,17 +55,51 @@ async def lifespan(app: FastAPI):
     get_settings.cache_clear()
 
     s = get_settings()
-    if (s.database_url or "").strip():
+    _db_url = (s.database_url or "").strip()
+    _cwd_env = Path.cwd() / ".env"
+    logger.info(
+        ".env from project root: %s (exists=%s); cwd .env exists=%s",
+        _env_path,
+        _env_path.exists(),
+        _cwd_env.exists(),
+    )
+    logger.info(
+        "DATABASE_URL present: %s (length %d)",
+        bool(_db_url),
+        len(_db_url),
+    )
+    if _db_url:
         logger.info("DATABASE_URL is set (Neon/Postgres); connecting...")
     else:
         logger.warning("DATABASE_URL is empty. Set it in .env (project root) and restart.")
+
+    # Wait for DB to be ready before accepting traffic so upload/list work immediately (no "still connecting" 503).
+    # Neon cold start can take 15-30s; allow up to 90s then start without DB so server is at least reachable.
+    INIT_DB_TIMEOUT = 90.0
     try:
-        await init_db()
-        logger.info("Database pool and schema ready")
+        pool = await asyncio.wait_for(init_db(), timeout=INIT_DB_TIMEOUT)
+        if pool is not None:
+            logger.info("Database pool and schema ready.")
+            uploads_dir = (getattr(s, "uploads_dir", "") or "uploads").strip() or "uploads"
+            upload_root = _project_root() / uploads_dir
+            logger.info("Uploads directory (check file permissions): %s", upload_root.resolve())
+        else:
+            logger.warning(
+                "Database not initialized. Set DATABASE_URL in .env (project root) and restart."
+            )
+    except asyncio.TimeoutError:
+        logger.error(
+            "STARTUP_DB_TIMEOUT: init_db() did not complete within %.0fs",
+            INIT_DB_TIMEOUT,
+        )
+        logger.warning(
+            "Database init did not complete within %.0fs. Server starting without DB; /api/* will return 503.",
+            INIT_DB_TIMEOUT,
+        )
     except Exception as e:
         logger.exception("Database init failed: %s", e)
-        # Allow app to start without DB so /health and /status work; /api/health and /api/projects return 503
-        logger.warning("Running without database; set DATABASE_URL (e.g. Neon connection string) to connect.")
+        logger.error("STARTUP_DB_FAILED: %s: %s", type(e).__name__, str(e))
+        logger.warning("Running without database; set DATABASE_URL and restart.")
     try:
         yield
     finally:
@@ -129,8 +168,12 @@ def _cors_config():
     base = [
         "http://localhost:5173",
         "http://127.0.0.1:5173",
-        "http://localhost:5000",
-        "http://127.0.0.1:5000",
+        "http://localhost:5174",
+        "http://127.0.0.1:5174",
+        "http://localhost:5175",
+        "http://127.0.0.1:5175",
+        "http://localhost:5050",
+        "http://127.0.0.1:5050",
     ]
     extra = [x.strip() for x in raw.split(",") if x.strip()]
     return base + extra, True
@@ -175,6 +218,7 @@ def metrics():
 # ----- Routers -----
 
 app.include_router(health.router)
+app.include_router(auth_routes.router)
 app.include_router(projects.router)
 app.include_router(documents.router)
 app.include_router(query.router)
@@ -193,14 +237,25 @@ def serve_widget_js():
     """Serve the embeddable chat widget script (Phase 5)."""
     if not _widget_js_path.exists():
         return JSONResponse({"error": "Widget not found"}, status_code=404)
-    return FileResponse(str(_widget_js_path), media_type="application/javascript")
+    return FileResponse(
+        str(_widget_js_path),
+        media_type="application/javascript",
+        headers={"Cache-Control": "no-cache, no-store, must-revalidate", "Pragma": "no-cache"},
+    )
 
 
 @app.get("/widget-preview")
 def widget_preview(project_id: str = ""):
     """Phase 5: Test Chat — minimal HTML that loads the widget (for dashboard iframe)."""
     from fastapi.responses import HTMLResponse
-    pid = (project_id or "").strip() or "00000000-0000-0000-0000-000000000001"
+    pid = (project_id or "").strip()
+    if not pid:
+        return HTMLResponse(
+            "<html><body><p style='font-family:system-ui;padding:20px;color:#991b1b'>"
+            "Missing project_id. Open the Embed page in your dashboard to get the correct preview link."
+            "</p></body></html>",
+            status_code=400,
+        )
     # Use request base URL in production; for same-origin iframe, script and API share origin
     html = f"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>Chat Preview</title></head>
