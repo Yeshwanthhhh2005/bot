@@ -143,3 +143,100 @@ END $$;
 INSERT INTO projects (id, name)
 VALUES ('00000000-0000-0000-0000-000000000001'::UUID, 'Default Project')
 ON CONFLICT (id) DO NOTHING;
+
+-- Phase B: Conversation history — chat sessions and per-message storage
+CREATE TABLE IF NOT EXISTS chat_sessions (
+    id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    project_id UUID REFERENCES projects(id) ON DELETE CASCADE,
+    source     TEXT NOT NULL DEFAULT 'widget',
+    metadata   JSONB DEFAULT '{}',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_chat_sessions_project_id ON chat_sessions(project_id);
+CREATE INDEX IF NOT EXISTS idx_chat_sessions_created_at ON chat_sessions(created_at);
+
+CREATE TABLE IF NOT EXISTS messages (
+    id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    session_id       UUID NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,
+    role             TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+    content          TEXT NOT NULL,
+    sources          JSONB DEFAULT '[]',
+    satisfaction     SMALLINT,
+    response_time_ms INT,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_messages_session_id ON messages(session_id);
+CREATE INDEX IF NOT EXISTS idx_messages_created_at ON messages(created_at);
+
+-- Phase B: Add session_id to queries for linking analytics to conversations
+DO $$ BEGIN
+    ALTER TABLE queries ADD COLUMN session_id UUID REFERENCES chat_sessions(id) ON DELETE SET NULL;
+EXCEPTION WHEN duplicate_column THEN NULL;
+END $$;
+
+-- Phase C: Billing — plans, subscriptions, usage tracking
+CREATE TABLE IF NOT EXISTS plans (
+    id               TEXT PRIMARY KEY,
+    name             TEXT NOT NULL,
+    query_limit      INT NOT NULL DEFAULT 500,
+    document_limit   INT NOT NULL DEFAULT 5,
+    project_limit    INT NOT NULL DEFAULT 1,
+    price_cents      INT NOT NULL DEFAULT 0,
+    stripe_price_id  TEXT,
+    active           BOOLEAN NOT NULL DEFAULT TRUE
+);
+
+INSERT INTO plans (id, name, query_limit, document_limit, project_limit, price_cents) VALUES
+    ('free',       'Free',       500,   5,   1,     0),
+    ('pro',        'Pro',        5000,  50,  5,  1900),
+    ('enterprise', 'Enterprise', 50000, 500, 20, 9900)
+ON CONFLICT (id) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS subscriptions (
+    id                     UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id                UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    plan_id                TEXT NOT NULL REFERENCES plans(id),
+    stripe_subscription_id TEXT,
+    stripe_customer_id     TEXT,
+    status                 TEXT NOT NULL DEFAULT 'active',
+    current_period_start   TIMESTAMPTZ,
+    current_period_end     TIMESTAMPTZ,
+    created_at             TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at             TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_subscriptions_user_id ON subscriptions(user_id);
+CREATE INDEX IF NOT EXISTS idx_subscriptions_stripe_subscription_id ON subscriptions(stripe_subscription_id);
+
+CREATE TABLE IF NOT EXISTS usage_tracking (
+    id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id        UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    month          TEXT NOT NULL,
+    query_count    INT NOT NULL DEFAULT 0,
+    document_count INT NOT NULL DEFAULT 0,
+    UNIQUE(user_id, month)
+);
+
+-- Phase D: API keys for programmatic access
+CREATE TABLE IF NOT EXISTS api_keys (
+    id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id    UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    project_id UUID REFERENCES projects(id) ON DELETE CASCADE,
+    key_hash   TEXT NOT NULL UNIQUE,
+    key_prefix TEXT NOT NULL,
+    name       TEXT NOT NULL DEFAULT 'My API Key',
+    last_used  TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_api_keys_user_id ON api_keys(user_id);
+CREATE INDEX IF NOT EXISTS idx_api_keys_key_hash ON api_keys(key_hash);
+
+-- Phase E: max_similarity tracking on queries
+DO $$ BEGIN
+    ALTER TABLE queries ADD COLUMN max_similarity FLOAT;
+EXCEPTION WHEN duplicate_column THEN NULL;
+END $$;

@@ -104,10 +104,13 @@ async def _set_status(pool, doc_id: UUID, status: str, error_message: str | None
             )
 
 
-async def _process_document_task(doc_id: UUID) -> None:
-    """Background: parse file, chunk, insert chunks, set document status done/error."""
+async def _process_document_task(doc_id: UUID, _attempt: int = 0) -> None:
+    """Background: parse file, chunk, insert chunks, set document status done/error.
+    F3: Retries up to 3 times with exponential backoff on failure.
+    """
     import asyncio
-    logger.info("process_document start: doc_id=%s", doc_id)
+    MAX_RETRIES = 3
+    logger.info("process_document start: doc_id=%s attempt=%s", doc_id, _attempt)
     try:
         pool = await get_pool()
     except RuntimeError:
@@ -120,7 +123,6 @@ async def _process_document_task(doc_id: UUID) -> None:
         await _set_status(pool, doc_id, "error", "File not found")
         return
     try:
-        doc_dir_resolved = doc_dir.resolve()
         upload_root_resolved = upload_root.resolve()
     except OSError:
         await _set_status(pool, doc_id, "error", "File access error")
@@ -144,19 +146,17 @@ async def _process_document_task(doc_id: UUID) -> None:
         return
     try:
         logger.info("process_document parsing: doc_id=%s path=%s", doc_id, path.name)
-        # Run blocking file parse in a thread so the event loop stays free
         text = await asyncio.to_thread(parse_document, path, suffix)
     except Exception as e:
-        logger.exception(
-            "parse_document failed doc_id=%s path=%s error=%s",
-            doc_id,
-            path,
-            e,
-            extra={"doc_id": str(doc_id)},
-        )
-        await _set_status(pool, doc_id, "error", "Parse failed")
+        logger.exception("parse_document failed doc_id=%s attempt=%s: %s", doc_id, _attempt, e)
+        if _attempt < MAX_RETRIES - 1:
+            delay = 2 ** _attempt
+            logger.info("process_document retry in %ss doc_id=%s", delay, doc_id)
+            await asyncio.sleep(delay)
+            await _process_document_task(doc_id, _attempt + 1)
+        else:
+            await _set_status(pool, doc_id, "error", "Parse failed")
         return
-    # Chunking is CPU-bound — run in thread too
     chunks = await asyncio.to_thread(chunk_text, text)
     logger.info("process_document chunking done: doc_id=%s chunks=%s", doc_id, len(chunks))
     async with pool.acquire() as conn:
@@ -164,14 +164,11 @@ async def _process_document_task(doc_id: UUID) -> None:
         for i, c in enumerate(chunks):
             await conn.execute(
                 "INSERT INTO chunks (document_id, text, chunk_index) VALUES ($1, $2, $3)",
-                doc_id,
-                c,
-                i,
+                doc_id, c, i,
             )
         await conn.execute(
             "UPDATE documents SET status = $1, updated_at = now() WHERE id = $2",
-            "embedding",
-            doc_id,
+            "embedding", doc_id,
         )
     logger.info("process_document done: doc_id=%s chunks=%s", doc_id, len(chunks))
     await _embed_document_task(doc_id)
@@ -211,7 +208,7 @@ async def _embed_document_task(doc_id: UUID) -> None:
             texts = [r["text"] for r in batch]
             logger.info("embed_document batch %s/%s: doc_id=%s chunks=%s", batch_num, total_batches, doc_id, len(batch))
             # Run blocking OpenAI API call in a thread to keep event loop free
-            vectors = await asyncio.to_thread(get_embeddings_batch, texts)
+            vectors = await get_embeddings_batch(texts)
             # Single transaction per batch for performance and consistency
             async with pool.acquire() as conn:
                 async with conn.transaction():
@@ -303,6 +300,17 @@ async def upload_documents(
         doc_dir = upload_root / str(doc_id)
         doc_dir.mkdir(parents=True, exist_ok=True)
         out_path = doc_dir / safe_name
+        # A2: Validate path is under upload_root BEFORE writing (defense-in-depth)
+        try:
+            if os.path.commonpath([str(out_path.resolve()), str(upload_root.resolve())]) != str(upload_root.resolve()):
+                shutil.rmtree(doc_dir, ignore_errors=True)
+                async with pool.acquire() as conn:
+                    await conn.execute("DELETE FROM documents WHERE id = $1", doc_id)
+                raise HTTPException(400, detail="Invalid file path")
+        except HTTPException:
+            raise
+        except OSError:
+            pass
         try:
             total_read = 0
             with open(out_path, "wb") as f:

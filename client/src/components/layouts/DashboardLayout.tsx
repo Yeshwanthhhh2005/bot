@@ -10,7 +10,9 @@ import {
   CreditCard,
   Settings as SettingsIcon,
   LogOut,
-  Menu
+  Menu,
+  MessageSquare,
+  Key,
 } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -22,9 +24,11 @@ const NAV_ITEMS = [
   { name: "Embedded Widget", href: "/app/widget", icon: Code },
   { name: "File Upload", href: "/app/upload", icon: UploadCloud },
   { name: "Query Analytics", href: "/app/analytics", icon: BarChart },
+  { name: "Conversations", href: "/app/conversations", icon: MessageSquare },
   { name: "Performance", href: "/app/performance", icon: Zap },
   { name: "Customization", href: "/app/customization", icon: Palette },
   { name: "Behavior", href: "/app/behavior", icon: Brain },
+  { name: "API Keys", href: "/app/api-keys", icon: Key },
   { name: "Pricing", href: "/app/pricing", icon: CreditCard },
   { name: "Settings", href: "/app/settings", icon: SettingsIcon },
 ];

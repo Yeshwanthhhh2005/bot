@@ -197,3 +197,114 @@ async def get_analytics_performance(
         period_start=str(start_d),
         period_end=str(end_d),
     )
+
+
+# ── Phase E: Enhanced analytics ───────────────────────────────────────────────
+
+@router.get("/unanswered")
+async def get_unanswered_queries(
+    project_id: UUID | None = Query(default=None),
+    limit: int = Query(default=20, ge=1, le=100),
+    current_user: TokenData = Depends(get_current_user),
+) -> dict:
+    """E2: Queries with low similarity (below threshold) — likely unanswered questions."""
+    try:
+        pool = await get_pool()
+    except RuntimeError:
+        raise HTTPException(503, detail="Database not available")
+    if project_id:
+        await _verify_project_ownership(pool, project_id, current_user.user_id)
+        pid = project_id
+    else:
+        pid = await _get_user_default_project(pool, current_user.user_id)
+    from server.config import get_settings
+    threshold = get_settings().rag_similarity_threshold
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            """SELECT question, answer, max_similarity, created_at
+               FROM queries
+               WHERE project_id=$1
+                 AND (max_similarity IS NULL OR max_similarity < $2)
+               ORDER BY created_at DESC LIMIT $3""",
+            pid, threshold, limit,
+        )
+    return {
+        "items": [
+            {
+                "question": r["question"],
+                "answer": r["answer"],
+                "max_similarity": r["max_similarity"],
+                "created_at": r["created_at"].isoformat(),
+            }
+            for r in rows
+        ]
+    }
+
+
+@router.get("/satisfaction")
+async def get_satisfaction_stats(
+    project_id: UUID | None = Query(default=None),
+    current_user: TokenData = Depends(get_current_user),
+) -> dict:
+    """E2: Satisfaction breakdown — thumbs up vs. thumbs down counts."""
+    try:
+        pool = await get_pool()
+    except RuntimeError:
+        raise HTTPException(503, detail="Database not available")
+    if project_id:
+        await _verify_project_ownership(pool, project_id, current_user.user_id)
+        pid = project_id
+    else:
+        pid = await _get_user_default_project(pool, current_user.user_id)
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            """SELECT
+                 count(*) FILTER (WHERE m.satisfaction = 1)  AS positive,
+                 count(*) FILTER (WHERE m.satisfaction = -1) AS negative,
+                 count(*) FILTER (WHERE m.satisfaction IS NOT NULL) AS total_rated
+               FROM messages m
+               JOIN chat_sessions s ON s.id = m.session_id
+               WHERE s.project_id = $1 AND m.role = 'assistant'""",
+            pid,
+        )
+    return {
+        "positive": int(row["positive"]) if row else 0,
+        "negative": int(row["negative"]) if row else 0,
+        "total_rated": int(row["total_rated"]) if row else 0,
+    }
+
+
+@router.get("/export")
+async def export_queries(
+    project_id: UUID | None = Query(default=None),
+    current_user: TokenData = Depends(get_current_user),
+):
+    """E2: Export queries as CSV."""
+    import io
+    import csv as csv_mod
+    from fastapi.responses import StreamingResponse as _SR
+    try:
+        pool = await get_pool()
+    except RuntimeError:
+        raise HTTPException(503, detail="Database not available")
+    if project_id:
+        await _verify_project_ownership(pool, project_id, current_user.user_id)
+        pid = project_id
+    else:
+        pid = await _get_user_default_project(pool, current_user.user_id)
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            "SELECT question, answer, max_similarity, response_time_ms, created_at FROM queries WHERE project_id=$1 ORDER BY created_at DESC LIMIT 5000",
+            pid,
+        )
+    buf = io.StringIO()
+    writer = csv_mod.writer(buf)
+    writer.writerow(["question", "answer", "max_similarity", "response_time_ms", "created_at"])
+    for r in rows:
+        writer.writerow([r["question"], r["answer"], r["max_similarity"], r["response_time_ms"], r["created_at"].isoformat()])
+    buf.seek(0)
+    return _SR(
+        iter([buf.getvalue()]),
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=queries.csv"},
+    )

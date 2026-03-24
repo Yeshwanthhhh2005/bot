@@ -89,8 +89,21 @@ class Settings(BaseSettings):
     rate_limit_queries_per_minute: int = 60
 
     # Phase 8: Supabase auth — verify JWTs issued by Supabase
-    # Get from: Supabase Dashboard → Project Settings → API → JWT Settings → JWT Secret
     supabase_jwt_secret: str = ""
+
+    # A3: OpenAI API timeout (seconds)
+    openai_timeout: int = 30
+
+    # A5: RAG similarity threshold (replaces hardcoded 0.30)
+    rag_similarity_threshold: float = 0.30
+
+    # Phase C: Stripe billing
+    stripe_secret_key: str = ""
+    stripe_webhook_secret: str = ""
+    stripe_publishable_key: str = ""
+
+    # Phase F: Sentry error tracking (optional)
+    sentry_dsn: str = ""
 
 
 @lru_cache

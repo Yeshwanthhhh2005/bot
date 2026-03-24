@@ -19,6 +19,12 @@ prometheus-client>=0.20.0
 # Phase 8: authentication (Supabase JWT verification)
 python-jose[cryptography]>=3.3.0
 
+# Phase C: billing
+stripe>=7.0.0
+
+# Phase F: error tracking (optional)
+sentry-sdk[fastapi]>=1.40.0
+
 # Tests
 pytest>=8.0.0
 pytest-asyncio>=0.24.0

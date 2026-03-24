@@ -138,14 +138,47 @@ async def verify_token(token: str) -> TokenData:
         ) from exc
 
 
+async def _verify_api_key(key: str) -> TokenData:
+    """D4: Verify a sk-bg- API key against the database. Updates last_used timestamp."""
+    import hashlib
+    from server.database import get_pool
+    key_hash = hashlib.sha256(key.encode()).hexdigest()
+    try:
+        pool = await get_pool()
+    except RuntimeError:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Could not validate credentials")
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT ak.user_id, u.email FROM api_keys ak JOIN users u ON u.id = ak.user_id WHERE ak.key_hash = $1",
+            key_hash,
+        )
+    if not row:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid API key",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    # Update last_used async (fire-and-forget)
+    try:
+        async with pool.acquire() as conn:
+            await conn.execute("UPDATE api_keys SET last_used = now() WHERE key_hash = $1", key_hash)
+    except Exception:
+        pass
+    return TokenData(user_id=row["user_id"], email=row["email"] or "")
+
+
 async def get_current_user(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(_bearer),
 ) -> TokenData:
-    """FastAPI dependency: require a valid Supabase JWT. Raises 401 if missing or invalid."""
+    """FastAPI dependency: require a valid Supabase JWT or sk-bg- API key. Raises 401 if missing or invalid."""
     if not credentials:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Not authenticated",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    return await verify_token(credentials.credentials)
+    token = credentials.credentials
+    # D4: API key auth — sk-bg- prefix indicates a BotGPT API key
+    if token.startswith("sk-bg-"):
+        return await _verify_api_key(token)
+    return await verify_token(token)

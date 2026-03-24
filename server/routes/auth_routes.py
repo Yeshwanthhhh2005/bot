@@ -36,7 +36,9 @@ class MeResponse(BaseModel):
 
 @router.get("/debug-token")
 async def debug_token(request: Request) -> dict:
-    """Temporary: decode the token and return what we see — helps diagnose JWT failures."""
+    """Temporary: decode the token — disabled in production (A4)."""
+    if get_settings().environment == "production":
+        raise HTTPException(404, detail="Not found")
     auth_header = request.headers.get("Authorization", "")
     if not auth_header.startswith("Bearer "):
         return {"error": "no_bearer", "header": auth_header[:40]}

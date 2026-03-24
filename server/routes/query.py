@@ -52,11 +52,13 @@ async def _verify_project_ownership(pool, project_id: UUID, user_id: UUID) -> No
 class QueryIn(BaseModel):
     question: str = Field(..., min_length=1, max_length=8000)
     project_id: UUID | None = None
+    session_id: UUID | None = None  # B3: optional conversation session
 
 
 class QueryOut(BaseModel):
     answer: str
     sources: list[str] = Field(default_factory=list)
+    session_id: UUID | None = None  # B3: returned session for multi-turn chat
 
 
 async def _retrieve_chunks_async(project_id: UUID, query_embedding: list[float], top_k: int) -> list[tuple[str, str]]:
@@ -77,9 +79,10 @@ async def _retrieve_chunks_async(project_id: UUID, query_embedding: list[float],
             query_vec,
             top_k,
         )
-    relevant = [r for r in rows if r["similarity"] > 0.30]
+    relevant = [r for r in rows if r["similarity"] > get_settings().rag_similarity_threshold]
     rows_to_use = relevant if relevant else list(rows[:2])
-    return [(r["text"], r["filename"] or "document") for r in rows_to_use]
+    max_sim = float(max((r["similarity"] for r in rows), default=0.0))
+    return [(r["text"], r["filename"] or "document") for r in rows_to_use], max_sim
 
 
 def _build_messages(context_text: str, question: str, system_prompt: str) -> list[dict]:
@@ -98,7 +101,7 @@ def _call_gpt4o(messages: list[dict], model: str, max_tokens: int = 800) -> str:
     api_key = settings.openai_api_key or getattr(settings, "openai_api_key", "")
     if not api_key:
         return get_settings().rag_fallback_answer
-    client = OpenAI(api_key=api_key)
+    client = OpenAI(api_key=api_key, timeout=get_settings().openai_timeout)
     resp = client.chat.completions.create(
         model=model,
         messages=messages,
@@ -154,7 +157,7 @@ async def query(
         raise HTTPException(status_code=503, detail=detail)
 
 
-async def _query_impl(request: Request, req: QueryIn, t0: float, request_id: str, project_id: UUID) -> QueryOut:
+async def _query_impl(_request: Request, req: QueryIn, t0: float, request_id: str, project_id: UUID) -> QueryOut:
     settings = get_settings()
     top_k = getattr(settings, "rag_top_k", 5) or 5
     system_prompt = getattr(settings, "rag_system_prompt", "") or ""
@@ -211,7 +214,7 @@ async def _query_impl(request: Request, req: QueryIn, t0: float, request_id: str
 
     # 1. Embed the question (same model as chunks); run sync OpenAI call in thread to avoid blocking event loop
     try:
-        query_vectors = await asyncio.to_thread(get_embeddings_batch, [req.question.strip()])
+        query_vectors = await get_embeddings_batch([req.question.strip()])
         query_embedding = query_vectors[0] if query_vectors else None
     except Exception as e:
         logger.exception("Query embedding failed project_id=%s request_id=%s: %s", project_id, request_id, e)
@@ -219,16 +222,17 @@ async def _query_impl(request: Request, req: QueryIn, t0: float, request_id: str
 
     if not query_embedding:
         elapsed_ms = int((time.monotonic() - t0) * 1000)
-        await _log_query(pool, project_id, req.question, fallback, [], elapsed_ms)
+        await _log_query(pool, project_id, req.question, fallback, [], elapsed_ms, None, None)
         return QueryOut(answer=fallback, sources=[])
 
-    # 2. Retrieve top-K chunks
+    # 2. Retrieve top-K chunks (B3, E1: also returns max_similarity)
+    max_sim: float = 0.0
     try:
-        chunks = await _retrieve_chunks_async(project_id, query_embedding, top_k)
+        chunks, max_sim = await _retrieve_chunks_async(project_id, query_embedding, top_k)
     except Exception as e:
         logger.exception("Retrieval failed project_id=%s request_id=%s: %s", project_id, request_id, e)
         elapsed_ms = int((time.monotonic() - t0) * 1000)
-        await _log_query(pool, project_id, req.question, fallback, [], elapsed_ms)
+        await _log_query(pool, project_id, req.question, fallback, [], elapsed_ms, None, None)
         return QueryOut(answer=fallback, sources=[])
 
     # 3. Build context and sources list (unique filenames)
@@ -238,53 +242,93 @@ async def _query_impl(request: Request, req: QueryIn, t0: float, request_id: str
             "Try rephrasing, or make sure you've uploaded documents that cover this topic and that they've finished processing."
         )
         elapsed_ms = int((time.monotonic() - t0) * 1000)
-        await _log_query(pool, project_id, req.question, no_context_message, [], elapsed_ms)
+        await _log_query(pool, project_id, req.question, no_context_message, [], elapsed_ms, None, max_sim)
         return QueryOut(answer=no_context_message, sources=[])
 
     context_parts = [f"[From {fn}]\n{text}" for text, fn in chunks]
     context_text = "\n\n".join(context_parts)
     sources = list(dict.fromkeys(fn for _, fn in chunks))  # preserve order, unique
 
-    # 4. Phase 7: Cap context size to avoid token overflow (GPT-4o 128k window; ~4 chars/token)
+    # 4. Cap context size to avoid token overflow
     max_context_chars = getattr(settings, "rag_max_context_chars", 12000) or 12000
     if len(context_text) > max_context_chars:
         context_text = context_text[:max_context_chars] + "\n\n[Context truncated.]"
 
-    # 5. Call GPT-4o (run sync client in thread to avoid blocking)
-    messages = _build_messages(context_text, req.question, system_prompt)
+    # B3: Load last 10 messages from session as conversation history
+    history_messages: list[dict] = []
+    session_id = req.session_id
+    if session_id:
+        try:
+            async with pool.acquire() as conn:
+                hist = await conn.fetch(
+                    "SELECT role, content FROM messages WHERE session_id = $1 ORDER BY created_at DESC LIMIT 10",
+                    session_id,
+                )
+            for r in reversed(hist):
+                history_messages.append({"role": r["role"] if r["role"] == "user" else "assistant", "content": r["content"]})
+        except Exception:
+            pass
+
+    # B3: Auto-create session if none provided
+    if not session_id:
+        try:
+            async with pool.acquire() as conn:
+                s_row = await conn.fetchrow(
+                    "INSERT INTO chat_sessions (project_id, source) VALUES ($1, 'dashboard') RETURNING id",
+                    project_id,
+                )
+            session_id = s_row["id"]
+        except Exception as e:
+            logger.warning("Failed to create session: %s", e)
+
+    # 5. Call GPT-4o
+    base_messages = _build_messages(context_text, req.question, system_prompt)
+    all_messages = history_messages + base_messages if history_messages else base_messages
     try:
-        answer = await asyncio.to_thread(_call_gpt4o, messages, chat_model, max_tokens)
+        answer = await asyncio.to_thread(_call_gpt4o, all_messages, chat_model, max_tokens)
     except Exception as e:
         logger.exception("GPT-4o call failed project_id=%s request_id=%s: %s", project_id, request_id, e)
         answer = fallback
 
     elapsed_ms = int((time.monotonic() - t0) * 1000)
-    await _log_query(pool, project_id, req.question, answer, sources, elapsed_ms)
+
+    # B3: Store user + assistant messages
+    if session_id:
+        try:
+            src_json = json.dumps(sources)
+            async with pool.acquire() as conn:
+                await conn.execute(
+                    "INSERT INTO messages (session_id, role, content) VALUES ($1, 'user', $2)",
+                    session_id, req.question,
+                )
+                await conn.execute(
+                    "INSERT INTO messages (session_id, role, content, sources, response_time_ms) VALUES ($1, 'assistant', $2, $3::jsonb, $4)",
+                    session_id, answer, src_json, elapsed_ms,
+                )
+                await conn.execute("UPDATE chat_sessions SET updated_at = now() WHERE id = $1", session_id)
+        except Exception as e:
+            logger.warning("Failed to store session messages: %s", e)
+
+    await _log_query(pool, project_id, req.question, answer, sources, elapsed_ms, session_id, max_sim)
     logger.info(
         "query done project_id=%s request_id=%s elapsed_ms=%s sources_count=%s",
-        project_id,
-        request_id,
-        elapsed_ms,
-        len(sources),
+        project_id, request_id, elapsed_ms, len(sources),
     )
-    return QueryOut(answer=answer, sources=sources)
+    return QueryOut(answer=answer, sources=sources, session_id=session_id)
 
 
-async def _log_query(pool, project_id: UUID, question: str, answer: str, sources: list[str], response_time_ms: int) -> None:
-    """Insert into queries table for analytics. sources stored as JSONB (pass JSON string for asyncpg)."""
+async def _log_query(
+    pool, project_id: UUID, question: str, answer: str, sources: list[str],
+    response_time_ms: int, session_id, max_similarity: float | None
+) -> None:
+    """Insert into queries table for analytics."""
     try:
         sources_json = json.dumps(sources) if sources is not None else "[]"
         async with pool.acquire() as conn:
             await conn.execute(
-                """
-                INSERT INTO queries (project_id, question, answer, sources, response_time_ms)
-                VALUES ($1, $2, $3, $4::jsonb, $5)
-                """,
-                project_id,
-                question,
-                answer,
-                sources_json,
-                response_time_ms,
+                """INSERT INTO queries (project_id, question, answer, sources, response_time_ms, session_id, max_similarity)
+                   VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7)""",
+                project_id, question, answer, sources_json, response_time_ms, session_id, max_similarity,
             )
     except Exception as e:
         logger.warning("Failed to log query: %s", e)

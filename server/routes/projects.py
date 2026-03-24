@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from server.auth import TokenData, get_current_user
@@ -88,6 +88,90 @@ async def list_projects(
             current_user.user_id,
         )
     return [ProjectOut(id=r["id"], name=r["name"]) for r in rows]
+
+
+class CreateProjectIn(BaseModel):
+    name: str = Field(default="New Project", max_length=100)
+
+
+@router.post("", response_model=ProjectOut)
+async def create_project(
+    body: CreateProjectIn,
+    current_user: TokenData = Depends(get_current_user),
+) -> ProjectOut:
+    """D1: Create a new project (checks plan project limit)."""
+    try:
+        pool = await get_pool()
+    except RuntimeError:
+        raise HTTPException(503, detail="Database not available")
+    # Check project limit from plan
+    async with pool.acquire() as conn:
+        sub = await conn.fetchrow(
+            "SELECT p.project_limit FROM subscriptions s JOIN plans p ON p.id = s.plan_id WHERE s.user_id = $1",
+            current_user.user_id,
+        )
+        limit = int(sub["project_limit"]) if sub else 1
+        count_row = await conn.fetchrow(
+            "SELECT count(*) AS n FROM projects WHERE user_id = $1", current_user.user_id
+        )
+        count = int(count_row["n"]) if count_row else 0
+    if count >= limit:
+        raise HTTPException(402, detail=f"Project limit reached ({limit}). Upgrade your plan to create more projects.")
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "INSERT INTO projects (name, user_id) VALUES ($1, $2) RETURNING id, name",
+            body.name, current_user.user_id,
+        )
+    return ProjectOut(id=row["id"], name=row["name"])
+
+
+class UpdateProjectIn(BaseModel):
+    name: str = Field(..., max_length=100)
+
+
+@router.put("/{project_id}", response_model=ProjectOut)
+async def update_project(
+    project_id: UUID,
+    body: UpdateProjectIn,
+    current_user: TokenData = Depends(get_current_user),
+) -> ProjectOut:
+    """D1: Rename a project."""
+    try:
+        pool = await get_pool()
+    except RuntimeError:
+        raise HTTPException(503, detail="Database not available")
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "UPDATE projects SET name=$1, updated_at=now() WHERE id=$2 AND user_id=$3 RETURNING id, name",
+            body.name, project_id, current_user.user_id,
+        )
+    if not row:
+        raise HTTPException(404, detail="Project not found")
+    return ProjectOut(id=row["id"], name=row["name"])
+
+
+@router.delete("/{project_id}", status_code=204)
+async def delete_project(
+    project_id: UUID,
+    current_user: TokenData = Depends(get_current_user),
+):
+    """D1: Delete a project and all its documents/sessions (CASCADE)."""
+    try:
+        pool = await get_pool()
+    except RuntimeError:
+        raise HTTPException(503, detail="Database not available")
+    # Prevent deleting the last project
+    async with pool.acquire() as conn:
+        count_row = await conn.fetchrow(
+            "SELECT count(*) AS n FROM projects WHERE user_id=$1", current_user.user_id
+        )
+        if count_row and int(count_row["n"]) <= 1:
+            raise HTTPException(400, detail="Cannot delete the last project.")
+        result = await conn.execute(
+            "DELETE FROM projects WHERE id=$1 AND user_id=$2", project_id, current_user.user_id
+        )
+    if result == "DELETE 0":
+        raise HTTPException(404, detail="Project not found")
 
 
 @router.get("/{project_id}/widget-config", response_model=WidgetConfigOut)

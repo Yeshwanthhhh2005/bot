@@ -33,7 +33,11 @@ from server.database import close_db, init_db
 from server.middleware.logging_middleware import LoggingMiddleware
 from server.middleware.rate_limit import RateLimitMiddleware
 from server.metrics import get_metrics
-from server.routes import analytics, auth_routes, documents, health, projects, query, settings_routes, widget_public
+from server.routes import (
+    analytics, auth_routes, documents, health, projects, query,
+    settings_routes, widget_public,
+)
+from server.routes import conversations, stream, billing, api_keys
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -198,8 +202,28 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# F1: GZip compression (minimum 500 bytes — skips small responses)
+from starlette.middleware.gzip import GZipMiddleware
+app.add_middleware(GZipMiddleware, minimum_size=500)
+
 # Phase 7: structured request logging + Prometheus metrics (outermost so all responses logged)
 app.add_middleware(LoggingMiddleware)
+
+# F6: Sentry error tracking (optional — only if SENTRY_DSN is set)
+def _init_sentry():
+    from server.config import get_settings
+    dsn = (getattr(get_settings(), "sentry_dsn", "") or "").strip()
+    if dsn:
+        try:
+            import sentry_sdk
+            from sentry_sdk.integrations.fastapi import FastApiIntegration
+            from sentry_sdk.integrations.starlette import StarletteIntegration
+            sentry_sdk.init(dsn=dsn, integrations=[StarletteIntegration(), FastApiIntegration()], traces_sample_rate=0.1)
+            logger.info("Sentry initialized")
+        except ImportError:
+            logger.warning("sentry-sdk not installed; skipping Sentry init")
+
+_init_sentry()
 
 
 def _project_root() -> Path:
@@ -225,6 +249,13 @@ app.include_router(query.router)
 app.include_router(widget_public.router)
 app.include_router(analytics.router)
 app.include_router(settings_routes.router)
+# Phase B
+app.include_router(conversations.router)
+app.include_router(stream.router)
+# Phase C
+app.include_router(billing.router)
+# Phase D
+app.include_router(api_keys.router)
 
 
 # ----- Phase 5: Widget (embed script + preview page) -----

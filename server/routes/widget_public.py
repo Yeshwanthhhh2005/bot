@@ -140,11 +140,13 @@ async def get_widget_config_public(
 class WidgetQueryIn(BaseModel):
     question: str = Field(..., min_length=1, max_length=8000)
     project_id: UUID
+    session_id: UUID | None = None  # B3: optional session for multi-turn history
 
 
 class WidgetQueryOut(BaseModel):
     answer: str
     sources: list[str] = Field(default_factory=list, exclude=True)
+    session_id: UUID | None = None  # B3: returned session ID
 
 
 def _is_conversational(question: str) -> bool:
@@ -342,7 +344,7 @@ async def widget_query(req: WidgetQueryIn) -> WidgetQueryOut:
     query_embedding = None
     if not skip_retrieval:
         try:
-            vectors = await asyncio.to_thread(get_embeddings_batch, [req.question.strip()])
+            vectors = await get_embeddings_batch([req.question.strip()])
             query_embedding = vectors[0] if vectors else None
         except Exception as e:
             logger.exception("widget_query: embedding failed project_id=%s: %s", req.project_id, e)
@@ -364,7 +366,7 @@ async def widget_query(req: WidgetQueryIn) -> WidgetQueryOut:
                 )
             # Only use chunks with cosine similarity > 0.30 (relevance threshold)
             # If none pass, fall back to top-2 so GPT always has some context
-            relevant = [r["text"] for r in rows if r["similarity"] > 0.30]
+            relevant = [r["text"] for r in rows if r["similarity"] > settings.rag_similarity_threshold]
             chunks = relevant if relevant else [r["text"] for r in rows[:2]]
         except Exception as e:
             logger.exception("widget_query: retrieval failed project_id=%s: %s", req.project_id, e)
@@ -402,7 +404,7 @@ async def widget_query(req: WidgetQueryIn) -> WidgetQueryOut:
         {"role": "user",   "content": req.question},
     ]
     try:
-        client = OpenAI(api_key=settings.openai_api_key)
+        client = OpenAI(api_key=settings.openai_api_key, timeout=settings.openai_timeout)
         resp = await asyncio.to_thread(
             lambda: client.chat.completions.create(
                 model=settings.chat_model,
@@ -416,21 +418,54 @@ async def widget_query(req: WidgetQueryIn) -> WidgetQueryOut:
         logger.exception("widget_query: GPT call failed project_id=%s: %s", req.project_id, e)
         answer = fallback
 
-    # ── Log & return ──────────────────────────────────────────────────────────
-    # Fire-and-forget: schedule the DB write without blocking the response.
+    # ── B3: Session management + store messages ───────────────────────────────
     elapsed_ms = int((time.monotonic() - t0) * 1000)
-    asyncio.create_task(_log_query(pool, req.project_id, req.question, answer, elapsed_ms))
-    return WidgetQueryOut(answer=answer, sources=[])
+    session_id = req.session_id
 
+    async def _persist():
+        nonlocal session_id
+        try:
+            # Auto-create session if needed
+            if not session_id:
+                async with pool.acquire() as conn:
+                    s_row = await conn.fetchrow(
+                        "INSERT INTO chat_sessions (project_id, source) VALUES ($1, 'widget') RETURNING id",
+                        req.project_id,
+                    )
+                session_id = s_row["id"]
+            # Store messages
+            async with pool.acquire() as conn:
+                await conn.execute(
+                    "INSERT INTO messages (session_id, role, content) VALUES ($1, 'user', $2)",
+                    session_id, req.question,
+                )
+                await conn.execute(
+                    "INSERT INTO messages (session_id, role, content, response_time_ms) VALUES ($1, 'assistant', $2, $3)",
+                    session_id, answer, elapsed_ms,
+                )
+                await conn.execute("UPDATE chat_sessions SET updated_at = now() WHERE id = $1", session_id)
+            # E1: compute max_similarity from retrieval rows
+            max_sim = None
+            if query_embedding is not None:
+                from pgvector import Vector
+                q_vec = Vector(query_embedding)
+                async with pool.acquire() as conn:
+                    sim_row = await conn.fetchrow(
+                        """SELECT max(1 - (c.embedding <=> $2::vector)) AS max_sim
+                           FROM chunks c JOIN documents d ON d.id = c.document_id
+                           WHERE d.project_id = $1 AND c.embedding IS NOT NULL""",
+                        req.project_id, q_vec,
+                    )
+                max_sim = float(sim_row["max_sim"]) if sim_row and sim_row["max_sim"] is not None else None
+            # Log query
+            async with pool.acquire() as conn:
+                await conn.execute(
+                    "INSERT INTO queries (project_id, question, answer, sources, response_time_ms, session_id, max_similarity)"
+                    " VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7)",
+                    req.project_id, req.question, answer, "[]", elapsed_ms, session_id, max_sim,
+                )
+        except Exception:
+            pass
 
-async def _log_query(pool, project_id: UUID, question: str, answer: str, elapsed_ms: int) -> None:
-    """Async fire-and-forget: write query to analytics table. Failures are silently ignored."""
-    try:
-        async with pool.acquire() as conn:
-            await conn.execute(
-                "INSERT INTO queries (project_id, question, answer, sources, response_time_ms)"
-                " VALUES ($1,$2,$3,$4::jsonb,$5)",
-                project_id, question, answer, "[]", elapsed_ms,
-            )
-    except Exception:
-        pass
+    asyncio.create_task(_persist())
+    return WidgetQueryOut(answer=answer, sources=[], session_id=session_id)

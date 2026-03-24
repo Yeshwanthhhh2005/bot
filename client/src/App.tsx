@@ -33,6 +33,8 @@ import Customization from "@/pages/dashboard/customization";
 import Behavior from "@/pages/dashboard/behavior";
 import Settings from "@/pages/dashboard/settings";
 import DashboardPricing from "@/pages/dashboard/pricing";
+import Conversations from "@/pages/dashboard/conversations";
+import ApiKeys from "@/pages/dashboard/api-keys";
 
 function Router() {
   return (
@@ -50,9 +52,11 @@ function Router() {
               <Route path="/app/widget" component={EmbedWidget} />
               <Route path="/app/upload" component={FileUpload} />
               <Route path="/app/analytics" component={Analytics} />
+              <Route path="/app/conversations" component={Conversations} />
               <Route path="/app/performance" component={Performance} />
               <Route path="/app/customization" component={Customization} />
               <Route path="/app/behavior" component={Behavior} />
+              <Route path="/app/api-keys" component={ApiKeys} />
               <Route path="/app/settings" component={Settings} />
               <Route path="/app/pricing" component={DashboardPricing} />
               <Route path="/app" component={RedirectToWidget} />

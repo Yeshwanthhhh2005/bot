@@ -60,6 +60,9 @@
     coffee:   { headerBg: "#7c3f00", panelBg: "#fdf6ee", botMsgBg: "#f5e0c0", userMsgBg: "#7c3f00", panelText: "#3b1f0a", border: "rgba(124,63,0,.1)",     inputBg: "#fff",    inputText: "#3b1f0a", inputBorder: "rgba(124,63,0,.3)"  },
   };
 
+  // ── Session state (B5) ──────────────────────────────────────────────────────
+  var sessionId = null;  // persisted across messages in this widget session
+
   // ── State ───────────────────────────────────────────────────────────────────
   var config = {
     bot_name: "Assistant",
@@ -131,7 +134,11 @@
       ".botgpt-input{flex:1;padding:10px 14px;border:1px solid rgba(0,0,0,.12);border-radius:20px;font-size:14px;outline:none;background:#fff;color:#1f2937}" +
       ".botgpt-input:focus{box-shadow:0 0 0 2px rgba(99,102,241,.25)}" +
       ".botgpt-send{width:40px;height:40px;border:none;border-radius:50%;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0;transition:opacity .15s}" +
-      ".botgpt-send:disabled{opacity:.45;cursor:not-allowed}";
+      ".botgpt-send:disabled{opacity:.45;cursor:not-allowed}" +
+      ".botgpt-feedback{display:flex;gap:4px;margin-top:4px}" +
+      ".botgpt-thumb{background:transparent;border:none;cursor:pointer;font-size:14px;opacity:.55;transition:opacity .15s;padding:2px 4px;border-radius:4px}" +
+      ".botgpt-thumb:hover{opacity:1}" +
+      ".botgpt-thumb.active{opacity:1;background:rgba(99,102,241,.12)}";
     document.head.appendChild(style);
   }
 
@@ -356,25 +363,131 @@
     return div;
   }
 
+  // B5: Add thumbs up/down buttons below a bot message
+  function addFeedbackButtons(msgDiv, messageId) {
+    if (!msgDiv || !messageId || !sessionId) return;
+    var wrap = document.createElement("div");
+    wrap.className = "botgpt-feedback";
+    var upBtn = document.createElement("button");
+    upBtn.className = "botgpt-thumb";
+    upBtn.title = "Helpful";
+    upBtn.textContent = "👍";
+    var downBtn = document.createElement("button");
+    downBtn.className = "botgpt-thumb";
+    downBtn.title = "Not helpful";
+    downBtn.textContent = "👎";
+    function sendRating(val, active, other) {
+      active.classList.add("active");
+      other.disabled = true;
+      fetch(apiBase + "/api/sessions/" + sessionId + "/messages/" + messageId + "/satisfaction", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ satisfaction: val }),
+      }).catch(function () {});
+    }
+    upBtn.addEventListener("click", function () { sendRating(1, upBtn, downBtn); });
+    downBtn.addEventListener("click", function () { sendRating(-1, downBtn, upBtn); });
+    wrap.appendChild(upBtn);
+    wrap.appendChild(downBtn);
+    msgDiv.parentNode && msgDiv.parentNode.insertBefore(wrap, msgDiv.nextSibling);
+  }
+
   function removeTypingIndicator() {
     var typing = messagesEl && messagesEl.querySelector(".botgpt-msg.bot.typing");
     if (typing) typing.remove();
   }
 
+  // B5: Streaming send with fallback to non-streaming
   function sendMessage(question) {
     messages.push({ role: "user", content: question });
     appendMessage("user", question, false);
-    appendMessage("bot", "Thinking…", true);
+    var typingDiv = appendMessage("bot", "Thinking…", true);
+    if (inputEl) inputEl.disabled = true;
 
+    var body = { question: question, project_id: projectId };
+    if (sessionId) body.session_id = sessionId;
+
+    var streamUrl = apiBase + "/api/widget/query/stream";
+    var useStream = typeof window.ReadableStream !== "undefined" && typeof window.TextDecoder !== "undefined";
+
+    if (useStream) {
+      fetch(streamUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      })
+        .then(function (res) {
+          if (!res.ok || !res.body) throw new Error("stream_unavailable");
+          return res;
+        })
+        .then(function (res) {
+          removeTypingIndicator();
+          var botDiv = appendMessage("bot", "", false);
+          var reader = res.body.getReader();
+          var decoder = new TextDecoder();
+          var buffer = "";
+          var fullAnswer = "";
+          var lastMessageId = null;
+
+          function pump() {
+            return reader.read().then(function (r) {
+              if (r.done) {
+                if (inputEl) inputEl.disabled = false;
+                if (inputEl) inputEl.focus();
+                if (lastMessageId) addFeedbackButtons(botDiv, lastMessageId);
+                return;
+              }
+              buffer += decoder.decode(r.value, { stream: true });
+              var lines = buffer.split("\n");
+              buffer = lines.pop();
+              lines.forEach(function (line) {
+                if (!line.startsWith("data: ")) return;
+                try {
+                  var evt = JSON.parse(line.slice(6));
+                  if (evt.type === "token") {
+                    fullAnswer += evt.content;
+                    if (botDiv) botDiv.textContent = fullAnswer;
+                    if (messagesEl) messagesEl.scrollTop = messagesEl.scrollHeight;
+                  } else if (evt.type === "session_id") {
+                    sessionId = evt.content;
+                  } else if (evt.type === "message_id") {
+                    lastMessageId = evt.content;
+                  } else if (evt.type === "done") {
+                    if (evt.session_id) sessionId = evt.session_id;
+                  } else if (evt.type === "error") {
+                    if (botDiv) botDiv.textContent = evt.content || "Something went wrong.";
+                  }
+                } catch (_) {}
+              });
+              return pump();
+            });
+          }
+
+          pump().catch(function () {
+            if (inputEl) inputEl.disabled = false;
+            if (botDiv && !botDiv.textContent) botDiv.textContent = "Something went wrong. Please try again.";
+          });
+        })
+        .catch(function () {
+          // Fallback to non-streaming on error
+          _sendNonStreaming(question, body, typingDiv);
+        });
+    } else {
+      _sendNonStreaming(question, body, typingDiv);
+    }
+  }
+
+  function _sendNonStreaming(question, body, existingTypingDiv) {
+    if (!existingTypingDiv) appendMessage("bot", "Thinking…", true);
     fetch(apiBase + "/api/widget/query", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ question: question, project_id: projectId }),
+      body: JSON.stringify(body),
     })
       .then(function (res) {
-        return res.text().then(function (text) {
+        return res.text().then(function (t) {
           var data = null;
-          try { data = text ? JSON.parse(text) : null; } catch (_) {}
+          try { data = t ? JSON.parse(t) : null; } catch (_) {}
           if (!res.ok) {
             var detail = (data && data.detail) ? (typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail)) : (res.statusText || "Request failed");
             throw new Error(detail);
@@ -385,12 +498,17 @@
       .then(function (data) {
         removeTypingIndicator();
         var answer = (data && data.answer) ? data.answer : "Sorry, I couldn't get an answer.";
+        if (data && data.session_id) sessionId = data.session_id;
         messages.push({ role: "bot", content: answer });
         appendMessage("bot", answer, false);
       })
       .catch(function (err) {
         removeTypingIndicator();
         appendMessage("bot", (err && err.message) ? err.message : "Something went wrong. Please try again.", false);
+      })
+      .finally(function () {
+        if (inputEl) inputEl.disabled = false;
+        if (inputEl) inputEl.focus();
       });
   }
 
