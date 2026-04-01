@@ -244,20 +244,20 @@ function ColorRow({
           type="color"
           value={effective}
           onChange={(e) => onChange(e.target.value)}
-          className="w-10 h-10 rounded-lg border border-white/10 cursor-pointer bg-transparent flex-shrink-0"
+          className="w-10 h-10 rounded-lg border border-border cursor-pointer bg-transparent flex-shrink-0"
         />
         <input
           type="text"
           value={value}
           onChange={(e) => onChange(e.target.value)}
           placeholder={placeholder}
-          className="flex-1 bg-black/40 border border-white/10 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-1 focus:ring-primary/50"
+          className="flex-1 bg-background border border-input rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-1 focus:ring-primary/50"
         />
         {value && (
           <button
             type="button"
             onClick={() => onChange("")}
-            className="text-xs text-muted-foreground hover:text-foreground border border-white/10 rounded-lg px-2 py-2 flex-shrink-0"
+            className="text-xs text-muted-foreground hover:text-foreground border border-border rounded-lg px-2 py-2 flex-shrink-0"
             title="Reset to theme default"
           >
             Reset
@@ -368,8 +368,8 @@ export default function Customization() {
         <div className="lg:col-span-2 space-y-6">
 
           {/* Bot Icon + Shape */}
-          <div className="glass-card rounded-2xl border-white/5 overflow-hidden">
-            <div className="px-6 py-4 border-b border-white/5 bg-white/[0.02]">
+          <div className="glass-card rounded-2xl border-border overflow-hidden">
+            <div className="px-6 py-4 border-b border-border bg-muted/40">
               <h3 className="font-medium">Chat Button</h3>
               <p className="text-xs text-muted-foreground mt-0.5">Choose an icon, shape, and whether it glows.</p>
             </div>
@@ -390,7 +390,7 @@ export default function Customization() {
                           className={`group relative flex flex-col items-center gap-1.5 p-3 rounded-xl border transition-all duration-150 ${
                             isSelected
                               ? "border-primary bg-primary/10 text-primary"
-                              : "border-white/10 bg-white/[0.02] text-muted-foreground hover:border-white/20 hover:bg-white/5"
+                              : "border-border bg-background text-muted-foreground hover:border-border hover:bg-muted/50"
                           }`}
                           title="Upload custom icon"
                         >
@@ -416,7 +416,7 @@ export default function Customization() {
                         className={`relative flex flex-col items-center gap-1.5 p-3 rounded-xl border transition-all duration-150 ${
                           isSelected
                             ? "border-primary bg-primary/10 text-primary"
-                            : "border-white/10 bg-white/[0.02] text-muted-foreground hover:border-white/20 hover:bg-white/5"
+                            : "border-border bg-background text-muted-foreground hover:border-border hover:bg-muted/50"
                         }`}
                       >
                         <Icon size={22} />
@@ -449,7 +449,7 @@ export default function Customization() {
                         className={`relative flex flex-col items-center gap-3 py-4 px-2 rounded-xl border transition-all duration-150 ${
                           isSelected
                             ? "border-primary bg-primary/10"
-                            : "border-white/10 bg-white/[0.02] hover:border-white/20 hover:bg-white/5"
+                            : "border-border bg-background hover:border-border hover:bg-muted/50"
                         }`}
                       >
                         {/* Shape preview */}
@@ -494,11 +494,11 @@ export default function Customization() {
                         className={`relative flex flex-col items-center gap-2 py-3 px-2 rounded-xl border transition-all duration-150 ${
                           isSelected
                             ? "border-primary bg-primary/10"
-                            : "border-white/10 bg-white/[0.02] hover:border-white/20 hover:bg-white/5"
+                            : "border-border bg-background hover:border-border hover:bg-muted/50"
                         }`}
                       >
                         <div
-                          className="rounded-full bg-white/20 flex-shrink-0"
+                          className="rounded-full bg-muted/50 flex-shrink-0"
                           style={{ width: Math.round(size.px * 0.5), height: Math.round(size.px * 0.5) }}
                         />
                         <span className={`text-[11px] font-medium ${isSelected ? "text-primary" : "text-muted-foreground"}`}>
@@ -516,7 +516,7 @@ export default function Customization() {
               </div>
 
               {/* Glow toggle */}
-              <div className="flex items-center justify-between p-4 rounded-xl bg-white/[0.02] border border-white/5">
+              <div className="flex items-center justify-between p-4 rounded-xl bg-muted/40 border border-border">
                 <div>
                   <p className="text-sm font-medium">Glow effect</p>
                   <p className="text-xs text-muted-foreground mt-0.5">Animate a soft glow around the chat button to draw attention.</p>
@@ -540,8 +540,8 @@ export default function Customization() {
           </div>
 
           {/* Chat Theme */}
-          <div className="glass-card rounded-2xl border-white/5 overflow-hidden">
-            <div className="px-6 py-4 border-b border-white/5 bg-white/[0.02]">
+          <div className="glass-card rounded-2xl border-border overflow-hidden">
+            <div className="px-6 py-4 border-b border-border bg-muted/40">
               <h3 className="font-medium">Chatbot Theme</h3>
               <p className="text-xs text-muted-foreground mt-0.5">Sets the color scheme for the button, header, and chat panel.</p>
             </div>
@@ -563,7 +563,7 @@ export default function Customization() {
                         text_color: "",
                       }))}
                       className={`relative flex flex-col rounded-xl overflow-hidden border transition-all duration-150 ${
-                        isSelected ? "border-primary ring-2 ring-primary/30" : "border-white/10 hover:border-white/25"
+                        isSelected ? "border-primary ring-2 ring-primary/30" : "border-border hover:border-primary/50"
                       }`}
                     >
                       <div className="h-8" style={{ background: theme.header }} />
@@ -590,8 +590,8 @@ export default function Customization() {
           </div>
 
           {/* Bot Identity */}
-          <div className="glass-card rounded-2xl border-white/5 overflow-hidden">
-            <div className="px-6 py-4 border-b border-white/5 bg-white/[0.02]">
+          <div className="glass-card rounded-2xl border-border overflow-hidden">
+            <div className="px-6 py-4 border-b border-border bg-muted/40">
               <h3 className="font-medium">Bot Name & Icon Color</h3>
               <p className="text-xs text-muted-foreground mt-0.5">Used when "Default" theme is selected, or to override the theme's header color.</p>
             </div>
@@ -601,7 +601,7 @@ export default function Customization() {
                 <input
                   value={appearance.bot_name}
                   onChange={(e) => setAppearance((a) => ({ ...a, bot_name: e.target.value }))}
-                  className="w-full mt-2 bg-black/40 border border-white/10 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary/50"
+                  className="w-full mt-2 bg-background border border-input rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary/50"
                   placeholder="Assistant"
                 />
               </div>
@@ -612,13 +612,13 @@ export default function Customization() {
                     type="color"
                     value={appearance.theme_color}
                     onChange={(e) => setAppearance((a) => ({ ...a, theme_color: e.target.value }))}
-                    className="w-10 h-10 rounded-lg border border-white/10 cursor-pointer bg-transparent"
+                    className="w-10 h-10 rounded-lg border border-border cursor-pointer bg-transparent"
                   />
                   <input
                     type="text"
                     value={appearance.theme_color}
                     onChange={(e) => setAppearance((a) => ({ ...a, theme_color: e.target.value }))}
-                    className="flex-1 bg-black/40 border border-white/10 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-1 focus:ring-primary/50"
+                    className="flex-1 bg-background border border-input rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-1 focus:ring-primary/50"
                   />
                 </div>
               </div>
@@ -629,7 +629,7 @@ export default function Customization() {
                   type="url"
                   value={appearance.avatar_url}
                   onChange={(e) => setAppearance((a) => ({ ...a, avatar_url: e.target.value, icon_style: e.target.value ? "custom" : a.icon_style }))}
-                  className="w-full bg-black/40 border border-white/10 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary/50"
+                  className="w-full bg-background border border-input rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary/50"
                   placeholder="https://example.com/avatar.png"
                 />
               </div>
@@ -637,8 +637,8 @@ export default function Customization() {
           </div>
 
           {/* Message Colors */}
-          <div className="glass-card rounded-2xl border-white/5 overflow-hidden">
-            <div className="px-6 py-4 border-b border-white/5 bg-white/[0.02]">
+          <div className="glass-card rounded-2xl border-border overflow-hidden">
+            <div className="px-6 py-4 border-b border-border bg-muted/40">
               <h3 className="font-medium">Message Colors</h3>
               <p className="text-xs text-muted-foreground mt-0.5">
                 Override the theme's default bubble colors. Leave blank to use the theme's colors.
@@ -680,8 +680,8 @@ export default function Customization() {
 
         {/* ── Right / live preview ─────────────────────────────────────────── */}
         <div className="lg:sticky lg:top-6 lg:self-start">
-          <div className="glass-card rounded-2xl border-white/5 overflow-hidden">
-            <div className="px-6 py-4 border-b border-white/5 bg-white/[0.02]">
+          <div className="glass-card rounded-2xl border-border overflow-hidden">
+            <div className="px-6 py-4 border-b border-border bg-muted/40">
               <h3 className="font-medium text-sm">Live Preview</h3>
               <p className="text-xs text-muted-foreground mt-0.5">Updates as you change settings.</p>
             </div>

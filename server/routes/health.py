@@ -2,9 +2,12 @@
 Health and status endpoints.
 - GET /health, GET /status: simple { "status": "ok" } for load balancers and devs.
 - GET /api/health: detailed health including DB connectivity.
+- GET /health/deep: deep check — DB, OpenAI key, and disk space.
 """
 from __future__ import annotations
 
+import logging
+import shutil
 from datetime import datetime, timezone
 from typing import Any
 
@@ -13,6 +16,8 @@ from fastapi.responses import JSONResponse
 
 from server.config import get_settings
 from server.database import check_db
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["health"])
 
@@ -62,3 +67,67 @@ async def health_detailed() -> JSONResponse:
     if not db_ok:
         return JSONResponse(payload, status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
     return JSONResponse(payload)
+
+
+@router.get("/health/deep")
+async def health_deep() -> JSONResponse:
+    """
+    Deep health check: database, OpenAI API key, and upload disk space.
+    Returns overall status: healthy | degraded | unhealthy.
+    """
+    settings = get_settings()
+    checks: dict[str, str] = {}
+    overall = "healthy"
+
+    # ── Database ──────────────────────────────────────────────────────────────
+    if not (settings.database_url or "").strip():
+        checks["database"] = "not_configured"
+        overall = "unhealthy"
+    else:
+        try:
+            db_ok = await check_db()
+            checks["database"] = "ok" if db_ok else "unreachable"
+            if not db_ok:
+                overall = "unhealthy"
+        except Exception as exc:
+            logger.error("health_deep: db check failed: %s", exc)
+            checks["database"] = "error"
+            overall = "unhealthy"
+
+    # ── OpenAI API key ────────────────────────────────────────────────────────
+    openai_key = (getattr(settings, "openai_api_key", "") or "").strip()
+    if openai_key:
+        checks["openai"] = "ok"
+    else:
+        checks["openai"] = "key_not_set"
+        if overall == "healthy":
+            overall = "degraded"
+
+    # ── Disk space for uploads directory ─────────────────────────────────────
+    try:
+        uploads_path = getattr(settings, "upload_dir", "uploads") or "uploads"
+        disk = shutil.disk_usage(uploads_path)
+        free_gb = disk.free / (1024 ** 3)
+        if free_gb < 1.0:
+            checks["disk"] = f"low ({free_gb:.2f} GB free)"
+            if overall == "healthy":
+                overall = "degraded"
+        else:
+            checks["disk"] = f"ok ({free_gb:.1f} GB free)"
+    except Exception as exc:
+        logger.warning("health_deep: disk check failed: %s", exc)
+        checks["disk"] = "check_failed"
+
+    http_status = (
+        status.HTTP_200_OK if overall == "healthy"
+        else status.HTTP_503_SERVICE_UNAVAILABLE if overall == "unhealthy"
+        else status.HTTP_200_OK  # degraded is still 200 — service is up
+    )
+    return JSONResponse(
+        {
+            "status": overall,
+            "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+            "checks": checks,
+        },
+        status_code=http_status,
+    )

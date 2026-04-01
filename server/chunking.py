@@ -29,7 +29,7 @@ def chunk_text(text: str) -> list[str]:
 
     text = text.strip()
     if len(text) <= CHUNK_SIZE_CHARS:
-        return [text] if len(text) >= MIN_CHUNK_CHARS else []
+        return [text]  # Always return a complete document as one chunk
 
     chunks: list[str] = []
     paragraphs = re.split(r"\n\s*\n", text)

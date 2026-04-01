@@ -2,9 +2,11 @@
 Auth routes for BotGPT (Supabase auth).
 
 Supabase handles signup/login on the frontend.
-This router only provides:
-  GET /api/auth/me — validate Supabase JWT, upsert user in our DB,
-                     create default project on first login, return user + project_id.
+This router provides:
+  GET  /api/auth/me                  — validate Supabase JWT, upsert user in our DB,
+                                       create default project on first login, return user + project_id.
+  PUT  /api/auth/onboarding-complete — mark onboarding wizard as completed for the user.
+  GET  /api/auth/debug-token         — dev-only: decode JWT for troubleshooting.
 """
 from __future__ import annotations
 
@@ -13,7 +15,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from jose import jwt as jose_jwt
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from server.auth import TokenData, get_current_user
 from server.config import get_settings
@@ -21,22 +23,25 @@ from server.database import get_pool
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/auth", tags=["auth"])
+router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 
 
 class UserOut(BaseModel):
-    id: UUID
-    email: str
+    id: UUID = Field(..., description="User UUID (from Supabase)", example="550e8400-e29b-41d4-a716-446655440000")
+    email: str = Field(..., description="User email address", example="user@example.com")
 
 
 class MeResponse(BaseModel):
-    user: UserOut
-    default_project_id: UUID | None = None
+    """Response from /api/auth/me — returned after every login / session restore."""
+    user: UserOut = Field(..., description="Authenticated user info")
+    default_project_id: UUID | None = Field(None, description="The user's first/default project UUID")
+    is_new_user: bool = Field(False, description="True only on the very first login when the user row was just created")
+    onboarding_completed: bool = Field(False, description="Whether the user has completed the onboarding wizard")
 
 
 @router.get("/debug-token")
 async def debug_token(request: Request) -> dict:
-    """Temporary: decode the token — disabled in production (A4)."""
+    """Dev-only: decode the Supabase JWT for troubleshooting. Disabled in production."""
     if get_settings().environment == "production":
         raise HTTPException(404, detail="Not found")
     auth_header = request.headers.get("Authorization", "")
@@ -48,7 +53,6 @@ async def debug_token(request: Request) -> dict:
         payload = jose_jwt.decode(token, secret, algorithms=["HS256"], options={"verify_aud": False})
         return {"ok": True, "sub": payload.get("sub"), "email": payload.get("email"), "exp": payload.get("exp"), "aud": payload.get("aud")}
     except Exception as e:
-        # Try to decode header/claims without verification so we can see the token structure
         try:
             unverified = jose_jwt.get_unverified_claims(token)
             header = jose_jwt.get_unverified_header(token)
@@ -60,24 +64,24 @@ async def debug_token(request: Request) -> dict:
 @router.get("/me", response_model=MeResponse)
 async def get_me(current_user: TokenData = Depends(get_current_user)) -> MeResponse:
     """
-    Called by the frontend after every Supabase login/session restore.
+    Called by the frontend after every Supabase login or session restore.
     - Upserts the user in our users table (keyed by Supabase UUID).
     - Creates a default project on first login.
-    - Returns user info + default_project_id for the frontend to store.
+    - Returns user info, default_project_id, is_new_user flag, and onboarding status.
     """
     try:
         pool = await get_pool()
     except RuntimeError:
         raise HTTPException(503, detail="Database not available")
     async with pool.acquire() as conn:
-        # Upsert user — insert on first login, update email on subsequent logins.
-        # username = email (legacy column; now nullable after Supabase migration).
+        # Upsert user — INSERT on first login, UPDATE email on subsequent logins.
+        # Track is_new_user by checking if the row was just inserted (xmax = 0).
         user_row = await conn.fetchrow(
             """
             INSERT INTO users (id, email, username)
             VALUES ($1, $2, $2)
             ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email
-            RETURNING id, email
+            RETURNING id, email, onboarding_completed, (xmax = 0) AS is_new_insert
             """,
             current_user.user_id,
             current_user.email,
@@ -89,8 +93,10 @@ async def get_me(current_user: TokenData = Depends(get_current_user)) -> MeRespo
             current_user.user_id,
         )
 
-        # Create default project on first login
+        # Create default project on first login (when no project exists yet)
+        is_new_user = bool(user_row.get("is_new_insert", False)) if user_row else False
         if not project:
+            is_new_user = True  # no project = definitely first login
             async with conn.transaction():
                 project = await conn.fetchrow(
                     "INSERT INTO projects (name, user_id) VALUES ($1, $2) RETURNING id",
@@ -101,7 +107,31 @@ async def get_me(current_user: TokenData = Depends(get_current_user)) -> MeRespo
     if not user_row:
         raise HTTPException(status_code=500, detail="Failed to upsert user")
 
+    onboarding_completed = bool(user_row.get("onboarding_completed", False))
+
     return MeResponse(
         user=UserOut(id=user_row["id"], email=user_row["email"]),
         default_project_id=project["id"] if project else None,
+        is_new_user=is_new_user,
+        onboarding_completed=onboarding_completed,
     )
+
+
+@router.put("/onboarding-complete")
+async def complete_onboarding(
+    current_user: TokenData = Depends(get_current_user),
+) -> dict:
+    """
+    Mark the onboarding wizard as completed for the authenticated user.
+    Called by the frontend when the user finishes or skips the onboarding flow.
+    """
+    try:
+        pool = await get_pool()
+    except RuntimeError:
+        raise HTTPException(503, detail="Database not available")
+    async with pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE users SET onboarding_completed = TRUE WHERE id = $1",
+            current_user.user_id,
+        )
+    return {"ok": True}

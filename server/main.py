@@ -28,6 +28,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.responses import Response as StarletteResponse
 
 from server.database import close_db, init_db
 from server.middleware.logging_middleware import LoggingMiddleware
@@ -37,7 +39,7 @@ from server.routes import (
     analytics, auth_routes, documents, health, projects, query,
     settings_routes, widget_public,
 )
-from server.routes import conversations, stream, billing, api_keys
+from server.routes import conversations, stream, billing, api_keys, handoffs
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -104,6 +106,42 @@ async def lifespan(app: FastAPI):
         logger.exception("Database init failed: %s", e)
         logger.error("STARTUP_DB_FAILED: %s: %s", type(e).__name__, str(e))
         logger.warning("Running without database; set DATABASE_URL and restart.")
+    # ── Validate OPENAI_API_KEY ───────────────────────────────────────────────
+    openai_key = (s.openai_api_key or "").strip()
+    if not openai_key:
+        logger.error(
+            "STARTUP_MISSING_CONFIG: OPENAI_API_KEY is not set. "
+            "Add OPENAI_API_KEY to .env (project root) and restart. "
+            "Embeddings and chat will not work until this is fixed."
+        )
+    else:
+        try:
+            from openai import AsyncOpenAI as _AsyncOpenAI
+            _test_client = _AsyncOpenAI(api_key=openai_key)
+            _models = await _test_client.models.list()
+            logger.info("OpenAI API key validated (%d models available).", len(list(_models.data)))
+        except Exception as _oe:
+            logger.warning(
+                "OpenAI API key validation failed: %s. "
+                "Check that OPENAI_API_KEY is correct and has API access.",
+                _oe,
+            )
+
+    # ── Validate Supabase config ──────────────────────────────────────────────
+    supabase_jwt = (getattr(s, "supabase_jwt_secret", "") or "").strip()
+    supabase_url = (os.getenv("VITE_SUPABASE_URL", "") or "").strip()
+    if not supabase_jwt and not supabase_url:
+        logger.warning(
+            "STARTUP_MISSING_CONFIG: Neither SUPABASE_JWT_SECRET nor VITE_SUPABASE_URL is set. "
+            "Authentication will not work. Add them to .env and restart."
+        )
+    else:
+        logger.info(
+            "Supabase config present (jwt_secret=%s, url=%s).",
+            bool(supabase_jwt),
+            bool(supabase_url),
+        )
+
     try:
         yield
     finally:
@@ -113,8 +151,16 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="BotGPT API",
+    description=(
+        "AI-powered customer support chatbot platform built on RAG. "
+        "Upload documents and get a ready-to-embed chatbot. "
+        "\n\n**Quickstart:** Upload docs → embed → query with GPT-4o → copy the widget embed code."
+        "\n\n**Auth:** All `/api/*` endpoints (except `/widget-public/*`) require a Supabase JWT "
+        "in the `Authorization: Bearer <token>` header."
+    ),
     version="1.0.0",
-    description="RAG-powered chatbot backend: upload docs, embed, query with GPT-4o.",
+    docs_url="/docs",
+    redoc_url="/redoc",
     lifespan=lifespan,
 )
 
@@ -184,6 +230,24 @@ def _cors_config():
 
 _origins, _credentials = _cors_config()
 
+# ── Security headers middleware ───────────────────────────────────────────────
+class SecurityHeadersMiddleware(BaseHTTPMiddleware):
+    """Add security headers to every response.
+    /widget-preview gets X-Frame-Options: SAMEORIGIN (must be embeddable in dashboard iframe).
+    All other routes get DENY.
+    """
+
+    async def dispatch(self, request: Request, call_next) -> StarletteResponse:
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-XSS-Protection"] = "1; mode=block"
+        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+        path = request.scope.get("path", "")
+        response.headers["X-Frame-Options"] = "SAMEORIGIN" if path == "/widget-preview" else "DENY"
+        return response
+
+
 # Phase 7: rate limit /api/query and /api/chat (per-IP, 429 when exceeded)
 def _rate_limit_rpm() -> int:
     from server.config import get_settings
@@ -205,6 +269,9 @@ app.add_middleware(
 # F1: GZip compression (minimum 500 bytes — skips small responses)
 from starlette.middleware.gzip import GZipMiddleware
 app.add_middleware(GZipMiddleware, minimum_size=500)
+
+# Security headers on every response
+app.add_middleware(SecurityHeadersMiddleware)
 
 # Phase 7: structured request logging + Prometheus metrics (outermost so all responses logged)
 app.add_middleware(LoggingMiddleware)
@@ -256,6 +323,8 @@ app.include_router(stream.router)
 app.include_router(billing.router)
 # Phase D
 app.include_router(api_keys.router)
+# Phase 4
+app.include_router(handoffs.router)
 
 
 # ----- Phase 5: Widget (embed script + preview page) -----
@@ -278,6 +347,7 @@ def serve_widget_js():
 @app.get("/widget-preview")
 def widget_preview(project_id: str = ""):
     """Phase 5: Test Chat — minimal HTML that loads the widget (for dashboard iframe)."""
+    import html as _html
     from fastapi.responses import HTMLResponse
     pid = (project_id or "").strip()
     if not pid:
@@ -287,11 +357,13 @@ def widget_preview(project_id: str = ""):
             "</p></body></html>",
             status_code=400,
         )
+    # Escape to prevent XSS via crafted project_id query parameter
+    escaped_pid = _html.escape(pid, quote=True)
     # Use request base URL in production; for same-origin iframe, script and API share origin
     html = f"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>Chat Preview</title></head>
 <body>
-<script src="/widget.js" data-project-id="{pid}" data-api-base=""></script>
+<script src="/widget.js" data-project-id="{escaped_pid}" data-api-base=""></script>
 </body></html>"""
     return HTMLResponse(html)
 

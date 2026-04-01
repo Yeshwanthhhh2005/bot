@@ -15,7 +15,11 @@ interface AuthContextType {
   user: AuthUser | null;
   token: string | null;
   projectId: string | null;
+  setProjectId: (id: string) => void;
   isLoading: boolean;
+  isNewUser: boolean;
+  onboardingCompleted: boolean;
+  markOnboardingComplete: () => Promise<void>;
   logout: () => Promise<void>;
 }
 
@@ -24,9 +28,16 @@ const AuthContext = createContext<AuthContextType | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [token, setToken] = useState<string | null>(null);
-  const [projectId, setProjectId] = useState<string | null>(() => localStorage.getItem(PROJECT_KEY));
+  const [projectId, setProjectIdState] = useState<string | null>(() => localStorage.getItem(PROJECT_KEY));
   const [isLoading, setIsLoading] = useState(true);
+  const [isNewUser, setIsNewUser] = useState(false);
+  const [onboardingCompleted, setOnboardingCompleted] = useState(false);
   const [, setLocation] = useLocation();
+
+  const setProjectId = (id: string) => {
+    setProjectIdState(id);
+    localStorage.setItem(PROJECT_KEY, id);
+  };
 
   async function syncWithBackend(session: Session) {
     const accessToken = session.access_token;
@@ -42,7 +53,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const data = await res.json();
         if (data.default_project_id) {
           localStorage.setItem(PROJECT_KEY, data.default_project_id);
-          setProjectId(data.default_project_id);
+          setProjectIdState(data.default_project_id);
+        }
+        if (data.is_new_user) {
+          setIsNewUser(true);
+        }
+        if (typeof data.onboarding_completed === "boolean") {
+          setOnboardingCompleted(data.onboarding_completed);
         }
       }
     } catch (_) {
@@ -50,13 +67,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }
 
+  const markOnboardingComplete = async () => {
+    setIsNewUser(false);
+    setOnboardingCompleted(true);
+    try {
+      const t = localStorage.getItem(TOKEN_KEY);
+      await fetch("/api/auth/onboarding-complete", {
+        method: "PUT",
+        headers: t ? { Authorization: `Bearer ${t}` } : {},
+      });
+    } catch (_) {
+      // non-fatal
+    }
+  };
+
   useEffect(() => {
     // Restore session on page load
     supabase.auth.getSession().then(({ data: { session } }) => {
       if (session) {
         syncWithBackend(session).finally(() => setIsLoading(false));
       } else {
-        // No Supabase session — clear any stale tokens from old auth systems
+        // No Supabase session — clear any stale tokens
         localStorage.removeItem(TOKEN_KEY);
         localStorage.removeItem(PROJECT_KEY);
         setIsLoading(false);
@@ -72,7 +103,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         localStorage.removeItem(PROJECT_KEY);
         setToken(null);
         setUser(null);
-        setProjectId(null);
+        setProjectIdState(null);
+        setIsNewUser(false);
+        setOnboardingCompleted(false);
       }
     });
 
@@ -85,12 +118,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     localStorage.removeItem(PROJECT_KEY);
     setToken(null);
     setUser(null);
-    setProjectId(null);
+    setProjectIdState(null);
+    setIsNewUser(false);
+    setOnboardingCompleted(false);
     setLocation("/login");
   };
 
   return (
-    <AuthContext.Provider value={{ user, token, projectId, isLoading, logout }}>
+    <AuthContext.Provider value={{
+      user,
+      token,
+      projectId,
+      setProjectId,
+      isLoading,
+      isNewUser,
+      onboardingCompleted,
+      markOnboardingComplete,
+      logout,
+    }}>
       {children}
     </AuthContext.Provider>
   );

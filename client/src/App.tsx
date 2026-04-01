@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import React, { Suspense, useEffect } from "react";
 import { Switch, Route, useLocation } from "wouter";
 import { ThemeProvider } from "next-themes";
 import { queryClient } from "./lib/queryClient";
@@ -17,24 +17,51 @@ function RedirectToWidget() {
   return null;
 }
 
-// Pages
+// Public pages — small, loaded eagerly
 import Landing from "@/pages/landing";
 import Pricing from "@/pages/pricing";
 import Login from "@/pages/auth/login";
 import Signup from "@/pages/auth/signup";
 
-// Dashboard Pages
+// Dashboard layout — also small enough to keep eager (it's a shell)
 import DashboardLayout from "@/components/layouts/DashboardLayout";
-import EmbedWidget from "@/pages/dashboard/embed";
-import FileUpload from "@/pages/dashboard/upload";
-import Analytics from "@/pages/dashboard/analytics";
-import Performance from "@/pages/dashboard/performance";
-import Customization from "@/pages/dashboard/customization";
-import Behavior from "@/pages/dashboard/behavior";
-import Settings from "@/pages/dashboard/settings";
-import DashboardPricing from "@/pages/dashboard/pricing";
-import Conversations from "@/pages/dashboard/conversations";
-import ApiKeys from "@/pages/dashboard/api-keys";
+
+// Dashboard pages — code-split so they only load when the user navigates there
+const EmbedWidget    = React.lazy(() => import("./pages/dashboard/embed"));
+const FileUpload     = React.lazy(() => import("./pages/dashboard/upload"));
+const Analytics      = React.lazy(() => import("./pages/dashboard/analytics"));
+const Performance    = React.lazy(() => import("./pages/dashboard/performance"));
+const Customization  = React.lazy(() => import("./pages/dashboard/customization"));
+const Behavior       = React.lazy(() => import("./pages/dashboard/behavior"));
+const Settings       = React.lazy(() => import("./pages/dashboard/settings"));
+const DashboardPricing = React.lazy(() => import("./pages/dashboard/pricing"));
+const Conversations  = React.lazy(() => import("./pages/dashboard/conversations"));
+const ApiKeys        = React.lazy(() => import("./pages/dashboard/api-keys"));
+const Handoffs       = React.lazy(() => import("./pages/dashboard/handoffs"));
+const Help           = React.lazy(() => import("./pages/dashboard/help"));
+
+// Skeleton shown while a lazy page chunk is loading
+function PageSkeleton() {
+  return (
+    <div className="p-6 space-y-6 animate-pulse">
+      {/* Page title bar */}
+      <div className="h-8 w-48 rounded-lg bg-muted" />
+      {/* Stat cards row */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {[...Array(4)].map((_, i) => (
+          <div key={i} className="h-24 rounded-xl bg-muted" />
+        ))}
+      </div>
+      {/* Main content block */}
+      <div className="h-64 rounded-xl bg-muted" />
+      {/* Secondary row */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="h-40 rounded-xl bg-muted" />
+        <div className="h-40 rounded-xl bg-muted" />
+      </div>
+    </div>
+  );
+}
 
 function Router() {
   return (
@@ -48,20 +75,24 @@ function Router() {
       <Route path="/app/*">
         <ProtectedRoute>
           <DashboardLayout>
-            <Switch>
-              <Route path="/app/widget" component={EmbedWidget} />
-              <Route path="/app/upload" component={FileUpload} />
-              <Route path="/app/analytics" component={Analytics} />
-              <Route path="/app/conversations" component={Conversations} />
-              <Route path="/app/performance" component={Performance} />
-              <Route path="/app/customization" component={Customization} />
-              <Route path="/app/behavior" component={Behavior} />
-              <Route path="/app/api-keys" component={ApiKeys} />
-              <Route path="/app/settings" component={Settings} />
-              <Route path="/app/pricing" component={DashboardPricing} />
-              <Route path="/app" component={RedirectToWidget} />
-              <Route component={EmbedWidget} />
-            </Switch>
+            <Suspense fallback={<PageSkeleton />}>
+              <Switch>
+                <Route path="/app/widget"        component={EmbedWidget} />
+                <Route path="/app/upload"        component={FileUpload} />
+                <Route path="/app/analytics"     component={Analytics} />
+                <Route path="/app/conversations" component={Conversations} />
+                <Route path="/app/performance"   component={Performance} />
+                <Route path="/app/customization" component={Customization} />
+                <Route path="/app/behavior"      component={Behavior} />
+                <Route path="/app/api-keys"      component={ApiKeys} />
+                <Route path="/app/handoffs"      component={Handoffs} />
+                <Route path="/app/settings"      component={Settings} />
+                <Route path="/app/pricing"       component={DashboardPricing} />
+                <Route path="/app/help"          component={Help} />
+                <Route path="/app"               component={RedirectToWidget} />
+                <Route                           component={EmbedWidget} />
+              </Switch>
+            </Suspense>
           </DashboardLayout>
         </ProtectedRoute>
       </Route>
@@ -73,7 +104,7 @@ function Router() {
 
 function App() {
   return (
-    <ThemeProvider attribute="class" defaultTheme="dark" storageKey="botgpt-theme" enableSystem={false}>
+    <ThemeProvider attribute="class" defaultTheme="light" storageKey="botgpt-theme" enableSystem={false}>
       <QueryClientProvider client={queryClient}>
         <AuthProvider>
           <TooltipProvider>

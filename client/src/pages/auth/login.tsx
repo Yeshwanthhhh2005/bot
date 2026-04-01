@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useLocation } from "wouter";
 import { motion } from "framer-motion";
-import { Bot, ArrowRight, Github } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -12,6 +12,27 @@ export default function Login() {
   const [, setLocation] = useLocation();
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [resetSent, setResetSent] = useState(false);
+  const [resetting, setResetting] = useState(false);
+
+  const handleForgotPassword = async () => {
+    const emailInput = document.getElementById("email") as HTMLInputElement;
+    const email = emailInput?.value.trim();
+    if (!email) { setError("Enter your email address first, then click Forgot password."); return; }
+    setResetting(true);
+    setError(null);
+    try {
+      const { error: err } = await supabase.auth.resetPasswordForEmail(email, {
+        redirectTo: `${window.location.origin}/login`,
+      });
+      if (err) throw err;
+      setResetSent(true);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to send reset email");
+    } finally {
+      setResetting(false);
+    }
+  };
 
   const handleLogin = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -49,9 +70,7 @@ export default function Login() {
       <div className="sm:mx-auto sm:w-full sm:max-w-md z-10">
         <Link href="/">
           <div className="flex justify-center items-center gap-2 cursor-pointer mb-6">
-            <div className="w-10 h-10 rounded-xl bg-primary flex items-center justify-center">
-              <Bot className="w-6 h-6 text-primary-foreground" />
-            </div>
+            <img src="/favicon.svg" alt="botGPT" className="w-10 h-10 rounded-xl" />
           </div>
         </Link>
         <h2 className="mt-2 text-center text-3xl font-semibold tracking-tight text-foreground">
@@ -68,21 +87,7 @@ export default function Login() {
         transition={{ duration: 0.4 }}
         className="mt-8 sm:mx-auto sm:w-full sm:max-w-md z-10"
       >
-        <div className="glass-card py-8 px-4 shadow-2xl sm:rounded-2xl sm:px-10 border-white/10">
-
-          <Button variant="outline" className="w-full mb-6 bg-white/5 border-white/10 hover:bg-white/10 h-11 rounded-lg" disabled>
-            <Github className="w-5 h-5 mr-2" />
-            Continue with GitHub
-          </Button>
-
-          <div className="relative mb-6">
-            <div className="absolute inset-0 flex items-center">
-              <div className="w-full border-t border-white/10" />
-            </div>
-            <div className="relative flex justify-center text-sm">
-              <span className="px-2 bg-card text-muted-foreground">Or continue with</span>
-            </div>
-          </div>
+        <div className="glass-card py-8 px-4 shadow-2xl sm:rounded-2xl sm:px-10">
 
           <form className="space-y-5" onSubmit={handleLogin}>
             <div>
@@ -94,7 +99,7 @@ export default function Login() {
                   type="email"
                   autoComplete="email"
                   required
-                  className="bg-black/50 border-white/10 h-11 rounded-lg focus-visible:ring-primary/50"
+                  className="bg-background border-input h-11 rounded-lg focus-visible:ring-primary/50"
                   placeholder="you@company.com"
                 />
               </div>
@@ -103,9 +108,14 @@ export default function Login() {
             <div>
               <div className="flex items-center justify-between">
                 <Label htmlFor="password" className="text-muted-foreground">Password</Label>
-                <a href="#" className="text-sm font-medium text-primary hover:text-primary/80 transition-colors">
-                  Forgot password?
-                </a>
+                <button
+                  type="button"
+                  onClick={handleForgotPassword}
+                  disabled={resetting || resetSent}
+                  className="text-sm font-medium text-primary hover:text-primary/80 transition-colors disabled:opacity-50"
+                >
+                  {resetting ? "Sending…" : resetSent ? "Email sent!" : "Forgot password?"}
+                </button>
               </div>
               <div className="mt-1">
                 <Input
@@ -114,7 +124,7 @@ export default function Login() {
                   type="password"
                   autoComplete="current-password"
                   required
-                  className="bg-black/50 border-white/10 h-11 rounded-lg focus-visible:ring-primary/50"
+                  className="bg-background border-input h-11 rounded-lg focus-visible:ring-primary/50"
                   placeholder="••••••••"
                 />
               </div>

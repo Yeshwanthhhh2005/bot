@@ -1,0 +1,462 @@
+================================================================
+       BOTGPT — COMPLETE KNOWLEDGE BASE & PRODUCT GUIDE
+================================================================
+
+WHAT IS BOTGPT?
+---------------
+BotGPT is an AI-powered chatbot platform that lets any business or individual
+create a smart, customizable support agent in minutes — no coding required.
+You upload your FAQs, product docs, or any text files, and BotGPT turns them
+into a 24/7 AI chatbot that answers your customers' questions accurately.
+The chatbot can be embedded on any website with a single line of code.
+
+BotGPT is built on top of OpenAI's GPT models and uses Retrieval-Augmented
+Generation (RAG) — meaning it answers questions using YOUR content, not just
+general internet knowledge. This keeps answers accurate, on-brand, and
+relevant to your specific business.
+
+
+WHO IS BOTGPT FOR?
+------------------
+- Small and medium businesses that need 24/7 customer support
+- E-commerce stores wanting to handle product and order FAQs automatically
+- SaaS companies that want to deflect repetitive support tickets
+- HR teams that want employees to self-serve policy and onboarding questions
+- Educational institutions providing always-on student support
+- Freelancers and agencies building client-facing support bots
+- Any website owner who wants to improve user experience with AI
+
+
+KEY FEATURES
+------------
+1. Document Upload & RAG
+   Upload PDFs, Word documents, or plain text files. BotGPT reads, chunks,
+   and indexes all content so the AI can retrieve the most relevant passages
+   when answering questions.
+
+2. Embeddable Widget
+   Add the chatbot to any website with one line of HTML. Works on Webflow,
+   WordPress, Shopify, plain HTML, React apps — anywhere.
+
+3. Real-Time Streaming Responses
+   The chatbot streams its answer token-by-token so users see a response
+   instantly, rather than waiting for the full reply to generate.
+
+4. Full Customization
+   - Choose from 14 color themes (Default, Dark, Ocean, Sunset, Forest, Rose,
+     Midnight, Purple, Teal, Amber, Slate, Neon, Sakura, Coffee)
+   - Set a custom bot name (e.g. "Aria", "HelpBot", "SupportAI")
+   - Pick a chat button icon (Message, Robot, Sparkle, Zap, Heart, Star, etc.)
+   - Choose button shapes (Circle, Rounded, Square, Triangle, Blob, Teardrop)
+   - Upload a custom avatar image
+   - Set primary theme color with a color picker
+   - Customize welcome message shown to every new visitor
+
+5. Behavior Settings
+   - Set personality: Friendly, Formal, Concise, or Supportive
+   - Set response length: Short (1–2 sentences), Medium (paragraph), Detailed
+   - Choose response language from 80+ world languages
+   - Enable or disable emoji usage
+   - Turn on Strict Mode (bot only answers from uploaded documents)
+   - List topics to avoid (e.g. competitors, pricing, politics)
+   - Add custom instructions that go directly into the AI's system prompt
+
+6. Chatbot Roles
+   Choose a role that shapes the bot's behavior:
+   - Customer Support: handles queries, complaints, and support tickets
+   - Sales Assistant: guides users through products and pricing
+   - Knowledge Base: answers strictly from uploaded documents
+   - HR Assistant: helps employees with policies and onboarding
+   - Tech Support: troubleshoots technical issues step by step
+   - Ask AI: general-purpose AI for any question
+   - Health & Wellness: wellness tips and general health FAQs
+   - Business Advisor: business insights and strategy guidance
+   - Tutor / Educator: teaches concepts and answers academic questions
+   - Custom Role: define your own custom role and description
+
+7. Conversation History
+   Every chat session is saved. View full transcripts in the dashboard,
+   filter by date range, export conversations as CSV.
+
+8. Analytics Dashboard
+   - Total query count by date range (7, 30, or 90 days)
+   - Daily query volume chart
+   - Top 5 most asked questions
+   - Average AI response time
+
+9. Performance Metrics
+   - Average response time
+   - Satisfaction ratings (thumbs up / thumbs down)
+   - Unanswered / fallback rate
+   - Response time trends over time
+
+10. User Satisfaction Feedback
+    Every AI response in the widget has thumbs up / thumbs down buttons.
+    Ratings are tracked and visible in the Performance dashboard.
+
+11. API Keys
+    Create API keys (prefix: sk-bg-) to query your chatbot programmatically
+    from your own backend or integrations. Pass as a Bearer token.
+
+12. Multi-Project Support
+    Create and manage multiple chatbot projects from one account. Each
+    project has its own documents, settings, widget, and analytics.
+
+13. Secure Authentication
+    Powered by Supabase authentication. Login with Google, GitHub, or email.
+    All data is isolated per user account.
+
+
+HOW TO GET STARTED (STEP BY STEP)
+----------------------------------
+Step 1: Sign up at the BotGPT website and log in.
+
+Step 2: Your first project is created automatically. You can rename it
+        in Settings or create additional projects from the top navigation.
+
+Step 3: Go to "Upload" in the dashboard sidebar. Upload your FAQs, product
+        documentation, support articles, or any text content as PDF or TXT
+        files. BotGPT processes and indexes each file automatically.
+
+Step 4: Go to "Embed Widget" to set up your chatbot's basic appearance —
+        bot name, welcome message, and theme color.
+
+Step 5: Go to "Customization" to fine-tune the chat button style, color
+        theme, icon, shape, and advanced appearance options.
+
+Step 6: Go to "Behavior" to set the personality, response style, language,
+        strict mode, topics to avoid, and custom instructions.
+
+Step 7: Copy the embed code snippet from the Embed Widget page and paste
+        it into your website's HTML just before the </body> tag.
+
+Step 8: Your chatbot is live! Visit your website to see it in action.
+
+
+EMBEDDING THE WIDGET
+---------------------
+Paste this single line into your website's HTML (before the closing </body> tag):
+
+  <script
+    src="https://YOUR-BACKEND-URL/widget.js"
+    data-project-id="YOUR-PROJECT-ID"
+    data-api-base="https://YOUR-BACKEND-URL">
+  </script>
+
+Replace YOUR-BACKEND-URL with your BotGPT backend URL and YOUR-PROJECT-ID
+with the project ID shown on the Embed Widget page in your dashboard.
+
+The widget works on any website or platform:
+- Plain HTML / static sites
+- WordPress
+- Shopify (paste in theme.liquid)
+- Webflow (custom code embed)
+- Wix (HTML embed widget)
+- React / Next.js / Vue apps
+- Any platform that allows custom HTML/JavaScript
+
+
+UPLOADING DOCUMENTS — TIPS & BEST PRACTICES
+---------------------------------------------
+- Supported formats: PDF, TXT, DOCX, and plain text files
+- Content that works best: FAQs, product descriptions, how-to guides,
+  policies, pricing pages, onboarding guides, support articles
+- Keep document content clear and factual — avoid vague or contradictory info
+- You can upload multiple documents; BotGPT searches across all of them
+- After uploading, the bot immediately starts using the new content
+- You can delete and re-upload documents at any time from the Upload page
+- Enable "Strict Mode" in Behavior settings if you want the bot to ONLY
+  answer from your uploaded documents and never guess
+
+Document limits by plan:
+- Free plan: up to 3 documents
+- Pro plan: unlimited documents
+- Enterprise: unlimited documents with priority processing
+
+
+CUSTOMIZATION — FULL REFERENCE
+--------------------------------
+Bot Name:
+  The name your chatbot introduces itself as. Shown in the chat header and
+  as a label next to the chat button. Examples: "Aria", "Max", "SupportBot".
+
+Theme Color:
+  The primary accent color used for the chat button, header, and user
+  message bubbles. Use any hex color code (e.g. #6366f1 for indigo).
+
+Welcome Message:
+  The first message the bot displays automatically when a user opens the
+  chat. Shown before the user types anything. Keep it friendly and inviting.
+
+Chat Themes:
+  Pre-built color combinations for the entire chat panel. Options include:
+  Default (white/indigo), Dark, Ocean, Sunset, Forest, Rose, Midnight,
+  Purple, Teal, Amber, Slate, Neon, Sakura, Coffee.
+
+Button Icon:
+  The icon shown on the floating chat button. Options: Message, Robot,
+  Sparkle, Zap, Heart, Star, Help, Chat, Smile, Headphones, Shield,
+  Rocket, Phone, Idea, Brain, or upload a custom image.
+
+Button Shape:
+  Circle (default), Rounded rectangle, Square, Triangle, Blob, Teardrop,
+  Notch, or Icon-only (transparent background, shows icon in theme color).
+
+Button Size:
+  Small (44px), Medium (56px, default), Large (64px), X-Large (76px).
+
+Icon Glow:
+  Adds a colored glow/shadow effect around the chat button.
+
+Custom Colors (advanced):
+  Override individual colors for user messages, bot messages, background,
+  and text independently of the selected theme.
+
+Avatar:
+  Upload a custom image (any format) to use as the bot's icon instead of
+  a built-in icon. The image is resized to 64×64 automatically.
+
+
+BEHAVIOR SETTINGS — FULL REFERENCE
+-------------------------------------
+Personality:
+  Friendly — warm, approachable, conversational tone (default)
+  Formal — professional, precise, structured language
+  Concise — brief, direct answers with no padding
+  Supportive — empathetic, encouraging, patient tone
+
+Response Length:
+  Short — 1–2 sentences maximum. Best for quick FAQs.
+  Medium — 2–4 sentences or one paragraph. Balanced (default).
+  Detailed — full explanations with examples and lists where useful.
+
+Language:
+  The language the bot will always respond in, regardless of what language
+  the user types. Supports 80+ languages including English, Spanish, French,
+  German, Hindi, Arabic, Chinese, Japanese, Korean, and many more.
+  Browse all languages by region from the Language settings.
+
+Use Emojis:
+  When on, the bot may use emojis occasionally in responses.
+  When off (default), the bot uses plain text only — no emojis anywhere.
+
+Strict Mode:
+  When on, the bot ONLY answers from your uploaded documents. If the answer
+  is not found in your documents, the bot says so instead of guessing.
+  Recommended for compliance-sensitive or highly factual use cases.
+  When off (default), the bot can also use its general AI knowledge.
+
+Fallback Answer:
+  The exact message shown when the bot cannot find a relevant answer and
+  strict mode is on, or when AI is unavailable. Customize this to match
+  your brand voice and direct users to another support channel if needed.
+
+Greeting Message:
+  What the AI says when a user greets it ("hi", "hello", "hey", etc.).
+  The AI adapts the wording naturally but keeps the same intent.
+
+Topics to Avoid:
+  Comma-separated list of topics the bot will never discuss. If a user
+  brings up a forbidden topic, the bot politely declines and redirects.
+  Example: "politics, religion, competitor products, pricing discounts"
+
+Custom Instructions:
+  Advanced free-text instructions added directly to the AI's system prompt.
+  Takes highest priority — overrides all other settings if there is conflict.
+  Use to define very specific rules, personas, or response formats.
+  Limit: 2000 characters.
+  Examples:
+  - "Always end responses with a follow-up question."
+  - "Never mention pricing unless the user explicitly asks."
+  - "Refer to yourself in third person as 'your BotGPT assistant'."
+  - "If a user seems frustrated, offer to connect them with a human agent."
+
+
+ANALYTICS — UNDERSTANDING YOUR DATA
+--------------------------------------
+Total Queries:
+  Total number of questions sent to your chatbot in the selected date range.
+
+Average Response Time:
+  Average time in seconds from when the user submits a question to when the
+  AI finishes generating a response. Lower is better.
+
+Query Volume Chart:
+  Bar/area chart showing queries per day over the selected time period.
+  Useful for identifying traffic patterns and busy periods.
+
+Top 5 Questions:
+  The most frequently asked questions by your users in the selected period.
+  Use this to improve your uploaded documents or add new FAQs.
+
+Date Ranges:
+  Filter all analytics by last 7 days, last 30 days, or last 90 days.
+
+
+PERFORMANCE METRICS
+---------------------
+Average Response Time: How fast the AI replies on average.
+Satisfaction Rate: Percentage of thumbs-up ratings out of all rated messages.
+Unanswered Rate: Percentage of messages where the bot used the fallback answer
+                 (i.e. could not find a relevant answer in your documents).
+
+These metrics help you understand if your document uploads are sufficient,
+whether users are happy with answers, and where to improve content.
+
+
+CONVERSATIONS — VIEWING TRANSCRIPTS
+--------------------------------------
+The Conversations page shows all chat sessions from your widget.
+- Filter by date: last 7, 30, or 90 days
+- Click any session to view the full transcript on the right
+- See message timestamps, response times, and satisfaction ratings
+- Export any conversation as a CSV file for further analysis
+- Sessions show the last message preview, message count, source, and date
+
+
+API KEYS — PROGRAMMATIC ACCESS
+--------------------------------
+Use API keys to query your chatbot from your own backend, scripts,
+or third-party integrations.
+
+Creating a key:
+  Go to API Keys in the dashboard → enter a key name → click Create.
+  Copy the full key immediately — it is only shown once.
+
+Using a key:
+  Add it as a Bearer token in the Authorization header of your HTTP request:
+  Authorization: Bearer sk-bg-your-key-here
+
+Revoking a key:
+  Click the trash icon next to any key on the API Keys page.
+  Revoked keys stop working immediately and cannot be recovered.
+
+API key prefix: sk-bg-
+
+
+PRICING PLANS
+--------------
+Free Plan — $0/month (forever)
+  - 1 chatbot project
+  - Up to 1,000 queries per month
+  - Up to 3 document uploads
+  - Basic customization
+  - Embed on 1 domain
+  - Community support
+
+Pro Plan — $49/month
+  - Up to 5 chatbot projects
+  - 50,000 queries per month
+  - Unlimited document uploads
+  - Full customization and advanced analytics
+  - Multiple domains and API access
+  - Priority support
+
+Enterprise Plan — Custom pricing
+  - Unlimited chatbot projects
+  - Custom query limits
+  - SSO and advanced security
+  - Dedicated customer success manager
+  - SLA and compliance guarantees
+  - White-label options available
+  Contact sales for a custom quote.
+
+To upgrade your plan, go to Settings in the dashboard and click
+"Manage Subscription" or visit the Pricing page.
+
+
+FREQUENTLY ASKED QUESTIONS
+----------------------------
+Q: Does BotGPT work without coding knowledge?
+A: Yes. Uploading documents and embedding the widget requires no coding.
+   You can fully set up your chatbot using only the dashboard.
+
+Q: What file types can I upload?
+A: PDF, TXT, DOCX, and other plain text formats. Scanned image-only PDFs
+   are not supported — the PDF must contain selectable text.
+
+Q: How long does it take for uploaded documents to be ready?
+A: Usually within a few seconds to a minute depending on file size.
+   Once processing is complete the bot starts using the content immediately.
+
+Q: Can I have the bot respond in a language other than English?
+A: Yes. Go to Behavior → Language and select any of 80+ supported languages.
+   The bot will always respond in that language regardless of user input.
+
+Q: What happens if a user asks something not in my documents?
+A: If Strict Mode is off, the bot uses its general AI knowledge to try
+   to answer. If Strict Mode is on, the bot uses your configured fallback
+   answer and does not guess.
+
+Q: Can I use BotGPT on multiple websites?
+A: Yes on Pro and Enterprise plans. The Free plan supports 1 domain.
+   Each website uses the same embed snippet — just paste it on any page.
+
+Q: Is the chat history stored?
+A: Yes. All conversations are stored and accessible in the Conversations
+   section of your dashboard. You can view, filter, and export them.
+
+Q: Is my data secure?
+A: Yes. All data is stored securely with user-level isolation. Your
+   documents and conversations are never shared with other users.
+   Authentication is handled by Supabase with industry-standard JWT tokens.
+
+Q: Can the chatbot remember past conversations with the same user?
+A: Yes. Within a single session (browser tab), the bot maintains full
+   conversation context (last 10 messages). Across separate sessions,
+   each visit starts fresh unless you pass a session ID via the API.
+
+Q: How do I give users a way to contact a human?
+A: Add an instruction in Custom Instructions such as:
+   "If the user asks to speak to a human, provide this email: support@yourcompany.com"
+
+Q: Can I white-label the chatbot with my own branding?
+A: On Enterprise plans, white-label options are available. On all plans,
+   you can set a custom bot name, avatar, colors, and remove any BotGPT
+   branding from the widget appearance.
+
+Q: What AI model does BotGPT use?
+A: BotGPT is powered by OpenAI's GPT models with streaming responses.
+   The exact model version is managed by BotGPT to ensure the best balance
+   of speed, accuracy, and cost.
+
+Q: Can I change the chatbot's settings after it's live?
+A: Yes. All settings (behavior, appearance, documents) can be updated
+   at any time from the dashboard. Changes take effect immediately.
+
+Q: How do I delete my account?
+A: Go to Settings in the dashboard. Account deletion options are available
+   in the account management section.
+
+Q: The widget is not appearing on my website. What should I check?
+A: 1. Make sure the script tag is placed before the closing </body> tag.
+   2. Verify the data-project-id matches your project ID in the dashboard.
+   3. Verify the data-api-base URL is correct and your backend is running.
+   4. Check your browser console for any JavaScript errors.
+   5. Ensure your website does not have a Content Security Policy blocking
+      external scripts.
+
+Q: How do I test the chatbot before going live?
+A: Use the live preview on the Embed Widget page, or add the widget to
+   a staging/test version of your website first.
+
+Q: Can I export my conversation data?
+A: Yes. Open any conversation in the Conversations page and click
+   "Export CSV" to download the full transcript as a spreadsheet.
+
+Q: Is there a free trial for paid plans?
+A: The Free plan is available forever at no cost. For Pro features,
+   contact support to ask about trial options.
+
+
+CONTACT & SUPPORT
+------------------
+For technical issues, feature requests, or billing questions, use the
+support options available in your dashboard Settings page.
+
+Enterprise and partnership inquiries: contact the sales team via the
+Pricing page in your dashboard.
+
+================================================================
+                    END OF BOTGPT KNOWLEDGE BASE
+================================================================

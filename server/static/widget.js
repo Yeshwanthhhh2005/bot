@@ -1,5 +1,7 @@
 /**
- * BotGPT Embeddable Chat Widget (vanilla JS).
+ * BotGPT Embeddable Chat Widget (vanilla JS). v3.0
+ * Features: SSE streaming, textarea input, timestamps, copy button,
+ *   mobile full-screen, starter questions, i18n (9 langs + RTL), handoff UI.
  * Load via: <script src="https://your-api.com/widget.js" data-project-id="UUID" data-api-base="https://your-api.com"></script>
  */
 (function () {
@@ -14,14 +16,34 @@
     document.addEventListener("DOMContentLoaded", function () {
       var root = document.createElement("div");
       root.id = "botgpt-root";
-      root.style.cssText = "position:fixed;bottom:20px;right:20px;width:300px;padding:16px;background:#fee2e2;color:#991b1b;border-radius:8px;font-family:system-ui;border:1px solid #fecaca;z-index:2147483646;";
-      root.innerHTML = "<strong>⚠️ BotGPT Error</strong><br/>Missing data-project-id. Copy the embed code from your dashboard.";
+      root.style.cssText = "position:fixed;bottom:20px;right:20px;width:300px;padding:16px;background:#fee2e2;color:#991b1b;border-radius:12px;font-family:system-ui;border:1px solid #fecaca;z-index:2147483646;";
+      var errStrong = document.createElement("strong");
+      errStrong.textContent = "⚠️ BotGPT Error";
+      root.appendChild(errStrong);
+      root.appendChild(document.createElement("br"));
+      root.appendChild(document.createTextNode("Missing data-project-id. Copy the embed code from your dashboard."));
       document.body.appendChild(root);
     });
     return;
   }
 
-  // ── Icon SVGs (exact Lucide stroke paths — match dashboard preview) ──────────
+  // ── i18n ─────────────────────────────────────────────────────────────────────
+  var I18N = {
+    en: { placeholder: "Type a message…", send: "Send", powered: "Powered by BotGPT", typing: "Typing…", copy: "Copy", copied: "Copied!", helpful: "Helpful", not_helpful: "Not helpful", handoff_prompt: "Would you like to speak with a human agent?", handoff_yes: "Yes, connect me", handoff_no: "No thanks", handoff_email_label: "Your email address", handoff_email_placeholder: "you@example.com", handoff_submit: "Submit", handoff_confirm: "A human agent will reach out to you shortly.", handoff_skip: "Skip" },
+    es: { placeholder: "Escribe un mensaje…", send: "Enviar", powered: "Desarrollado por BotGPT", typing: "Escribiendo…", copy: "Copiar", copied: "¡Copiado!", helpful: "Útil", not_helpful: "No útil", handoff_prompt: "¿Deseas hablar con un agente humano?", handoff_yes: "Sí, conéctame", handoff_no: "No, gracias", handoff_email_label: "Tu correo electrónico", handoff_email_placeholder: "tu@ejemplo.com", handoff_submit: "Enviar", handoff_confirm: "Un agente humano se pondrá en contacto contigo pronto.", handoff_skip: "Omitir" },
+    fr: { placeholder: "Tapez un message…", send: "Envoyer", powered: "Propulsé par BotGPT", typing: "En train d'écrire…", copy: "Copier", copied: "Copié !", helpful: "Utile", not_helpful: "Pas utile", handoff_prompt: "Souhaitez-vous parler à un agent humain ?", handoff_yes: "Oui, connectez-moi", handoff_no: "Non merci", handoff_email_label: "Votre adresse e-mail", handoff_email_placeholder: "vous@exemple.fr", handoff_submit: "Envoyer", handoff_confirm: "Un agent humain vous contactera sous peu.", handoff_skip: "Ignorer" },
+    de: { placeholder: "Nachricht eingeben…", send: "Senden", powered: "Bereitgestellt von BotGPT", typing: "Tippt…", copy: "Kopieren", copied: "Kopiert!", helpful: "Hilfreich", not_helpful: "Nicht hilfreich", handoff_prompt: "Möchten Sie mit einem menschlichen Agenten sprechen?", handoff_yes: "Ja, verbinden", handoff_no: "Nein danke", handoff_email_label: "Ihre E-Mail-Adresse", handoff_email_placeholder: "sie@beispiel.de", handoff_submit: "Senden", handoff_confirm: "Ein menschlicher Agent wird sich in Kürze bei Ihnen melden.", handoff_skip: "Überspringen" },
+    pt: { placeholder: "Digite uma mensagem…", send: "Enviar", powered: "Desenvolvido por BotGPT", typing: "Digitando…", copy: "Copiar", copied: "Copiado!", helpful: "Útil", not_helpful: "Não útil", handoff_prompt: "Gostaria de falar com um agente humano?", handoff_yes: "Sim, conecte-me", handoff_no: "Não, obrigado", handoff_email_label: "Seu endereço de e-mail", handoff_email_placeholder: "voce@exemplo.com", handoff_submit: "Enviar", handoff_confirm: "Um agente humano entrará em contato em breve.", handoff_skip: "Pular" },
+    hi: { placeholder: "संदेश टाइप करें…", send: "भेजें", powered: "BotGPT द्वारा संचालित", typing: "टाइप हो रहा है…", copy: "कॉपी करें", copied: "कॉपी हो गया!", helpful: "सहायक", not_helpful: "असहायक", handoff_prompt: "क्या आप किसी मानव एजेंट से बात करना चाहते हैं?", handoff_yes: "हाँ, जोड़ें", handoff_no: "नहीं धन्यवाद", handoff_email_label: "आपका ईमेल पता", handoff_email_placeholder: "aap@udaharan.com", handoff_submit: "सबमिट करें", handoff_confirm: "एक मानव एजेंट जल्द ही आपसे संपर्क करेगा।", handoff_skip: "छोड़ें" },
+    ja: { placeholder: "メッセージを入力…", send: "送信", powered: "BotGPT powered", typing: "入力中…", copy: "コピー", copied: "コピーしました!", helpful: "役に立った", not_helpful: "役に立たなかった", handoff_prompt: "人間のエージェントと話しますか？", handoff_yes: "はい、接続して", handoff_no: "いいえ、結構です", handoff_email_label: "メールアドレス", handoff_email_placeholder: "you@example.com", handoff_submit: "送信", handoff_confirm: "担当者が間もなくご連絡いたします。", handoff_skip: "スキップ" },
+    zh: { placeholder: "输入消息…", send: "发送", powered: "由 BotGPT 提供支持", typing: "正在输入…", copy: "复制", copied: "已复制！", helpful: "有帮助", not_helpful: "没有帮助", handoff_prompt: "您想与人工客服交流吗？", handoff_yes: "是的，请连接", handoff_no: "不，谢谢", handoff_email_label: "您的电子邮件地址", handoff_email_placeholder: "您@示例.com", handoff_submit: "提交", handoff_confirm: "人工客服将很快与您联系。", handoff_skip: "跳过" },
+    ar: { placeholder: "اكتب رسالة…", send: "إرسال", powered: "مدعوم من BotGPT", typing: "يكتب…", copy: "نسخ", copied: "تم النسخ!", helpful: "مفيد", not_helpful: "غير مفيد", handoff_prompt: "هل تريد التحدث مع وكيل بشري؟", handoff_yes: "نعم، وصّلني", handoff_no: "لا شكراً", handoff_email_label: "عنوان بريدك الإلكتروني", handoff_email_placeholder: "you@example.com", handoff_submit: "إرسال", handoff_confirm: "سيتواصل معك وكيل بشري قريباً.", handoff_skip: "تخطى" },
+  };
+
+  var lang = "en";
+  function t(key) { return (I18N[lang] || I18N.en)[key] || I18N.en[key] || key; }
+
+  // ── Icon SVGs ────────────────────────────────────────────────────────────────
   var _s = 'xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="26" height="26"';
   var ICONS = {
     message:    '<svg ' + _s + '><path d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719"/></svg>',
@@ -41,29 +63,36 @@
     brain:      '<svg ' + _s + '><path d="M12 18V5"/><path d="M15 13a4.17 4.17 0 0 1-3-4 4.17 4.17 0 0 1-3 4"/><path d="M17.598 6.5A3 3 0 1 0 12 5a3 3 0 1 0-5.598 1.5"/><path d="M17.997 5.125a4 4 0 0 1 2.526 5.77"/><path d="M18 18a4 4 0 0 0 2-7.464"/><path d="M19.967 17.483A4 4 0 1 1 12 18a4 4 0 1 1-7.967-.517"/><path d="M6 18a4 4 0 0 1-2-7.464"/><path d="M6.003 5.125a4 4 0 0 0-2.526 5.77"/></svg>',
   };
 
-  // ── Chat themes ─────────────────────────────────────────────────────────────
-  // null means "use theme_color for header, white for background" (default behaviour)
+  // ── Chat themes ──────────────────────────────────────────────────────────────
   var THEMES = {
-    default: null,
-    dark:     { headerBg: "#1e1e2e", panelBg: "#11111b", botMsgBg: "#2a2a3e", userMsgBg: null,      panelText: "#e2e8f0", border: "rgba(255,255,255,.07)", inputBg: "#2a2a3e", inputText: "#e2e8f0", inputBorder: "rgba(255,255,255,.15)" },
-    ocean:    { headerBg: "#0ea5e9", panelBg: "#f0f9ff", botMsgBg: "#e0f2fe", userMsgBg: "#0ea5e9", panelText: "#0c4a6e", border: "rgba(14,165,233,.1)",   inputBg: "#fff",    inputText: "#0c4a6e", inputBorder: "rgba(14,165,233,.3)"  },
-    sunset:   { headerBg: "#f97316", panelBg: "#fff7ed", botMsgBg: "#ffedd5", userMsgBg: "#f97316", panelText: "#9a3412", border: "rgba(249,115,22,.1)",   inputBg: "#fff",    inputText: "#9a3412", inputBorder: "rgba(249,115,22,.3)"  },
-    forest:   { headerBg: "#22c55e", panelBg: "#f0fdf4", botMsgBg: "#dcfce7", userMsgBg: "#22c55e", panelText: "#14532d", border: "rgba(34,197,94,.1)",    inputBg: "#fff",    inputText: "#14532d", inputBorder: "rgba(34,197,94,.3)"   },
-    rose:     { headerBg: "#f43f5e", panelBg: "#fff1f2", botMsgBg: "#ffe4e6", userMsgBg: "#f43f5e", panelText: "#881337", border: "rgba(244,63,94,.1)",    inputBg: "#fff",    inputText: "#881337", inputBorder: "rgba(244,63,94,.3)"   },
-    midnight: { headerBg: "#4f46e5", panelBg: "#1e1b4b", botMsgBg: "#312e81", userMsgBg: "#6366f1", panelText: "#e0e7ff", border: "rgba(99,102,241,.2)",   inputBg: "#312e81", inputText: "#e0e7ff", inputBorder: "rgba(99,102,241,.3)" },
-    purple:   { headerBg: "#9333ea", panelBg: "#faf5ff", botMsgBg: "#f3e8ff", userMsgBg: "#9333ea", panelText: "#581c87", border: "rgba(147,51,234,.1)",   inputBg: "#fff",    inputText: "#581c87", inputBorder: "rgba(147,51,234,.3)" },
-    teal:     { headerBg: "#0d9488", panelBg: "#f0fdfa", botMsgBg: "#ccfbf1", userMsgBg: "#0d9488", panelText: "#134e4a", border: "rgba(13,148,136,.1)",   inputBg: "#fff",    inputText: "#134e4a", inputBorder: "rgba(13,148,136,.3)" },
-    amber:    { headerBg: "#d97706", panelBg: "#fffbeb", botMsgBg: "#fef3c7", userMsgBg: "#d97706", panelText: "#78350f", border: "rgba(217,119,6,.1)",    inputBg: "#fff",    inputText: "#78350f", inputBorder: "rgba(217,119,6,.3)"  },
-    slate:    { headerBg: "#475569", panelBg: "#f8fafc", botMsgBg: "#e2e8f0", userMsgBg: "#475569", panelText: "#1e293b", border: "rgba(71,85,105,.1)",    inputBg: "#fff",    inputText: "#1e293b", inputBorder: "rgba(71,85,105,.3)"  },
-    neon:     { headerBg: "#06b6d4", panelBg: "#0a0a1a", botMsgBg: "#1a1a3e", userMsgBg: "#06b6d4", panelText: "#e0f9ff", border: "rgba(6,182,212,.15)",   inputBg: "#1a1a3e", inputText: "#e0f9ff", inputBorder: "rgba(6,182,212,.3)" },
-    sakura:   { headerBg: "#ec4899", panelBg: "#fdf2f8", botMsgBg: "#fce7f3", userMsgBg: "#ec4899", panelText: "#831843", border: "rgba(236,72,153,.1)",   inputBg: "#fff",    inputText: "#831843", inputBorder: "rgba(236,72,153,.3)" },
-    coffee:   { headerBg: "#7c3f00", panelBg: "#fdf6ee", botMsgBg: "#f5e0c0", userMsgBg: "#7c3f00", panelText: "#3b1f0a", border: "rgba(124,63,0,.1)",     inputBg: "#fff",    inputText: "#3b1f0a", inputBorder: "rgba(124,63,0,.3)"  },
+    default:  null,
+    dark:     { headerBg: "#1e1e2e", panelBg: "#13131f", botMsgBg: "#2a2a42", userMsgBg: "#6366f1", panelText: "#e2e8f0", inputBg: "#1e1e30", inputText: "#e2e8f0", inputBorder: "rgba(255,255,255,.12)", dark: true },
+    ocean:    { headerBg: "#0ea5e9", panelBg: "#f0f9ff", botMsgBg: "#e0f2fe", userMsgBg: "#0ea5e9", panelText: "#0c4a6e", inputBg: "#ffffff", inputText: "#0c4a6e", inputBorder: "rgba(14,165,233,.25)"  },
+    sunset:   { headerBg: "#f97316", panelBg: "#fff7ed", botMsgBg: "#ffedd5", userMsgBg: "#f97316", panelText: "#9a3412", inputBg: "#ffffff", inputText: "#9a3412", inputBorder: "rgba(249,115,22,.25)"  },
+    forest:   { headerBg: "#22c55e", panelBg: "#f0fdf4", botMsgBg: "#dcfce7", userMsgBg: "#22c55e", panelText: "#14532d", inputBg: "#ffffff", inputText: "#14532d", inputBorder: "rgba(34,197,94,.25)"   },
+    rose:     { headerBg: "#f43f5e", panelBg: "#fff1f2", botMsgBg: "#ffe4e6", userMsgBg: "#f43f5e", panelText: "#881337", inputBg: "#ffffff", inputText: "#881337", inputBorder: "rgba(244,63,94,.25)"   },
+    midnight: { headerBg: "#4f46e5", panelBg: "#16133a", botMsgBg: "#2a2670", userMsgBg: "#6366f1", panelText: "#e0e7ff", inputBg: "#1e1b52", inputText: "#e0e7ff", inputBorder: "rgba(99,102,241,.3)",  dark: true },
+    purple:   { headerBg: "#9333ea", panelBg: "#faf5ff", botMsgBg: "#f3e8ff", userMsgBg: "#9333ea", panelText: "#581c87", inputBg: "#ffffff", inputText: "#581c87", inputBorder: "rgba(147,51,234,.25)"  },
+    teal:     { headerBg: "#0d9488", panelBg: "#f0fdfa", botMsgBg: "#ccfbf1", userMsgBg: "#0d9488", panelText: "#134e4a", inputBg: "#ffffff", inputText: "#134e4a", inputBorder: "rgba(13,148,136,.25)"  },
+    amber:    { headerBg: "#d97706", panelBg: "#fffbeb", botMsgBg: "#fef3c7", userMsgBg: "#d97706", panelText: "#78350f", inputBg: "#ffffff", inputText: "#78350f", inputBorder: "rgba(217,119,6,.25)"   },
+    slate:    { headerBg: "#475569", panelBg: "#f8fafc", botMsgBg: "#e2e8f0", userMsgBg: "#475569", panelText: "#1e293b", inputBg: "#ffffff", inputText: "#1e293b", inputBorder: "rgba(71,85,105,.25)"   },
+    neon:     { headerBg: "#06b6d4", panelBg: "#08081a", botMsgBg: "#161630", userMsgBg: "#06b6d4", panelText: "#e0f9ff", inputBg: "#131328", inputText: "#e0f9ff", inputBorder: "rgba(6,182,212,.3)",   dark: true },
+    sakura:   { headerBg: "#ec4899", panelBg: "#fdf2f8", botMsgBg: "#fce7f3", userMsgBg: "#ec4899", panelText: "#831843", inputBg: "#ffffff", inputText: "#831843", inputBorder: "rgba(236,72,153,.25)"  },
+    coffee:   { headerBg: "#7c3f00", panelBg: "#fdf6ee", botMsgBg: "#f5e0c0", userMsgBg: "#7c3f00", panelText: "#3b1f0a", inputBg: "#ffffff", inputText: "#3b1f0a", inputBorder: "rgba(124,63,0,.25)"   },
   };
 
-  // ── Session state (B5) ──────────────────────────────────────────────────────
-  var sessionId = null;  // persisted across messages in this widget session
+  // ── State ────────────────────────────────────────────────────────────────────
+  var sessionId = null;
+  var messages = [];
+  var open = false;
+  var btn = null;
+  var panel = null;
+  var messagesEl = null;
+  var inputEl = null;
+  var root = null;
+  var btnWrap = null;
+  var starterQuestionsShown = false;
 
-  // ── State ───────────────────────────────────────────────────────────────────
   var config = {
     bot_name: "Assistant",
     avatar_url: "",
@@ -78,18 +107,11 @@
     bot_msg_color: "",
     bg_color: "",
     text_color: "",
+    language: "en",
+    starter_questions: [],
   };
 
-  var messages = [];
-  var open = false;
-  var btn = null;
-  var panel = null;
-  var messagesEl = null;
-  var inputEl = null;
-  var root = null;
-  var btnWrap = null;
-
-  // ── Helpers ─────────────────────────────────────────────────────────────────
+  // ── Helpers ──────────────────────────────────────────────────────────────────
   function hexToRgba(hex, alpha) {
     var r = parseInt((hex || "#6366f1").slice(1, 3), 16) || 99;
     var g = parseInt((hex || "#6366f1").slice(3, 5), 16) || 102;
@@ -97,52 +119,170 @@
     return "rgba(" + r + "," + g + "," + b + "," + alpha + ")";
   }
 
-  function escapeHtml(s) {
-    var div = document.createElement("div");
-    div.textContent = s;
-    return div.innerHTML;
+  function formatTime(ts) {
+    var d = new Date(ts);
+    var h = d.getHours(), m = d.getMinutes();
+    return (h < 10 ? "0" : "") + h + ":" + (m < 10 ? "0" : "") + m;
   }
 
-  // ── Styles ──────────────────────────────────────────────────────────────────
+  // Safe markdown renderer: **bold**, `code`, line breaks
+  function renderText(container, text) {
+    var paragraphs = text.split(/\n{2,}/);
+    container.innerHTML = "";
+    paragraphs.forEach(function (para, pi) {
+      if (!para.trim()) return;
+      var p = document.createElement("p");
+      p.style.cssText = "margin:" + (pi > 0 ? "6px" : "0") + " 0 0;line-height:1.6";
+      var re = /\*\*([^*]+)\*\*|`([^`]+)`|\n/g;
+      var last = 0, m;
+      while ((m = re.exec(para)) !== null) {
+        if (m.index > last) p.appendChild(document.createTextNode(para.slice(last, m.index)));
+        if (m[0] === "\n") {
+          p.appendChild(document.createElement("br"));
+        } else if (m[1] !== undefined) {
+          var strong = document.createElement("strong");
+          strong.textContent = m[1];
+          p.appendChild(strong);
+        } else {
+          var code = document.createElement("code");
+          code.textContent = m[2];
+          code.style.cssText = "background:rgba(0,0,0,.08);padding:1px 5px;border-radius:4px;font-size:.85em;font-family:monospace";
+          p.appendChild(code);
+        }
+        last = m.index + m[0].length;
+      }
+      if (last < para.length) p.appendChild(document.createTextNode(para.slice(last)));
+      container.appendChild(p);
+    });
+  }
+
+  // ── Styles ───────────────────────────────────────────────────────────────────
   function injectBaseStyles() {
     var style = document.createElement("style");
     style.id = "botgpt-base-styles";
     style.textContent =
-      "#botgpt-root{font-family:system-ui,-apple-system,sans-serif;box-sizing:border-box}" +
+      "#botgpt-root{font-family:-apple-system,BlinkMacSystemFont,'Inter','Segoe UI',system-ui,sans-serif;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}" +
       "#botgpt-root *,#botgpt-root *::before,#botgpt-root *::after{box-sizing:border-box}" +
-      ".botgpt-btn-wrap{position:fixed;bottom:20px;right:20px;display:flex;flex-direction:column;align-items:center;gap:4px;z-index:2147483646}" +
-      ".botgpt-btn{width:56px;height:56px;border:none;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:transform .2s,box-shadow .2s}" +
-      ".botgpt-btn:hover{transform:scale(1.08)}" +
-      ".botgpt-btn img{width:32px;height:32px;border-radius:50%;object-fit:cover}" +
-      ".botgpt-name-label{font-size:11px;font-weight:600;white-space:nowrap;text-align:center;text-shadow:0 1px 3px rgba(0,0,0,.3)}" +
-      ".botgpt-panel{position:fixed;bottom:90px;right:20px;width:380px;max-width:calc(100vw - 40px);height:520px;max-height:calc(100vh - 120px);border-radius:16px;box-shadow:0 8px 32px rgba(0,0,0,.2);display:flex;flex-direction:column;z-index:2147483645;overflow:hidden;transition:opacity .2s,transform .2s}" +
-      ".botgpt-panel.hidden{opacity:0;pointer-events:none;transform:translateY(8px) scale(0.97)}" +
-      ".botgpt-header{padding:14px 16px;display:flex;align-items:center;gap:10px;flex-shrink:0}" +
-      ".botgpt-avatar{width:36px;height:36px;border-radius:50%;background:rgba(0,0,0,.2);display:flex;align-items:center;justify-content:center;flex-shrink:0;overflow:hidden}" +
-      ".botgpt-avatar img{width:100%;height:100%;object-fit:cover}" +
-      ".botgpt-title{flex:1;min-width:0}" +
-      ".botgpt-title strong{display:block;font-size:15px;font-weight:600}" +
-      ".botgpt-title span{font-size:12px;opacity:.75}" +
-      ".botgpt-close{width:32px;height:32px;border:none;border-radius:8px;background:rgba(0,0,0,.15);cursor:pointer;display:flex;align-items:center;justify-content:center;color:inherit;transition:background .15s}" +
-      ".botgpt-close:hover{background:rgba(0,0,0,.25)}" +
-      ".botgpt-messages{flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:10px}" +
-      ".botgpt-msg{padding:10px 14px;border-radius:14px;max-width:88%;word-wrap:break-word;font-size:14px;line-height:1.55}" +
-      ".botgpt-msg.user{margin-left:auto;border-bottom-right-radius:4px;color:#fff}" +
-      ".botgpt-msg.bot{border-bottom-left-radius:4px}" +
-      ".botgpt-msg.bot.typing{opacity:.7}" +
-      ".botgpt-form{padding:10px 14px 14px;flex-shrink:0;display:flex;gap:8px}" +
-      ".botgpt-input{flex:1;padding:10px 14px;border:1px solid rgba(0,0,0,.12);border-radius:20px;font-size:14px;outline:none;background:#fff;color:#1f2937}" +
-      ".botgpt-input:focus{box-shadow:0 0 0 2px rgba(99,102,241,.25)}" +
-      ".botgpt-send{width:40px;height:40px;border:none;border-radius:50%;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0;transition:opacity .15s}" +
-      ".botgpt-send:disabled{opacity:.45;cursor:not-allowed}" +
-      ".botgpt-feedback{display:flex;gap:4px;margin-top:4px}" +
-      ".botgpt-thumb{background:transparent;border:none;cursor:pointer;font-size:14px;opacity:.55;transition:opacity .15s;padding:2px 4px;border-radius:4px}" +
-      ".botgpt-thumb:hover{opacity:1}" +
-      ".botgpt-thumb.active{opacity:1;background:rgba(99,102,241,.12)}";
+
+      /* ── LAUNCHER BUTTON ── */
+      "#botgpt-root .botgpt-btn-wrap{position:fixed;bottom:24px;right:24px;display:flex;flex-direction:column;align-items:center;gap:6px;z-index:2147483646;margin:0;padding:0}" +
+      "#botgpt-root .botgpt-btn{width:56px;height:56px;border:none;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:transform .2s cubic-bezier(.34,1.56,.64,1),box-shadow .2s;padding:0;margin:0}" +
+      "#botgpt-root .botgpt-btn:hover{transform:scale(1.1)}" +
+      "#botgpt-root .botgpt-btn:active{transform:scale(.93)}" +
+      "#botgpt-root .botgpt-btn img{width:30px;height:30px;border-radius:50%;object-fit:cover}" +
+      "#botgpt-root .botgpt-name-label{font-size:11.5px;font-weight:600;letter-spacing:.2px;white-space:nowrap;text-align:center;text-shadow:0 1px 3px rgba(0,0,0,.4);margin:0;padding:0}" +
+
+      /* ── PANEL ── */
+      "@keyframes botgpt-in{from{opacity:0;transform:translateY(20px) scale(.94)}to{opacity:1;transform:none}}" +
+      "@keyframes botgpt-out{from{opacity:1;transform:none}to{opacity:0;transform:translateY(12px) scale(.96)}}" +
+      "#botgpt-root .botgpt-panel{position:fixed;bottom:96px;right:24px;width:380px;max-width:calc(100vw - 24px);height:580px;max-height:calc(100vh - 112px);border-radius:20px;box-shadow:0 24px 60px rgba(0,0,0,.2),0 0 0 1px rgba(0,0,0,.06);display:flex;flex-direction:column;z-index:2147483645;overflow:hidden;margin:0;padding:0}" +
+      "#botgpt-root .botgpt-panel.hidden{display:none}" +
+      "#botgpt-root .botgpt-panel.animating-in{animation:botgpt-in .28s cubic-bezier(.22,1,.36,1) both}" +
+      "#botgpt-root .botgpt-panel.animating-out{animation:botgpt-out .2s ease-in both}" +
+
+      /* ── MOBILE FULL SCREEN ── */
+      "@media(max-width:500px){" +
+        "#botgpt-root .botgpt-btn-wrap{bottom:16px;right:16px}" +
+        "#botgpt-root .botgpt-panel{bottom:0;right:0;left:0;width:100%;max-width:100%;height:100%;max-height:100%;border-radius:0;border-bottom-left-radius:0;border-bottom-right-radius:0}" +
+      "}" +
+
+      /* ── HEADER ── */
+      "#botgpt-root .botgpt-header{padding:12px 16px;display:flex;align-items:center;gap:10px;flex-shrink:0;margin:0}" +
+      "#botgpt-root .botgpt-avatar{width:38px;height:38px;border-radius:50%;background:rgba(0,0,0,.18);display:flex;align-items:center;justify-content:center;flex-shrink:0;overflow:hidden;color:#fff;padding:0;margin:0}" +
+      "#botgpt-root .botgpt-avatar img{width:100%;height:100%;object-fit:cover}" +
+      "#botgpt-root .botgpt-title{flex:1;min-width:0;padding:0;margin:0}" +
+      "#botgpt-root .botgpt-title strong{display:block;font-size:14.5px;font-weight:700;color:#fff;letter-spacing:-.1px;line-height:1.25;margin:0;padding:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}" +
+      "#botgpt-root .botgpt-title span{font-size:11.5px;color:rgba(255,255,255,.75);display:flex;align-items:center;gap:5px;margin-top:2px;padding:0;font-weight:400}" +
+      "#botgpt-root .botgpt-online-dot{width:6px;height:6px;border-radius:50%;background:#4ade80;flex-shrink:0;margin:0;padding:0}" +
+      "@keyframes botgpt-pulse{0%,100%{box-shadow:0 0 0 0 rgba(74,222,128,.5)}70%{box-shadow:0 0 0 4px rgba(74,222,128,0)}}" +
+      "#botgpt-root .botgpt-online-dot{animation:botgpt-pulse 2s ease-out infinite}" +
+      "#botgpt-root .botgpt-close{width:30px;height:30px;border:none;border-radius:50%;background:rgba(0,0,0,.18);cursor:pointer;display:flex;align-items:center;justify-content:center;color:#fff;transition:background .15s,transform .12s;flex-shrink:0;padding:0;margin:0}" +
+      "#botgpt-root .botgpt-close:hover{background:rgba(0,0,0,.32);transform:scale(1.08)}" +
+      "#botgpt-root .botgpt-close:active{transform:scale(.9)}" +
+
+      /* ── MESSAGES AREA ── */
+      "#botgpt-root .botgpt-messages{flex:1;overflow-y:auto;padding:14px 12px 8px;display:flex;flex-direction:column;gap:10px;scroll-behavior:smooth;margin:0}" +
+      "#botgpt-root .botgpt-messages::-webkit-scrollbar{width:8px}" +
+      "#botgpt-root .botgpt-messages::-webkit-scrollbar-track{background:rgba(0,0,0,.1);border-radius:99px}" +
+      "#botgpt-root .botgpt-messages::-webkit-scrollbar-thumb{background:rgba(0,0,0,.45);border-radius:99px;min-height:40px;border:1px solid rgba(255,255,255,.15)}" +
+      "#botgpt-root .botgpt-messages::-webkit-scrollbar-thumb:hover{background:rgba(0,0,0,.65)}" +
+
+      /* ── STARTER QUESTIONS ── */
+      "#botgpt-root .botgpt-starters{display:flex;flex-direction:column;gap:6px;padding:4px 0 8px;margin:0}" +
+      "#botgpt-root .botgpt-starter-btn{background:transparent;border:1px solid rgba(99,102,241,.3);border-radius:12px;padding:8px 12px;font-size:13px;cursor:pointer;text-align:left;font-family:inherit;transition:background .15s,border-color .15s;line-height:1.4;margin:0}" +
+      "#botgpt-root .botgpt-starter-btn:hover{background:rgba(99,102,241,.08);border-color:rgba(99,102,241,.5)}" +
+
+      /* ── MESSAGE BUBBLES ── */
+      "@keyframes botgpt-msg-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}" +
+      "#botgpt-root .botgpt-msg-wrap{display:flex;flex-direction:column;animation:botgpt-msg-in .2s ease-out;margin:0}" +
+      "#botgpt-root .botgpt-msg-wrap.user{align-items:flex-end}" +
+      "#botgpt-root .botgpt-msg-wrap.bot{align-items:flex-start}" +
+      "#botgpt-root .botgpt-msg{max-width:82%;word-wrap:break-word;word-break:break-word;font-size:14px;line-height:1.6;padding:10px 14px;margin:0}" +
+      "#botgpt-root .botgpt-msg.bot{border-radius:4px 18px 18px 18px}" +
+      "#botgpt-root .botgpt-msg.user{max-width:72%;border-radius:18px 4px 18px 18px;color:#fff}" +
+
+      /* ── TIMESTAMP ── */
+      "#botgpt-root .botgpt-ts{font-size:10px;opacity:.45;margin-top:3px;padding:0 2px;user-select:none}" +
+
+      /* ── TYPING INDICATOR ── */
+      "@keyframes botgpt-dot{0%,60%,100%{transform:translateY(0) scale(1);opacity:.4}30%{transform:translateY(-4px) scale(1.15);opacity:1}}" +
+      "#botgpt-root .botgpt-typing{display:inline-flex;align-items:center;gap:5px;padding:2px 0;margin:0}" +
+      "#botgpt-root .botgpt-typing span{width:7px;height:7px;border-radius:50%;background:currentColor;opacity:.4;animation:botgpt-dot 1.4s ease-in-out infinite;margin:0;padding:0}" +
+      "#botgpt-root .botgpt-typing span:nth-child(2){animation-delay:.18s}" +
+      "#botgpt-root .botgpt-typing span:nth-child(3){animation-delay:.36s}" +
+
+      /* streaming cursor */
+      "@keyframes botgpt-cursor{0%,100%{opacity:1}50%{opacity:0}}" +
+      "#botgpt-root .botgpt-msg.bot.streaming::after{content:'▋';display:inline-block;animation:botgpt-cursor .65s ease-in-out infinite;margin-left:2px;font-size:.75em;vertical-align:middle;opacity:.5}" +
+
+      /* ── COPY BUTTON ── */
+      "#botgpt-root .botgpt-copy{display:inline-flex;align-items:center;gap:3px;background:transparent;border:1px solid rgba(0,0,0,.12);border-radius:99px;cursor:pointer;padding:3px 8px;font-size:11px;font-family:inherit;color:inherit;opacity:.45;transition:all .14s;margin:0}" +
+      "#botgpt-root .botgpt-copy:hover{opacity:.85;background:rgba(0,0,0,.04)}" +
+      "#botgpt-root .botgpt-copy.copied{opacity:1;border-color:rgba(74,222,128,.5);background:rgba(74,222,128,.1);color:#16a34a}" +
+
+      /* ── INPUT BAR ── */
+      "#botgpt-root .botgpt-form{padding:10px 12px 14px;flex-shrink:0;display:flex;align-items:flex-end;gap:8px;border-top:1px solid rgba(0,0,0,.08);margin:0}" +
+      "#botgpt-root .botgpt-input{flex:1;min-height:44px;max-height:120px;padding:11px 18px;border:1.5px solid rgba(0,0,0,.1);border-radius:22px;font-size:14px;outline:none;transition:border-color .18s,box-shadow .18s;font-family:inherit;min-width:0;margin:0;resize:none;overflow-y:auto;line-height:1.45}" +
+      "#botgpt-root .botgpt-input::placeholder{opacity:.45}" +
+      "#botgpt-root .botgpt-input:focus{border-color:rgba(99,102,241,.5);box-shadow:0 0 0 3px rgba(99,102,241,.1)}" +
+      "#botgpt-root .botgpt-input:disabled{opacity:.5;cursor:not-allowed}" +
+      "#botgpt-root .botgpt-send{width:40px;height:40px;border:none;border-radius:50%;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0;color:#fff;transition:transform .15s,box-shadow .15s,opacity .15s;padding:0;margin:0}" +
+      "#botgpt-root .botgpt-send:hover{transform:scale(1.08);box-shadow:0 4px 14px rgba(0,0,0,.22)}" +
+      "#botgpt-root .botgpt-send:active{transform:scale(.91)}" +
+      "#botgpt-root .botgpt-send:disabled{opacity:.35;cursor:not-allowed;transform:none;box-shadow:none}" +
+
+      /* ── FOOTER ── */
+      "#botgpt-root .botgpt-footer{text-align:center;font-size:11px;padding:6px 0 12px;flex-shrink:0;letter-spacing:.3px;user-select:none;margin:0}" +
+      "#botgpt-root .botgpt-footer a{text-decoration:none;color:inherit;opacity:.55;transition:opacity .15s}" +
+      "#botgpt-root .botgpt-footer a:hover{opacity:1}" +
+
+      /* ── FEEDBACK ── */
+      "#botgpt-root .botgpt-feedback{display:flex;gap:5px;margin-top:4px;padding:0}" +
+      "#botgpt-root .botgpt-thumb{display:inline-flex;align-items:center;gap:3px;background:transparent;border:1px solid rgba(0,0,0,.12);border-radius:99px;cursor:pointer;padding:4px 10px 4px 8px;font-size:11.5px;font-family:inherit;color:inherit;opacity:.5;transition:all .14s;margin:0}" +
+      "#botgpt-root .botgpt-thumb:hover{opacity:.9;background:rgba(0,0,0,.04)}" +
+      "#botgpt-root .botgpt-thumb.active{opacity:1;border-color:rgba(99,102,241,.45);background:rgba(99,102,241,.08);color:#6366f1}" +
+
+      /* ── HANDOFF ── */
+      "#botgpt-root .botgpt-handoff{border-radius:14px;padding:14px 16px;margin-top:4px;border:1px solid rgba(99,102,241,.25);background:rgba(99,102,241,.06);display:flex;flex-direction:column;gap:10px;font-size:13px;line-height:1.5}" +
+      "#botgpt-root .botgpt-handoff-btns{display:flex;gap:8px;flex-wrap:wrap}" +
+      "#botgpt-root .botgpt-handoff-btn{border:1.5px solid;border-radius:9999px;padding:6px 14px;font-size:12.5px;font-family:inherit;cursor:pointer;font-weight:600;transition:all .15s}" +
+      "#botgpt-root .botgpt-handoff-btn.yes{border-color:#6366f1;color:#6366f1;background:transparent}" +
+      "#botgpt-root .botgpt-handoff-btn.yes:hover{background:#6366f1;color:#fff}" +
+      "#botgpt-root .botgpt-handoff-btn.no{border-color:rgba(0,0,0,.15);color:inherit;background:transparent;opacity:.6}" +
+      "#botgpt-root .botgpt-handoff-btn.no:hover{opacity:1;background:rgba(0,0,0,.04)}" +
+      "#botgpt-root .botgpt-handoff-email{display:flex;flex-direction:column;gap:6px}" +
+      "#botgpt-root .botgpt-handoff-input{border:1.5px solid rgba(0,0,0,.15);border-radius:10px;padding:8px 12px;font-size:13px;font-family:inherit;outline:none;width:100%;transition:border-color .15s}" +
+      "#botgpt-root .botgpt-handoff-input:focus{border-color:rgba(99,102,241,.5)}" +
+      "#botgpt-root .botgpt-handoff-submit{border:none;border-radius:9999px;padding:7px 16px;background:#6366f1;color:#fff;font-size:12.5px;font-weight:600;font-family:inherit;cursor:pointer;transition:opacity .15s;align-self:flex-start}" +
+      "#botgpt-root .botgpt-handoff-submit:hover{opacity:.85}" +
+      "#botgpt-root .botgpt-handoff-confirm{color:#16a34a;font-weight:600;font-size:13px}" +
+
+      /* ── ERROR ── */
+      "#botgpt-root .botgpt-msg.error-msg{background:#fee2e2!important;color:#991b1b!important;border-color:transparent!important}";
+
     document.head.appendChild(style);
   }
 
-  // Rounded-triangle clip-path: quadratic bezier curves at each corner scaled to button size
   function _triPath(s) {
     var r = s * 0.14;
     var T=[s*0.5,s*0.1], L=[s*0.07,s*0.9], R=[s*0.93,s*0.9];
@@ -156,61 +296,73 @@
     return "path('M "+c(TI)+" Q "+c(T)+" "+c(TO)+" L "+c(LI)+" Q "+c(L)+" "+c(LO)+" L "+c(RI)+" Q "+c(R)+" "+c(RO)+" Z')";
   }
 
-  // Single source of truth for all theme colours — called on init and every panel open
+  // ── Dynamic theme styles ─────────────────────────────────────────────────────
   function injectDynamicStyles() {
-    var t    = (config.chat_theme && config.chat_theme !== "default") ? THEMES[config.chat_theme] : null;
-    // theme_color always wins — dashboard sets it to theme.header on theme-select,
-    // so this preserves theme defaults while also honouring manual overrides.
-    var hdr  = config.theme_color || (t ? t.headerBg : "#6366f1");
+    var th  = (config.chat_theme && config.chat_theme !== "default") ? THEMES[config.chat_theme] : null;
+    var hdr = config.theme_color || (th ? th.headerBg : "#6366f1");
+    var isDark = !!(th && th.dark);
 
-    var userBg   = config.user_msg_color || (t ? (t.userMsgBg || hdr) : hdr);
-    var botBg    = config.bot_msg_color  || (t ? t.botMsgBg  : "#f3f4f6");
-    var botTxt   = config.text_color     || (t ? t.panelText : "#1f2937");
-    var panelBg  = config.bg_color       || (t ? t.panelBg   : "#fff");
-    var formBg   = t ? t.panelBg    : panelBg;
-    var formBdr  = t ? t.border     : "rgba(0,0,0,.07)";
-    var inputBg  = t ? t.inputBg    : "#fff";
-    var inputTxt = t ? t.inputText  : "#1f2937";
-    var inputBdr = t ? t.inputBorder: "rgba(0,0,0,.12)";
-    var sendBg   = config.user_msg_color || (t ? (t.userMsgBg || hdr) : hdr);
-    var shapeR    = ({
+    var userBg  = config.user_msg_color || (th ? th.userMsgBg : hdr);
+    var botBg   = config.bot_msg_color  || (th ? th.botMsgBg  : "#f3f4f6");
+    var botTxt  = config.text_color     || (th ? th.panelText : "#1f2937");
+    var panelBg = config.bg_color       || (th ? th.panelBg   : "#ffffff");
+    var inputBg  = th ? th.inputBg    : panelBg;
+    var inputTxt = th ? th.inputText  : "#1f2937";
+    var inputBdr = th ? th.inputBorder: "rgba(0,0,0,.1)";
+
+    var formBdr    = isDark ? "rgba(255,255,255,.08)" : "rgba(0,0,0,.07)";
+    var botBubBdr  = isDark ? "1px solid rgba(255,255,255,.08)"  : "1px solid rgba(0,0,0,.05)";
+    var scrollClr  = isDark ? "rgba(255,255,255,.45)" : "rgba(0,0,0,.45)";
+    var panelBdr   = isDark ? "1px solid rgba(255,255,255,.07)" : "1px solid rgba(0,0,0,.05)";
+    var footerClr  = isDark ? "rgba(255,255,255,.2)"  : "rgba(0,0,0,.27)";
+    var starterClr = isDark ? "rgba(255,255,255,.18)" : "rgba(99,102,241,.3)";
+    var starterHov = isDark ? "rgba(255,255,255,.06)" : "rgba(99,102,241,.08)";
+    var handoffBg  = isDark ? "rgba(99,102,241,.1)"   : "rgba(99,102,241,.06)";
+    var copyBdr    = isDark ? "rgba(255,255,255,.15)"  : "rgba(0,0,0,.12)";
+
+    var shapeR = ({
       circle:"50%", rounded:"16px", square:"6px", icon:"50%",
-      triangle:"0",
-      blob:"40% 60% 60% 40% / 60% 40% 60% 40%",
-      drop:"50% 50% 50% 0",
-      notch:"50% 50% 0 50%"
+      triangle:"0", blob:"40% 60% 60% 40% / 60% 40% 60% 40%",
+      drop:"50% 50% 50% 0", notch:"50% 50% 0 50%"
     })[config.button_shape] || "50%";
-    var sizeMap  = {sm:{btn:44,icon:20},md:{btn:56,icon:26},lg:{btn:64,icon:30},xl:{btn:76,icon:36}};
-    var sz       = sizeMap[config.button_size] || sizeMap.md;
+    var sizeMap = {sm:{btn:44,icon:20},md:{btn:56,icon:26},lg:{btn:64,icon:30},xl:{btn:76,icon:36}};
+    var sz = sizeMap[config.button_size] || sizeMap.md;
     var shapeClip = config.button_shape === "triangle" ? _triPath(sz.btn) : "none";
 
-    // !important ensures these beat any inline styles set during DOM creation
     var css =
-      "#botgpt-root .botgpt-msg.user{background:"  + userBg  + "!important}" +
-      "#botgpt-root .botgpt-msg.bot{background:"   + botBg   + "!important;color:" + botTxt + "!important}" +
-      "#botgpt-root #botgpt-panel{background:"     + panelBg + "!important;color:" + botTxt + "!important}" +
-      "#botgpt-root .botgpt-header{background:"    + hdr     + "!important}" +
-      "#botgpt-root .botgpt-form{background:"      + formBg  + "!important;border-top-color:" + formBdr + "!important}" +
-      "#botgpt-root .botgpt-input{background:"     + inputBg + "!important;color:" + inputTxt + "!important;border-color:" + inputBdr + "!important}" +
-      "#botgpt-root .botgpt-send{background:"      + sendBg  + "!important}" +
-      "#botgpt-root .botgpt-btn{border-radius:"    + shapeR       + "!important;clip-path:" + shapeClip + "!important;width:"  + sz.btn  + "px!important;height:" + sz.btn  + "px!important}" +
-      "#botgpt-root .botgpt-btn svg{width:"        + sz.icon      + "px!important;height:" + sz.icon + "px!important}" +
-      "#botgpt-root .botgpt-btn img{width:"        + sz.icon      + "px!important;height:" + sz.icon + "px!important}" +
-      "#botgpt-root .botgpt-name-label{color:"     + hdr          + "!important}";
+      "#botgpt-root .botgpt-header{background:" + hdr + "!important}" +
+      "#botgpt-root .botgpt-msg.user{background:" + userBg + "!important}" +
+      "#botgpt-root .botgpt-msg.bot{background:" + botBg + "!important;color:" + botTxt + "!important;border:" + botBubBdr + "!important}" +
+      "#botgpt-root #botgpt-panel{background:" + panelBg + "!important;color:" + botTxt + "!important;border:" + panelBdr + "!important}" +
+      "#botgpt-root .botgpt-messages{background:" + panelBg + "!important}" +
+      "#botgpt-root .botgpt-messages::-webkit-scrollbar-track{background:" + (isDark ? "rgba(255,255,255,.08)" : "rgba(0,0,0,.08)") + "!important}" +
+      "#botgpt-root .botgpt-messages::-webkit-scrollbar-thumb{background:" + scrollClr + "!important;border:1px solid " + (isDark ? "rgba(0,0,0,.3)" : "rgba(255,255,255,.3)") + "!important}" +
+      "#botgpt-root .botgpt-messages::-webkit-scrollbar-thumb:hover{background:" + (isDark ? "rgba(255,255,255,.65)" : "rgba(0,0,0,.65)") + "!important}" +
+      "#botgpt-root .botgpt-form{background:" + panelBg + "!important;border-top-color:" + formBdr + "!important}" +
+      "#botgpt-root .botgpt-footer{background:" + panelBg + "!important;color:" + footerClr + "!important}" +
+      "#botgpt-root .botgpt-input{background:" + inputBg + "!important;color:" + inputTxt + "!important;border-color:" + inputBdr + "!important}" +
+      "#botgpt-root .botgpt-input:focus{border-color:" + hexToRgba(hdr,.5) + "!important;box-shadow:0 0 0 3px " + hexToRgba(hdr,.1) + "!important}" +
+      "#botgpt-root .botgpt-send{background:" + userBg + "!important}" +
+      "#botgpt-root .botgpt-btn{border-radius:" + shapeR + "!important;clip-path:" + shapeClip + "!important;width:" + sz.btn + "px!important;height:" + sz.btn + "px!important}" +
+      "#botgpt-root .botgpt-btn svg{width:" + sz.icon + "px!important;height:" + sz.icon + "px!important}" +
+      "#botgpt-root .botgpt-btn img{width:" + sz.icon + "px!important;height:" + sz.icon + "px!important}" +
+      "#botgpt-root .botgpt-name-label{color:" + hdr + "!important}" +
+      "#botgpt-root .botgpt-starter-btn{border-color:" + starterClr + "!important;color:" + botTxt + "!important}" +
+      "#botgpt-root .botgpt-starter-btn:hover{background:" + starterHov + "!important;border-color:" + hexToRgba(hdr,.5) + "!important}" +
+      "#botgpt-root .botgpt-handoff{background:" + handoffBg + "!important;color:" + botTxt + "!important}" +
+      "#botgpt-root .botgpt-copy{border-color:" + copyBdr + "!important;color:" + botTxt + "!important}" +
+      "#botgpt-root .botgpt-ts{color:" + botTxt + "!important}";
 
     if (config.button_shape === "icon") {
       css += "#botgpt-root .botgpt-btn{background:transparent!important;box-shadow:none!important;color:" + hdr + "!important}";
     } else {
-      css += "#botgpt-root .botgpt-btn{background:" + hdr + "!important;color:#fff!important}";
+      css += "#botgpt-root .botgpt-btn{background:" + hdr + "!important;color:#fff!important;box-shadow:0 4px 16px " + hexToRgba(hdr,.4) + "!important}";
     }
 
     if (config.icon_glow && config.button_shape !== "icon") {
       css +=
         "#botgpt-root .botgpt-btn{animation:botgpt-glow 2.2s ease-in-out infinite!important}" +
-        "@keyframes botgpt-glow{" +
-          "0%,100%{box-shadow:0 0 14px 4px " + hexToRgba(hdr, 0.55) + ",0 4px 10px rgba(0,0,0,.18)}" +
-          "50%{box-shadow:0 0 26px 9px "     + hexToRgba(hdr, 0.82) + ",0 4px 10px rgba(0,0,0,.18)}" +
-        "}";
+        "@keyframes botgpt-glow{0%,100%{box-shadow:0 4px 16px " + hexToRgba(hdr,.4) + ",0 0 14px 4px " + hexToRgba(hdr,.45) + "}50%{box-shadow:0 4px 16px " + hexToRgba(hdr,.4) + ",0 0 26px 10px " + hexToRgba(hdr,.7) + "}}";
     } else {
       css += "#botgpt-root .botgpt-btn{animation:none!important}";
     }
@@ -224,76 +376,440 @@
     el.textContent = css;
   }
 
-  // ── Build button ─────────────────────────────────────────────────────────────
+  // ── Build launcher button ────────────────────────────────────────────────────
   function createButton() {
     var b = document.createElement("button");
     b.className = "botgpt-btn";
     b.type = "button";
     b.setAttribute("aria-label", "Open chat");
-
-    var t = (config.chat_theme && config.chat_theme !== "default") ? THEMES[config.chat_theme] : null;
-    var btnColor = config.theme_color || (t ? t.headerBg : "#6366f1");
-    var shapeRadii = { circle: "50%", rounded: "16px", square: "6px", icon: "50%" };
-    b.style.borderRadius = shapeRadii[config.button_shape] || "50%";
-
-    if (config.button_shape === "icon") {
-      b.style.background = "transparent";
-      b.style.color = btnColor;
-      b.style.boxShadow = "none";
-    } else {
-      b.style.background = btnColor;
-      b.style.color = "#fff";
-    }
-
+    var th = (config.chat_theme && config.chat_theme !== "default") ? THEMES[config.chat_theme] : null;
+    var btnColor = config.theme_color || (th ? th.headerBg : "#6366f1");
+    b.style.borderRadius = "50%";
+    b.style.background = btnColor;
+    b.style.color = "#fff";
     if (config.icon_style === "custom" && config.avatar_url) {
-      var img = document.createElement("img");
-      img.src = config.avatar_url;
-      img.alt = "";
-      b.appendChild(img);
+      var img = document.createElement("img"); img.src = config.avatar_url; img.alt = ""; b.appendChild(img);
     } else {
       b.innerHTML = ICONS[config.icon_style] || ICONS.message;
     }
     return b;
   }
 
+  // ── Messaging helpers ────────────────────────────────────────────────────────
+  function createMsgWrap(role, ts) {
+    var wrap = document.createElement("div");
+    wrap.className = "botgpt-msg-wrap " + (role === "user" ? "user" : "bot");
+    if (lang === "ar") wrap.setAttribute("dir", "rtl");
+    var bubble = document.createElement("div");
+    bubble.className = "botgpt-msg " + (role === "user" ? "user" : "bot");
+    bubble.setAttribute("role", role === "user" ? "status" : "article");
+    var tsEl = document.createElement("div");
+    tsEl.className = "botgpt-ts";
+    tsEl.textContent = formatTime(ts || Date.now());
+    wrap.appendChild(bubble);
+    wrap.appendChild(tsEl);
+    return { wrap: wrap, bubble: bubble, tsEl: tsEl };
+  }
+
+  function appendMessage(role, text, isTyping) {
+    if (!messagesEl) return null;
+    var ts = Date.now();
+    var parts = createMsgWrap(role, ts);
+    if (isTyping) {
+      var dots = document.createElement("div");
+      dots.className = "botgpt-typing";
+      dots.innerHTML = "<span></span><span></span><span></span>";
+      parts.bubble.appendChild(dots);
+      parts.tsEl.textContent = t("typing");
+    } else if (text) {
+      renderText(parts.bubble, text);
+    }
+    messagesEl.appendChild(parts.wrap);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+    return parts;
+  }
+
+  function smartScroll() {
+    if (!messagesEl) return;
+    if (messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 80)
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
+
+  // ── Copy button ──────────────────────────────────────────────────────────────
+  function addCopyButton(msgParts) {
+    var btn = document.createElement("button");
+    btn.className = "botgpt-copy";
+    btn.setAttribute("aria-label", "Copy");
+    btn.innerHTML = '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg> ';
+    btn.appendChild(document.createTextNode(t("copy")));
+    btn.addEventListener("click", function () {
+      var text = msgParts.bubble.textContent || "";
+      navigator.clipboard && navigator.clipboard.writeText(text).then(function () {
+        btn.classList.add("copied");
+        btn.lastChild.textContent = t("copied");
+        setTimeout(function () { btn.classList.remove("copied"); btn.lastChild.textContent = t("copy"); }, 2000);
+      }).catch(function () {});
+    });
+    // Insert copy before tsEl
+    msgParts.wrap.insertBefore(btn, msgParts.tsEl);
+  }
+
+  // ── Feedback buttons ─────────────────────────────────────────────────────────
+  var _thumbUp   = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/></svg>';
+  var _thumbDown = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/></svg>';
+
+  function addFeedbackButtons(msgParts, messageId) {
+    if (!msgParts || !messageId || !sessionId) return;
+    var wrap = document.createElement("div");
+    wrap.className = "botgpt-feedback";
+    var upBtn   = document.createElement("button"); upBtn.className   = "botgpt-thumb"; upBtn.title   = t("helpful");
+    var upSvg   = document.createElement("span");   upSvg.innerHTML   = _thumbUp;   upBtn.appendChild(upSvg);   upBtn.appendChild(document.createTextNode(" " + t("helpful")));
+    var downBtn = document.createElement("button"); downBtn.className = "botgpt-thumb"; downBtn.title = t("not_helpful");
+    var downSvg = document.createElement("span");   downSvg.innerHTML = _thumbDown; downBtn.appendChild(downSvg); downBtn.appendChild(document.createTextNode(" " + t("not_helpful")));
+    function sendRating(val, active, other) {
+      active.classList.add("active"); other.disabled = true; other.style.opacity = "0.2";
+      fetch(apiBase + "/api/sessions/" + sessionId + "/messages/" + messageId + "/satisfaction", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ satisfaction: val }),
+      }).catch(function () {});
+    }
+    upBtn.addEventListener("click",   function () { sendRating(1,  upBtn, downBtn); });
+    downBtn.addEventListener("click", function () { sendRating(-1, downBtn, upBtn); });
+    wrap.appendChild(upBtn); wrap.appendChild(downBtn);
+    // Insert after tsEl
+    msgParts.wrap.appendChild(wrap);
+  }
+
+  // ── Handoff UI ───────────────────────────────────────────────────────────────
+  function showHandoffPrompt() {
+    if (!messagesEl) return;
+    var container = document.createElement("div");
+    container.className = "botgpt-handoff";
+
+    var promptText = document.createElement("p");
+    promptText.style.cssText = "margin:0;font-weight:500";
+    promptText.textContent = t("handoff_prompt");
+
+    var btnsDiv = document.createElement("div");
+    btnsDiv.className = "botgpt-handoff-btns";
+
+    var yesBtn = document.createElement("button");
+    yesBtn.className = "botgpt-handoff-btn yes";
+    yesBtn.textContent = t("handoff_yes");
+
+    var noBtn = document.createElement("button");
+    noBtn.className = "botgpt-handoff-btn no";
+    noBtn.textContent = t("handoff_no");
+
+    btnsDiv.appendChild(yesBtn);
+    btnsDiv.appendChild(noBtn);
+    container.appendChild(promptText);
+    container.appendChild(btnsDiv);
+
+    noBtn.addEventListener("click", function () {
+      container.remove();
+    });
+
+    yesBtn.addEventListener("click", function () {
+      btnsDiv.remove();
+      // Show email form
+      var emailDiv = document.createElement("div");
+      emailDiv.className = "botgpt-handoff-email";
+
+      var label = document.createElement("label");
+      label.textContent = t("handoff_email_label");
+      label.style.cssText = "font-size:12.5px;font-weight:600;opacity:.75";
+
+      var emailInput = document.createElement("input");
+      emailInput.type = "email";
+      emailInput.className = "botgpt-handoff-input";
+      emailInput.placeholder = t("handoff_email_placeholder");
+
+      var submitBtn = document.createElement("button");
+      submitBtn.className = "botgpt-handoff-submit";
+      submitBtn.textContent = t("handoff_submit");
+
+      var skipBtn = document.createElement("button");
+      skipBtn.className = "botgpt-handoff-btn no";
+      skipBtn.textContent = t("handoff_skip");
+      skipBtn.style.cssText = "font-size:11.5px;border:none;background:transparent;cursor:pointer;opacity:.5;font-family:inherit;padding:2px 0";
+
+      emailDiv.appendChild(label);
+      emailDiv.appendChild(emailInput);
+      var rowDiv = document.createElement("div");
+      rowDiv.style.cssText = "display:flex;align-items:center;gap:10px";
+      rowDiv.appendChild(submitBtn);
+      rowDiv.appendChild(skipBtn);
+      emailDiv.appendChild(rowDiv);
+      container.appendChild(emailDiv);
+      emailInput.focus();
+
+      function submit() {
+        var email = emailInput.value.trim();
+        // POST handoff request (fire and forget)
+        var body = { project_id: projectId };
+        if (sessionId) body.session_id = sessionId;
+        if (email) body.email = email;
+        var lastMsg = messages.length > 0 ? messages[messages.length - 1] : null;
+        if (lastMsg && lastMsg.role === "user") body.message = lastMsg.content;
+        fetch(apiBase + "/api/widget/handoff", {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+        }).catch(function () {});
+
+        emailDiv.remove();
+        var confirm = document.createElement("p");
+        confirm.className = "botgpt-handoff-confirm";
+        confirm.textContent = t("handoff_confirm");
+        container.appendChild(confirm);
+      }
+
+      submitBtn.addEventListener("click", submit);
+      skipBtn.addEventListener("click", function () { submit(); });
+      emailInput.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); submit(); } });
+    });
+
+    messagesEl.appendChild(container);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
+
+  function removeTypingIndicator() {
+    if (!messagesEl) return;
+    // Find wrap that contains a .botgpt-typing
+    var typing = messagesEl.querySelector(".botgpt-typing");
+    if (typing) {
+      var wrap = typing.closest(".botgpt-msg-wrap");
+      if (wrap) wrap.remove();
+    }
+  }
+
+  // ── Streaming send ───────────────────────────────────────────────────────────
+  function sendMessage(question) {
+    messages.push({ role: "user", content: question });
+
+    // Remove starter questions if still showing
+    if (messagesEl) {
+      var starters = messagesEl.querySelector(".botgpt-starters");
+      if (starters) starters.remove();
+    }
+
+    var userParts = appendMessage("user", question, false);
+    if (userParts) userParts.tsEl.textContent = formatTime(Date.now());
+
+    var typingParts = appendMessage("bot", null, true);
+    if (inputEl) inputEl.disabled = true;
+
+    var body = { question: question, project_id: projectId };
+    if (sessionId) body.session_id = sessionId;
+
+    var useStream = typeof window.ReadableStream !== "undefined" && typeof window.TextDecoder !== "undefined";
+
+    if (useStream) {
+      fetch(apiBase + "/api/widget/query/stream", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      })
+        .then(function (res) { if (!res.ok || !res.body) throw new Error("unavailable"); return res; })
+        .then(function (res) {
+          var reader = res.body.getReader();
+          var decoder = new TextDecoder();
+          var buffer = "", fullAnswer = "", pendingTokens = "", lastMessageId = null;
+          var rafPending = false, botParts = null, lowConfidence = false;
+
+          function flushTokens() {
+            rafPending = false;
+            if (!pendingTokens) return;
+            fullAnswer += pendingTokens; pendingTokens = "";
+            if (!botParts) {
+              if (typingParts && typingParts.wrap && typingParts.wrap.parentNode) {
+                typingParts.bubble.innerHTML = "";
+                typingParts.bubble.classList.add("streaming");
+                typingParts.tsEl.textContent = formatTime(Date.now());
+                botParts = typingParts;
+              } else {
+                removeTypingIndicator();
+                botParts = appendMessage("bot", "", false);
+                if (botParts) botParts.bubble.classList.add("streaming");
+              }
+            }
+            if (botParts) renderText(botParts.bubble, fullAnswer);
+            smartScroll();
+          }
+
+          function pump() {
+            return reader.read().then(function (r) {
+              if (r.done) {
+                if (pendingTokens) { fullAnswer += pendingTokens; pendingTokens = ""; }
+                if (!botParts) {
+                  if (typingParts && typingParts.wrap && typingParts.wrap.parentNode) {
+                    typingParts.bubble.innerHTML = "";
+                    botParts = typingParts;
+                  } else {
+                    removeTypingIndicator();
+                    botParts = appendMessage("bot", "", false);
+                  }
+                }
+                if (botParts) {
+                  botParts.bubble.classList.remove("streaming");
+                  if (fullAnswer) renderText(botParts.bubble, fullAnswer);
+                  botParts.tsEl.textContent = formatTime(Date.now());
+                  addCopyButton(botParts);
+                  if (lastMessageId) addFeedbackButtons(botParts, lastMessageId);
+                }
+                if (inputEl) { inputEl.disabled = false; inputEl.focus(); }
+                if (messagesEl) messagesEl.scrollTop = messagesEl.scrollHeight;
+                if (lowConfidence) showHandoffPrompt();
+                return;
+              }
+              buffer += decoder.decode(r.value, { stream: true });
+              var lines = buffer.split("\n"); buffer = lines.pop();
+              lines.forEach(function (line) {
+                if (!line.startsWith("data: ")) return;
+                try {
+                  var evt = JSON.parse(line.slice(6));
+                  if (evt.type === "token") {
+                    pendingTokens += evt.content;
+                    if (!rafPending) { rafPending = true; requestAnimationFrame(flushTokens); }
+                  } else if (evt.type === "session_id") {
+                    sessionId = evt.content;
+                  } else if (evt.type === "message_id") {
+                    lastMessageId = evt.content;
+                  } else if (evt.type === "done") {
+                    if (evt.session_id) sessionId = evt.session_id;
+                    if (evt.low_confidence) lowConfidence = true;
+                  } else if (evt.type === "error") {
+                    if (!botParts) { botParts = typingParts || appendMessage("bot", "", false); }
+                    if (botParts) { botParts.bubble.classList.remove("streaming"); botParts.bubble.classList.add("error-msg"); botParts.bubble.innerHTML = ""; botParts.bubble.textContent = evt.content || "Something went wrong."; }
+                    if (messagesEl) messagesEl.scrollTop = messagesEl.scrollHeight;
+                  }
+                } catch (_) {}
+              });
+              return pump();
+            });
+          }
+
+          pump().catch(function () {
+            if (inputEl) inputEl.disabled = false;
+            if (botParts) {
+              botParts.bubble.classList.remove("streaming");
+              if (!fullAnswer) { botParts.bubble.classList.add("error-msg"); botParts.bubble.textContent = "Something went wrong. Please try again."; }
+            } else {
+              removeTypingIndicator();
+              appendMessage("bot", "Something went wrong. Please try again.", false);
+            }
+          });
+        })
+        .catch(function () { _sendNonStreaming(body, typingParts); });
+    } else {
+      _sendNonStreaming(body, typingParts);
+    }
+  }
+
+  function _sendNonStreaming(body, existingTypingParts) {
+    if (!existingTypingParts) appendMessage("bot", null, true);
+    fetch(apiBase + "/api/widget/query", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    })
+      .then(function (res) {
+        return res.text().then(function (text) {
+          var data = null; try { data = text ? JSON.parse(text) : null; } catch (_) {}
+          if (!res.ok) throw new Error((data && data.detail) ? String(data.detail) : (res.statusText || "Request failed"));
+          return data || {};
+        });
+      })
+      .then(function (data) {
+        removeTypingIndicator();
+        var answer = (data && data.answer) ? data.answer : "Sorry, I couldn't get an answer.";
+        if (data && data.session_id) sessionId = data.session_id;
+        messages.push({ role: "bot", content: answer });
+        var botParts = appendMessage("bot", answer, false);
+        if (botParts) {
+          addCopyButton(botParts);
+          if (data && data.message_id) addFeedbackButtons(botParts, data.message_id);
+        }
+        if (data && data.low_confidence) showHandoffPrompt();
+      })
+      .catch(function (err) {
+        removeTypingIndicator();
+        var errParts = appendMessage("bot", (err && err.message) ? err.message : "Something went wrong.", false);
+        if (errParts) errParts.bubble.classList.add("error-msg");
+      })
+      .finally(function () { if (inputEl) { inputEl.disabled = false; inputEl.focus(); } });
+  }
+
+  // ── Starter questions ────────────────────────────────────────────────────────
+  function renderStarterQuestions() {
+    if (!messagesEl || starterQuestionsShown) return;
+    var qs = config.starter_questions;
+    if (!qs || !qs.length) return;
+    starterQuestionsShown = true;
+    var wrap = document.createElement("div");
+    wrap.className = "botgpt-starters";
+    qs.slice(0, 4).forEach(function (q) {
+      var b = document.createElement("button");
+      b.className = "botgpt-starter-btn";
+      b.textContent = q;
+      b.addEventListener("click", function () {
+        if (inputEl) {
+          inputEl.value = q;
+          sendMessage(q);
+          inputEl.value = "";
+        }
+      });
+      wrap.appendChild(b);
+    });
+    messagesEl.appendChild(wrap);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
+
+  function renderWelcome() {
+    if (!messagesEl) return;
+    if (config.welcome_message && messagesEl.children.length === 0)
+      appendMessage("bot", config.welcome_message, false);
+    renderStarterQuestions();
+  }
+
   // ── Build panel ──────────────────────────────────────────────────────────────
   function createPanel() {
-    var t = (config.chat_theme && config.chat_theme !== "default") ? THEMES[config.chat_theme] : null;
-    var hdrColor = config.theme_color || (t ? t.headerBg : "#6366f1");
+    var th = (config.chat_theme && config.chat_theme !== "default") ? THEMES[config.chat_theme] : null;
+    var hdrColor = config.theme_color || (th ? th.headerBg : "#6366f1");
+    var panelBg  = th ? th.panelBg : "#ffffff";
+    var panelTxt = th ? th.panelText : "#1f2937";
 
     var wrap = document.createElement("div");
     wrap.className = "botgpt-panel hidden";
     wrap.id = "botgpt-panel";
-    wrap.style.background = t ? t.panelBg : "#fff";
-    wrap.style.color = t ? t.panelText : "#1f2937";
+    if (lang === "ar") wrap.setAttribute("dir", "rtl");
+    wrap.style.background = panelBg;
+    wrap.style.color = panelTxt;
 
     // Header
     var header = document.createElement("div");
     header.className = "botgpt-header";
     header.style.background = hdrColor;
-    header.style.color = "#fff";
 
     var avatar = document.createElement("div");
     avatar.className = "botgpt-avatar";
     if (config.avatar_url) {
-      var avImg = document.createElement("img");
-      avImg.src = config.avatar_url;
-      avImg.alt = "";
-      avatar.appendChild(avImg);
+      var avImg = document.createElement("img"); avImg.src = config.avatar_url; avImg.alt = ""; avatar.appendChild(avImg);
     } else {
-      avatar.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>';
+      avatar.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2M20 14h2M15 13v2M9 13v2"/></svg>';
     }
 
     var titleDiv = document.createElement("div");
     titleDiv.className = "botgpt-title";
-    titleDiv.innerHTML = "<strong>" + escapeHtml(config.bot_name) + "</strong><span>Typically replies instantly</span>";
+    var titleStrong = document.createElement("strong");
+    titleStrong.textContent = config.bot_name || "Assistant";
+    var titleSpan = document.createElement("span");
+    var onlineDot = document.createElement("span");
+    onlineDot.className = "botgpt-online-dot";
+    titleSpan.appendChild(onlineDot);
+    titleSpan.appendChild(document.createTextNode("Online"));
+    titleDiv.appendChild(titleStrong);
+    titleDiv.appendChild(titleSpan);
 
     var closeBtn = document.createElement("button");
     closeBtn.type = "button";
     closeBtn.className = "botgpt-close";
     closeBtn.setAttribute("aria-label", "Close");
-    closeBtn.style.color = "#fff";
-    closeBtn.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M18 6L6 18M6 6l12 12"/></svg>';
+    closeBtn.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
 
     header.appendChild(avatar);
     header.appendChild(titleDiv);
@@ -304,265 +820,104 @@
     messagesDiv.className = "botgpt-messages";
     messagesDiv.setAttribute("role", "log");
 
-    // Form
+    // Form with textarea
     var form = document.createElement("form");
     form.className = "botgpt-form";
-    form.style.borderTop = "1px solid " + (t ? t.border : "rgba(0,0,0,.07)");
-    if (t) form.style.background = t.panelBg;
+    form.style.background = panelBg;
 
-    var input = document.createElement("input");
-    input.type = "text";
-    input.className = "botgpt-input";
-    input.placeholder = "Type a message…";
-    input.autocomplete = "off";
-    if (t) {
-      input.style.background = t.inputBg;
-      input.style.color = t.inputText;
-      input.style.borderColor = t.inputBorder;
-    }
+    var textarea = document.createElement("textarea");
+    textarea.className = "botgpt-input";
+    textarea.placeholder = t("placeholder");
+    textarea.setAttribute("autocomplete", "off");
+    textarea.setAttribute("rows", "1");
+    if (th) { textarea.style.background = th.inputBg; textarea.style.color = th.inputText; textarea.style.borderColor = th.inputBorder; }
 
-    var sendBtn = document.createElement("button");
-    sendBtn.type = "submit";
-    sendBtn.className = "botgpt-send";
-    sendBtn.setAttribute("aria-label", "Send");
-    sendBtn.style.background = config.user_msg_color || (t ? (t.userMsgBg || hdrColor) : hdrColor);
-    sendBtn.style.color = "#fff";
-    sendBtn.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>';
+    // Auto-resize textarea
+    textarea.addEventListener("input", function () {
+      this.style.height = "auto";
+      this.style.height = Math.min(this.scrollHeight, 120) + "px";
+    });
 
-    form.appendChild(input);
-    form.appendChild(sendBtn);
+    // Enter to send, Shift+Enter for newline
+    textarea.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        var q = this.value.trim();
+        if (!q || this.disabled) return;
+        this.value = "";
+        this.style.height = "auto";
+        sendMessage(q);
+      }
+    });
+
+    var sendBtnEl = document.createElement("button");
+    sendBtnEl.type = "submit";
+    sendBtnEl.className = "botgpt-send";
+    sendBtnEl.setAttribute("aria-label", t("send"));
+    sendBtnEl.style.background = config.theme_color || (th ? th.userMsgBg : "#6366f1");
+    sendBtnEl.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2L11 13"/><path d="M22 2L15 22 11 13 2 9z"/></svg>';
+
+    var footer = document.createElement("div");
+    footer.className = "botgpt-footer";
+    var footerLink = document.createElement("a");
+    footerLink.href = "https://botgpt.ai";
+    footerLink.target = "_blank";
+    footerLink.rel = "noopener noreferrer";
+    footerLink.textContent = t("powered");
+    footer.appendChild(footerLink);
+
+    form.appendChild(textarea);
+    form.appendChild(sendBtnEl);
     wrap.appendChild(header);
     wrap.appendChild(messagesDiv);
     wrap.appendChild(form);
+    wrap.appendChild(footer);
 
     panel = wrap;
     messagesEl = messagesDiv;
-    inputEl = input;
+    inputEl = textarea;
 
     closeBtn.addEventListener("click", toggle);
     form.addEventListener("submit", function (e) {
       e.preventDefault();
-      var q = (input.value || "").trim();
+      var q = (textarea.value || "").trim();
       if (!q) return;
-      input.value = "";
+      textarea.value = "";
+      textarea.style.height = "auto";
       sendMessage(q);
     });
 
     return wrap;
   }
 
-  // ── Messaging ────────────────────────────────────────────────────────────────
-  function appendMessage(role, text, isTyping) {
-    if (!messagesEl) return null;
-    var div = document.createElement("div");
-    div.className = "botgpt-msg " + (role === "user" ? "user" : "bot") + (isTyping ? " typing" : "");
-    div.setAttribute("role", role === "user" ? "status" : "article");
-    div.textContent = text || "";
-    messagesEl.appendChild(div);
-    messagesEl.scrollTop = messagesEl.scrollHeight;
-    return div;
-  }
-
-  // B5: Add thumbs up/down buttons below a bot message
-  function addFeedbackButtons(msgDiv, messageId) {
-    if (!msgDiv || !messageId || !sessionId) return;
-    var wrap = document.createElement("div");
-    wrap.className = "botgpt-feedback";
-    var upBtn = document.createElement("button");
-    upBtn.className = "botgpt-thumb";
-    upBtn.title = "Helpful";
-    upBtn.textContent = "👍";
-    var downBtn = document.createElement("button");
-    downBtn.className = "botgpt-thumb";
-    downBtn.title = "Not helpful";
-    downBtn.textContent = "👎";
-    function sendRating(val, active, other) {
-      active.classList.add("active");
-      other.disabled = true;
-      fetch(apiBase + "/api/sessions/" + sessionId + "/messages/" + messageId + "/satisfaction", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ satisfaction: val }),
-      }).catch(function () {});
-    }
-    upBtn.addEventListener("click", function () { sendRating(1, upBtn, downBtn); });
-    downBtn.addEventListener("click", function () { sendRating(-1, downBtn, upBtn); });
-    wrap.appendChild(upBtn);
-    wrap.appendChild(downBtn);
-    msgDiv.parentNode && msgDiv.parentNode.insertBefore(wrap, msgDiv.nextSibling);
-  }
-
-  function removeTypingIndicator() {
-    var typing = messagesEl && messagesEl.querySelector(".botgpt-msg.bot.typing");
-    if (typing) typing.remove();
-  }
-
-  // B5: Streaming send with fallback to non-streaming
-  function sendMessage(question) {
-    messages.push({ role: "user", content: question });
-    appendMessage("user", question, false);
-    var typingDiv = appendMessage("bot", "Thinking…", true);
-    if (inputEl) inputEl.disabled = true;
-
-    var body = { question: question, project_id: projectId };
-    if (sessionId) body.session_id = sessionId;
-
-    var streamUrl = apiBase + "/api/widget/query/stream";
-    var useStream = typeof window.ReadableStream !== "undefined" && typeof window.TextDecoder !== "undefined";
-
-    if (useStream) {
-      fetch(streamUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      })
-        .then(function (res) {
-          if (!res.ok || !res.body) throw new Error("stream_unavailable");
-          return res;
-        })
-        .then(function (res) {
-          removeTypingIndicator();
-          var botDiv = appendMessage("bot", "", false);
-          var reader = res.body.getReader();
-          var decoder = new TextDecoder();
-          var buffer = "";
-          var fullAnswer = "";
-          var lastMessageId = null;
-
-          function pump() {
-            return reader.read().then(function (r) {
-              if (r.done) {
-                if (inputEl) inputEl.disabled = false;
-                if (inputEl) inputEl.focus();
-                if (lastMessageId) addFeedbackButtons(botDiv, lastMessageId);
-                return;
-              }
-              buffer += decoder.decode(r.value, { stream: true });
-              var lines = buffer.split("\n");
-              buffer = lines.pop();
-              lines.forEach(function (line) {
-                if (!line.startsWith("data: ")) return;
-                try {
-                  var evt = JSON.parse(line.slice(6));
-                  if (evt.type === "token") {
-                    fullAnswer += evt.content;
-                    if (botDiv) botDiv.textContent = fullAnswer;
-                    if (messagesEl) messagesEl.scrollTop = messagesEl.scrollHeight;
-                  } else if (evt.type === "session_id") {
-                    sessionId = evt.content;
-                  } else if (evt.type === "message_id") {
-                    lastMessageId = evt.content;
-                  } else if (evt.type === "done") {
-                    if (evt.session_id) sessionId = evt.session_id;
-                  } else if (evt.type === "error") {
-                    if (botDiv) botDiv.textContent = evt.content || "Something went wrong.";
-                  }
-                } catch (_) {}
-              });
-              return pump();
-            });
-          }
-
-          pump().catch(function () {
-            if (inputEl) inputEl.disabled = false;
-            if (botDiv && !botDiv.textContent) botDiv.textContent = "Something went wrong. Please try again.";
-          });
-        })
-        .catch(function () {
-          // Fallback to non-streaming on error
-          _sendNonStreaming(question, body, typingDiv);
-        });
-    } else {
-      _sendNonStreaming(question, body, typingDiv);
-    }
-  }
-
-  function _sendNonStreaming(question, body, existingTypingDiv) {
-    if (!existingTypingDiv) appendMessage("bot", "Thinking…", true);
-    fetch(apiBase + "/api/widget/query", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    })
-      .then(function (res) {
-        return res.text().then(function (t) {
-          var data = null;
-          try { data = t ? JSON.parse(t) : null; } catch (_) {}
-          if (!res.ok) {
-            var detail = (data && data.detail) ? (typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail)) : (res.statusText || "Request failed");
-            throw new Error(detail);
-          }
-          return data || {};
-        });
-      })
-      .then(function (data) {
-        removeTypingIndicator();
-        var answer = (data && data.answer) ? data.answer : "Sorry, I couldn't get an answer.";
-        if (data && data.session_id) sessionId = data.session_id;
-        messages.push({ role: "bot", content: answer });
-        appendMessage("bot", answer, false);
-      })
-      .catch(function (err) {
-        removeTypingIndicator();
-        appendMessage("bot", (err && err.message) ? err.message : "Something went wrong. Please try again.", false);
-      })
-      .finally(function () {
-        if (inputEl) inputEl.disabled = false;
-        if (inputEl) inputEl.focus();
-      });
-  }
-
-  function renderWelcome() {
-    if (config.welcome_message && messagesEl && messagesEl.children.length === 0) {
-      appendMessage("bot", config.welcome_message, false);
-    }
-  }
-
-  // ── Apply config to live DOM (called after every config reload) ──────────────
-  // Colours are handled entirely by injectDynamicStyles() via !important CSS.
-  // This function only updates structural/content parts of the DOM.
+  // ── Apply config ─────────────────────────────────────────────────────────────
   function applyConfig() {
+    lang = config.language || "en";
     injectDynamicStyles();
-
-    // Button icon (SVG or custom image)
     if (btn) {
       if (config.icon_style === "custom" && config.avatar_url) {
-        btn.innerHTML = "";
-        var bImg = document.createElement("img");
-        bImg.src = config.avatar_url; bImg.alt = "";
-        btn.appendChild(bImg);
-      } else {
-        btn.innerHTML = ICONS[config.icon_style] || ICONS.message;
-      }
+        btn.innerHTML = ""; var bImg = document.createElement("img"); bImg.src = config.avatar_url; bImg.alt = ""; btn.appendChild(bImg);
+      } else { btn.innerHTML = ICONS[config.icon_style] || ICONS.message; }
     }
-
-    // Bot name label below button
     if (btnWrap) {
       var lbl = btnWrap.querySelector(".botgpt-name-label");
-      if (!lbl && config.bot_name) {
-        lbl = document.createElement("div");
-        lbl.className = "botgpt-name-label";
-        btnWrap.appendChild(lbl);
-      }
+      if (!lbl && config.bot_name) { lbl = document.createElement("div"); lbl.className = "botgpt-name-label"; btnWrap.appendChild(lbl); }
       if (lbl) lbl.textContent = config.bot_name || "";
     }
-
-    // Panel: bot name text + avatar (colours handled by CSS)
     if (panel) {
-      var titleStrong = panel.querySelector(".botgpt-title strong");
-      if (titleStrong) titleStrong.textContent = config.bot_name || "Assistant";
-
+      var titleStrongEl = panel.querySelector(".botgpt-title strong");
+      if (titleStrongEl) titleStrongEl.textContent = config.bot_name || "Assistant";
       var hdrAvatar = panel.querySelector(".botgpt-avatar");
       if (hdrAvatar) {
         if (config.avatar_url) {
-          hdrAvatar.innerHTML = "";
-          var avImg = document.createElement("img");
-          avImg.src = config.avatar_url; avImg.alt = "";
-          hdrAvatar.appendChild(avImg);
+          hdrAvatar.innerHTML = ""; var avImg2 = document.createElement("img"); avImg2.src = config.avatar_url; avImg2.alt = ""; hdrAvatar.appendChild(avImg2);
         } else {
-          hdrAvatar.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>';
+          hdrAvatar.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2M20 14h2M15 13v2M9 13v2"/></svg>';
         }
       }
+      if (inputEl) inputEl.placeholder = t("placeholder");
+      if (lang === "ar") panel.setAttribute("dir", "rtl");
+      else panel.removeAttribute("dir");
     }
   }
 
@@ -570,14 +925,18 @@
   function toggle() {
     if (open) {
       open = false;
-      if (panel) panel.classList.add("hidden");
+      if (panel) {
+        panel.classList.remove("animating-in");
+        panel.classList.add("animating-out");
+        setTimeout(function () { panel.classList.add("hidden"); panel.classList.remove("animating-out"); }, 200);
+      }
     } else {
-      // Reload latest config then apply before showing
       loadConfig(function () {
-        applyConfig();
-        open = true;
+        applyConfig(); open = true;
         if (panel) {
-          panel.classList.remove("hidden");
+          panel.classList.remove("hidden", "animating-out");
+          void panel.offsetWidth;
+          panel.classList.add("animating-in");
           renderWelcome();
           if (inputEl) inputEl.focus();
         }
@@ -585,26 +944,28 @@
     }
   }
 
-  // ── Load config from server ──────────────────────────────────────────────────
+  // ── Load config ──────────────────────────────────────────────────────────────
   function loadConfig(cb) {
     var url = apiBase + "/api/widget/config" + (projectId ? "?project_id=" + encodeURIComponent(projectId) : "");
     fetch(url, { method: "GET", headers: { Accept: "application/json" } })
       .then(function (res) { return res.ok ? res.json() : Promise.resolve(null); })
       .then(function (data) {
         if (data) {
-          config.bot_name      = data.bot_name      || "Assistant";
-          config.avatar_url    = data.avatar_url    || "";
-          config.theme_color   = data.theme_color   || config.theme_color;
+          config.bot_name        = data.bot_name        || "Assistant";
+          config.avatar_url      = data.avatar_url      || "";
+          config.theme_color     = data.theme_color     || config.theme_color;
           config.welcome_message = data.welcome_message || config.welcome_message;
-          config.icon_style    = data.icon_style    || config.icon_style;
-          config.icon_glow     = !!data.icon_glow;
-          config.chat_theme    = data.chat_theme    || config.chat_theme;
-          config.button_shape  = data.button_shape  || config.button_shape;
-          config.button_size   = data.button_size   || config.button_size;
-          config.user_msg_color = data.user_msg_color || "";
-          config.bot_msg_color  = data.bot_msg_color  || "";
-          config.bg_color       = data.bg_color        || "";
-          config.text_color     = data.text_color      || "";
+          config.icon_style      = data.icon_style      || config.icon_style;
+          config.icon_glow       = !!data.icon_glow;
+          config.chat_theme      = data.chat_theme      || config.chat_theme;
+          config.button_shape    = data.button_shape    || config.button_shape;
+          config.button_size     = data.button_size     || config.button_size;
+          config.user_msg_color  = data.user_msg_color  || "";
+          config.bot_msg_color   = data.bot_msg_color   || "";
+          config.bg_color        = data.bg_color        || "";
+          config.text_color      = data.text_color      || "";
+          config.language        = data.language        || "en";
+          config.starter_questions = Array.isArray(data.starter_questions) ? data.starter_questions : [];
         }
         if (typeof cb === "function") cb();
       })
@@ -617,22 +978,16 @@
     root = document.createElement("div");
     root.id = "botgpt-root";
     document.body.appendChild(root);
-
     loadConfig(function () {
+      lang = config.language || "en";
       btn = createButton();
       var p = createPanel();
-
       btnWrap = document.createElement("div");
       btnWrap.className = "botgpt-btn-wrap";
       btnWrap.appendChild(btn);
-
       if (config.bot_name) {
-        var nameLabel = document.createElement("div");
-        nameLabel.className = "botgpt-name-label";
-        nameLabel.textContent = config.bot_name;
-        btnWrap.appendChild(nameLabel);
+        var lbl = document.createElement("div"); lbl.className = "botgpt-name-label"; lbl.textContent = config.bot_name; btnWrap.appendChild(lbl);
       }
-
       root.appendChild(btnWrap);
       root.appendChild(p);
       btn.addEventListener("click", toggle);
@@ -640,9 +995,6 @@
     });
   }
 
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", init);
-  } else {
-    init();
-  }
+  if (document.readyState === "loading") { document.addEventListener("DOMContentLoaded", init); }
+  else { init(); }
 })();

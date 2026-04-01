@@ -1,6 +1,6 @@
 import { motion } from "framer-motion";
 import { Link } from "wouter";
-import { Bot, Check, ArrowRight } from "lucide-react";
+import { Check, ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/theme-toggle";
 
@@ -61,9 +61,7 @@ export default function Pricing() {
       <nav className="fixed top-0 left-0 right-0 z-50 glass border-b border-white/5">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-4">
           <Link href="/" className="flex items-center gap-2 min-w-0">
-            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-primary flex items-center justify-center shrink-0">
-              <Bot className="w-4 h-4 sm:w-5 sm:h-5 text-primary-foreground" />
-            </div>
+            <img src="/favicon.svg" alt="botGPT" className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg shrink-0" />
             <span className="font-semibold text-base sm:text-lg tracking-tight truncate">botGPT</span>
           </Link>
           <div className="flex items-center gap-1 sm:gap-2 shrink-0">
@@ -130,7 +128,7 @@ export default function Pricing() {
                 <Link href={plan.href}>
                   <Button
                     className={`w-full rounded-full h-11 ${
-                      plan.highlighted ? "" : "bg-white/5 border border-white/10 hover:bg-white/10"
+                      plan.highlighted ? "" : "bg-muted border border-border hover:bg-muted/80"
                     }`}
                   >
                     {plan.cta}

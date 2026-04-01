@@ -34,7 +34,6 @@ export default function Conversations() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [messagesLoading, setMessagesLoading] = useState(false);
   const [dateFilter, setDateFilter] = useState("7");
-  const [satisfactionFilter, setSatisfactionFilter] = useState<"all" | "positive" | "negative">("all");
   const [offset, setOffset] = useState(0);
   const LIMIT = 20;
 
@@ -42,7 +41,7 @@ export default function Conversations() {
     if (!pid || !token) return;
     setLoading(true);
     setError(null);
-    fetch(`/api/sessions?project_id=${pid}&limit=${LIMIT}&offset=${offset}`, {
+    fetch(`/api/sessions?project_id=${pid}&limit=${LIMIT}&offset=${offset}&days=${dateFilter}`, {
       headers: { Authorization: `Bearer ${token}` },
     })
       .then((r) => {
@@ -55,7 +54,7 @@ export default function Conversations() {
       })
       .catch((e) => setError(e instanceof Error ? e.message : "Failed to load"))
       .finally(() => setLoading(false));
-  }, [pid, token, offset]);
+  }, [pid, token, offset, dateFilter]);
 
   useEffect(() => {
     fetchSessions();
@@ -67,7 +66,10 @@ export default function Conversations() {
     fetch(`/api/sessions/${id}/messages`, {
       headers: { Authorization: `Bearer ${token}` },
     })
-      .then((r) => r.json())
+      .then((r) => {
+        if (!r.ok) throw new Error(r.statusText || "Failed to load messages");
+        return r.json();
+      })
       .then((data) => setMessages(Array.isArray(data) ? data : []))
       .catch(() => setMessages([]))
       .finally(() => setMessagesLoading(false));
@@ -89,13 +91,6 @@ export default function Conversations() {
     URL.revokeObjectURL(url);
   };
 
-  const filteredSessions = sessions.filter((s) => {
-    const d = new Date(s.updated_at);
-    const cutoff = new Date();
-    cutoff.setDate(cutoff.getDate() - parseInt(dateFilter, 10));
-    return d >= cutoff;
-  });
-
   const satisfactionCount = messages.reduce(
     (acc, m) => {
       if (m.satisfaction === 1) acc.positive++;
@@ -116,8 +111,8 @@ export default function Conversations() {
           {loading && <Loader2 className="w-4 h-4 animate-spin text-muted-foreground" />}
           <select
             value={dateFilter}
-            onChange={(e) => setDateFilter(e.target.value)}
-            className="bg-black/40 border border-white/10 rounded-lg px-3 py-2 text-sm focus:outline-none"
+            onChange={(e) => { setDateFilter(e.target.value); setOffset(0); }}
+            className="bg-background border border-input rounded-lg px-3 py-2 text-sm focus:outline-none"
           >
             <option value="7">Last 7 days</option>
             <option value="30">Last 30 days</option>
@@ -139,15 +134,15 @@ export default function Conversations() {
           <p className="text-xs text-muted-foreground uppercase tracking-wide mb-3">
             {total} session{total !== 1 ? "s" : ""}
           </p>
-          {filteredSessions.length === 0 && !loading && (
+          {sessions.length === 0 && !loading && (
             <p className="text-sm text-muted-foreground">No conversations in this period.</p>
           )}
-          {filteredSessions.map((s) => (
+          {sessions.map((s) => (
             <div
               key={s.id}
               onClick={() => openSession(s.id)}
               className={`glass-card rounded-xl p-4 cursor-pointer border transition-all ${
-                selectedSession === s.id ? "border-primary/50 bg-primary/5" : "border-white/5 hover:border-white/10"
+                selectedSession === s.id ? "border-primary/50 bg-primary/5" : "border-border hover:border-primary/30"
               }`}
             >
               <div className="flex items-start justify-between gap-2">
@@ -183,7 +178,7 @@ export default function Conversations() {
         </div>
 
         {/* Transcript */}
-        <div className="lg:col-span-3 glass-card rounded-2xl border-white/5 flex flex-col" style={{ minHeight: "500px" }}>
+        <div className="lg:col-span-3 glass-card rounded-2xl border-border flex flex-col" style={{ minHeight: "500px" }}>
           {!selectedSession ? (
             <div className="flex-1 flex items-center justify-center text-muted-foreground text-sm">
               Select a conversation to view the transcript
@@ -194,7 +189,7 @@ export default function Conversations() {
             </div>
           ) : (
             <>
-              <div className="flex items-center justify-between p-4 border-b border-white/5">
+              <div className="flex items-center justify-between p-4 border-b border-border">
                 <div className="flex items-center gap-3">
                   <span className="text-sm font-medium">{messages.length} messages</span>
                   {satisfactionCount.positive > 0 && (
@@ -222,7 +217,7 @@ export default function Conversations() {
                         className={`max-w-[80%] rounded-xl px-4 py-2.5 text-sm ${
                           m.role === "user"
                             ? "bg-primary/20 text-foreground"
-                            : "bg-white/5 text-foreground/90"
+                            : "bg-muted text-foreground/90"
                         }`}
                       >
                         <p className="leading-relaxed">{m.content}</p>

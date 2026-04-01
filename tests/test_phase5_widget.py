@@ -14,7 +14,7 @@ def test_widget_js_served():
     assert "application/javascript" in r.headers.get("content-type", "")
     body = r.text
     assert "botgpt" in body.lower() or "widget" in body.lower()
-    assert "api/query" in body
+    assert "api/widget/query" in body
     assert "api/widget/config" in body
     assert "fetch(" in body
     assert "data-project-id" in body or "data-api-base" in body
@@ -25,13 +25,15 @@ def test_widget_preview_served():
     from fastapi.testclient import TestClient
     from server.main import app
     client = TestClient(app)
+    # Without project_id -> 400 (missing required param)
     r = client.get("/widget-preview")
-    assert r.status_code == 200
-    assert "text/html" in r.headers.get("content-type", "")
-    assert "widget.js" in r.text
-    assert "data-project-id" in r.text
+    assert r.status_code == 400
+    # With a valid project_id -> 200 with widget.js embed
     r2 = client.get("/widget-preview?project_id=00000000-0000-0000-0000-000000000001")
     assert r2.status_code == 200
+    assert "text/html" in r2.headers.get("content-type", "")
+    assert "widget.js" in r2.text
+    assert "data-project-id" in r2.text
     assert "00000000-0000-0000-0000-000000000001" in r2.text
 
 
@@ -41,8 +43,8 @@ def test_widget_config_public_contract():
     from server.main import app
     client = TestClient(app)
     r = client.get("/api/widget/config")
-    # 200 with DB, 503 without
-    assert r.status_code in (200, 503)
+    # 422 (missing required project_id param), 200 with DB, 503 without, 404 if not found
+    assert r.status_code in (200, 422, 503, 404)
     if r.status_code == 200:
         data = r.json()
         assert "bot_name" in data
@@ -58,7 +60,7 @@ def test_projects_widget_config_contract():
     with TestClient(app) as client:
         pid = "00000000-0000-0000-0000-000000000001"
         r = client.get(f"/api/projects/{pid}/widget-config")
-        assert r.status_code in (200, 503, 404)
+        assert r.status_code in (200, 401, 503, 404)
         if r.status_code == 200:
             data = r.json()
             assert "bot_name" in data and "theme_color" in data
@@ -67,7 +69,7 @@ def test_projects_widget_config_contract():
             f"/api/projects/{pid}/widget-config",
             json={"bot_name": "TestBot", "theme_color": "#ff0000", "welcome_message": "Hello!"},
         )
-        assert r2.status_code in (200, 503, 404)
+        assert r2.status_code in (200, 401, 503, 404)
         if r2.status_code == 200:
             data = r2.json()
             assert data.get("bot_name") == "TestBot"

@@ -11,14 +11,13 @@ Event types: {"type": "token", "content": "..."}
 """
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import time
 from typing import AsyncGenerator
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -70,7 +69,8 @@ async def _retrieve_chunks(project_id: UUID, query_embedding: list[float], top_k
     return texts, sources, max_sim
 
 
-async def _store_messages(pool, session_id: UUID, question: str, answer: str, sources: list[str], elapsed_ms: int) -> None:
+async def _store_messages(pool, session_id: UUID, question: str, answer: str, sources: list[str], elapsed_ms: int) -> "UUID | None":
+    """Store user + assistant messages. Returns the assistant message id (for feedback buttons)."""
     try:
         src_json = json.dumps(sources)
         async with pool.acquire() as conn:
@@ -78,15 +78,17 @@ async def _store_messages(pool, session_id: UUID, question: str, answer: str, so
                 "INSERT INTO messages (session_id, role, content) VALUES ($1, 'user', $2)",
                 session_id, question,
             )
-            await conn.execute(
-                "INSERT INTO messages (session_id, role, content, sources, response_time_ms) VALUES ($1, 'assistant', $2, $3::jsonb, $4)",
+            row = await conn.fetchrow(
+                "INSERT INTO messages (session_id, role, content, sources, response_time_ms) VALUES ($1, 'assistant', $2, $3::jsonb, $4) RETURNING id",
                 session_id, answer, src_json, elapsed_ms,
             )
             await conn.execute(
                 "UPDATE chat_sessions SET updated_at = now() WHERE id = $1", session_id
             )
+        return row["id"] if row else None
     except Exception as e:
         logger.warning("Failed to store messages session_id=%s: %s", session_id, e)
+        return None
 
 
 async def _ensure_session(pool, project_id: UUID, session_id: UUID | None, source: str = "widget") -> UUID:
@@ -110,17 +112,16 @@ async def _stream_openai(messages: list[dict], model: str, max_tokens: int, time
     settings = get_settings()
     client = AsyncOpenAI(api_key=settings.openai_api_key, timeout=timeout)
     try:
-        async with client.chat.completions.stream(
+        stream = await client.chat.completions.create(
             model=model,
             messages=messages,
             max_tokens=max_tokens,
             temperature=0.3,
-        ) as stream:
-            async for event in stream:
-                for choice in event.choices:
-                    delta = choice.delta
-                    if delta and delta.content:
-                        yield f"data: {json.dumps({'type': 'token', 'content': delta.content})}\n\n"
+            stream=True,
+        )
+        async for chunk in stream:
+            if chunk.choices and chunk.choices[0].delta and chunk.choices[0].delta.content:
+                yield f"data: {json.dumps({'type': 'token', 'content': chunk.choices[0].delta.content})}\n\n"
     except Exception as e:
         logger.exception("SSE stream error: %s", e)
         yield f"data: {json.dumps({'type': 'error', 'content': 'Stream error. Please try again.'})}\n\n"
@@ -211,8 +212,9 @@ async def _build_sse_response(
         yield f"data: {json.dumps({'type': 'done', 'session_id': str(sid)})}\n\n"
         return
 
-    messages_payload = history_messages + [
+    messages_payload = [
         {"role": "system", "content": system_content},
+        *history_messages,
         {"role": "user", "content": question},
     ]
 
@@ -232,8 +234,10 @@ async def _build_sse_response(
     if not full_answer:
         full_answer = fallback
 
-    # Store messages + log query
-    await _store_messages(pool, sid, question, full_answer, sources, elapsed_ms)
+    # Store messages + emit message_id for widget feedback buttons
+    msg_id = await _store_messages(pool, sid, question, full_answer, sources, elapsed_ms)
+    if msg_id:
+        yield f"data: {json.dumps({'type': 'message_id', 'content': str(msg_id)})}\n\n"
     try:
         src_json = json.dumps(sources)
         async with pool.acquire() as conn:

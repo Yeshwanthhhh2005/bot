@@ -65,7 +65,7 @@ export default function DashboardPricing() {
       className="space-y-8 max-w-6xl"
     >
       <div className="flex items-center gap-3">
-        <div className="w-10 h-10 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center">
+        <div className="w-10 h-10 rounded-xl bg-muted border border-border flex items-center justify-center">
           <CreditCard className="w-5 h-5 text-muted-foreground" />
         </div>
         <div>
@@ -86,7 +86,7 @@ export default function DashboardPricing() {
             className={`relative rounded-2xl border p-6 sm:p-8 flex flex-col ${
               plan.highlighted
                 ? "border-primary/30 bg-primary/5 shadow-lg shadow-primary/10"
-                : "border-white/10 bg-white/[0.02] glass-card"
+                : "border-border bg-background glass-card"
             }`}
           >
             {plan.highlighted && (
@@ -95,7 +95,7 @@ export default function DashboardPricing() {
               </div>
             )}
             {plan.current && (
-              <div className="absolute -top-3 right-4 px-3 py-0.5 rounded-full bg-white/10 text-muted-foreground text-xs font-medium">
+              <div className="absolute -top-3 right-4 px-3 py-0.5 rounded-full bg-muted text-muted-foreground text-xs font-medium">
                 Current
               </div>
             )}
@@ -117,7 +117,7 @@ export default function DashboardPricing() {
               <Button
                 variant={plan.current ? "outline" : "default"}
                 className={`w-full rounded-full h-11 ${
-                  plan.current ? "border-white/10" : plan.highlighted ? "" : "bg-white/5 border border-white/10 hover:bg-white/10"
+                  plan.current ? "border-border" : plan.highlighted ? "" : "bg-muted border border-border hover:bg-muted/80"
                 }`}
               >
                 {plan.cta}
@@ -128,12 +128,12 @@ export default function DashboardPricing() {
         ))}
       </div>
 
-      <div className="rounded-xl border border-white/10 bg-white/[0.02] p-4 sm:p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div className="rounded-xl border border-border bg-muted/40 p-4 sm:p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <p className="text-sm text-muted-foreground">
           Billing and payment methods are managed in Settings.
         </p>
         <Link href="/app/settings">
-          <Button variant="outline" size="sm" className="border-white/10 rounded-full">
+          <Button variant="outline" size="sm" className="border-border rounded-full">
             Open Settings
           </Button>
         </Link>

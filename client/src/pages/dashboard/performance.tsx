@@ -78,7 +78,7 @@ export default function Performance() {
 
       {!loading && !error && (
         <div className="grid lg:grid-cols-3 gap-6">
-          <div className="lg:col-span-2 glass-card rounded-2xl border-white/5 p-8">
+          <div className="lg:col-span-2 glass-card rounded-2xl border-border p-8">
             <h3 className="text-lg font-medium mb-6">Response Times (last 30 days)</h3>
             <div className="grid sm:grid-cols-2 gap-6">
               <div>
@@ -100,7 +100,7 @@ export default function Performance() {
                 )}
               </div>
             </div>
-            <div className="mt-6 pt-6 border-t border-white/5">
+            <div className="mt-6 pt-6 border-t border-border">
               <p className="text-sm text-muted-foreground mb-1">Total queries in period</p>
               <p className="text-2xl font-semibold">{total.toLocaleString()}</p>
               {data?.period_start && data?.period_end && (
@@ -111,7 +111,7 @@ export default function Performance() {
             </div>
           </div>
 
-          <div className="glass-card rounded-2xl border-white/5 p-8 flex flex-col">
+          <div className="glass-card rounded-2xl border-border p-8 flex flex-col">
             <h3 className="text-lg font-medium mb-6">Period</h3>
             <div className="flex-1 flex flex-col justify-center text-muted-foreground text-sm">
               {data?.period_start && data?.period_end ? (

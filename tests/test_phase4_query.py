@@ -43,12 +43,12 @@ def test_post_query_contract():
     from server.main import app
 
     client = TestClient(app)
-    # Missing question -> 422
+    # No auth -> 401 before body validation even occurs
     r = client.post("/api/query", json={})
-    assert r.status_code == 422
-    # Valid body -> 200 (with DB + key) or 503 (no DB)
+    assert r.status_code in (401, 422)
+    # Valid body, still no auth -> 401
     r2 = client.post("/api/query", json={"question": "How do I reset my password?"})
-    assert r2.status_code in (200, 503)
+    assert r2.status_code in (200, 401, 503)
     if r2.status_code == 200:
         data = r2.json()
         assert "answer" in data

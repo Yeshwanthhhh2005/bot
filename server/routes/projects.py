@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from server.auth import TokenData, get_current_user
+from server.cache import query_cache, widget_config_cache
 from server.database import get_pool
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
@@ -170,7 +171,7 @@ async def delete_project(
         result = await conn.execute(
             "DELETE FROM projects WHERE id=$1 AND user_id=$2", project_id, current_user.user_id
         )
-    if result == "DELETE 0":
+    if int(result.split()[-1]) == 0:
         raise HTTPException(404, detail="Project not found")
 
 
@@ -234,6 +235,9 @@ async def put_widget_config(
         )
     if not row:
         raise HTTPException(404, detail="Project not found")
+    # Invalidate public widget config and query caches for this project
+    widget_config_cache.delete(str(project_id))
+    query_cache.delete_prefix("q:")
     return _widget_from_row(row)
 
 

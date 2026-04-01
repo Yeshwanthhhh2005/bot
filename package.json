@@ -10,7 +10,14 @@
     "build": "vite build",
     "start": "uvicorn server.main:app --host 127.0.0.1 --port 5000",
     "check": "tsc",
-    "db:push": "drizzle-kit push"
+    "db:push": "drizzle-kit push",
+    "test:server": "python -m pytest server/tests/ -v --cov=server --cov-report=term-missing",
+    "test:client": "vitest run",
+    "test:all": "npm run test:server && npm run test:client",
+    "lint:server": "ruff check server/",
+    "lint:client": "eslint client/src --ext .ts,.tsx",
+    "lint": "npm run lint:server && npm run lint:client",
+    "format:server": "ruff format server/"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.10.0",
@@ -79,6 +86,12 @@
     "zod-validation-error": "^3.4.0"
   },
   "devDependencies": {
+    "vitest": "^2.0.0",
+    "@vitest/coverage-v8": "^2.0.0",
+    "@testing-library/react": "^16.0.0",
+    "@testing-library/jest-dom": "^6.4.0",
+    "@testing-library/user-event": "^14.5.0",
+    "jsdom": "^25.0.0",
     "concurrently": "^9.1.0",
     "@replit/vite-plugin-cartographer": "^0.4.4",
     "@replit/vite-plugin-dev-banner": "^0.1.1",

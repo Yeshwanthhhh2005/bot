@@ -1,0 +1,14 @@
+node_modules/
+dist/
+uploads/
+.env
+.git/
+__pycache__/
+*.pyc
+.venv/
+server/tests/
+tests/
+e2e/
+*.log
+.DS_Store
+.claude/

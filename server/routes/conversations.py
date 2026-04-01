@@ -98,9 +98,12 @@ async def list_sessions(
     project_id: UUID,
     limit: int = 20,
     offset: int = 0,
+    days: int = 0,
     current_user: TokenData = Depends(get_current_user),
 ) -> dict:
-    """List chat sessions for a project, ordered by most recent."""
+    """List chat sessions for a project, ordered by most recent.
+    Optional `days` parameter filters to sessions updated within the last N days.
+    """
     if limit < 1 or limit > 100:
         limit = 20
     try:
@@ -114,18 +117,21 @@ async def list_sessions(
         )
     if not proj:
         raise HTTPException(404, detail="Project not found")
+
+    date_clause = f"AND s.updated_at >= now() - interval '{int(days)} days'" if days > 0 else ""
+
     async with pool.acquire() as conn:
         total_row = await conn.fetchrow(
-            "SELECT count(*) AS n FROM chat_sessions WHERE project_id = $1", project_id
+            f"SELECT count(*) AS n FROM chat_sessions s WHERE s.project_id = $1 {date_clause}", project_id
         )
         total = int(total_row["n"]) if total_row else 0
         rows = await conn.fetch(
-            """SELECT s.*,
+            f"""SELECT s.*,
                   count(m.id) AS message_count,
                   (SELECT content FROM messages WHERE session_id = s.id ORDER BY created_at DESC LIMIT 1) AS last_message
                FROM chat_sessions s
                LEFT JOIN messages m ON m.session_id = s.id
-               WHERE s.project_id = $1
+               WHERE s.project_id = $1 {date_clause}
                GROUP BY s.id
                ORDER BY s.updated_at DESC
                LIMIT $2 OFFSET $3""",
@@ -183,26 +189,31 @@ async def get_session_messages(
     return result
 
 
+class SatisfactionIn(BaseModel):
+    satisfaction: int
+
+
 @router.post("/{session_id}/messages/{message_id}/satisfaction")
 async def rate_message(
     session_id: UUID,
     message_id: UUID,
-    satisfaction: int,
-    current_user: TokenData = Depends(get_current_user),
+    body: SatisfactionIn,
 ) -> dict:
-    """Rate a bot message: satisfaction=1 (thumbs up) or -1 (thumbs down)."""
-    if satisfaction not in (1, -1):
+    """Rate a bot message: satisfaction=1 (thumbs up) or -1 (thumbs down).
+    No auth required — session_id + message_id UUIDs are the implicit token.
+    Called from the embedded widget after each bot reply.
+    """
+    if body.satisfaction not in (1, -1):
         raise HTTPException(400, detail="satisfaction must be 1 or -1")
     try:
         pool = await get_pool()
     except RuntimeError:
         raise HTTPException(503, detail="Database not available")
-    await _verify_session_ownership(pool, session_id, current_user.user_id)
     async with pool.acquire() as conn:
         result = await conn.execute(
             "UPDATE messages SET satisfaction = $1 WHERE id = $2 AND session_id = $3",
-            satisfaction, message_id, session_id,
+            body.satisfaction, message_id, session_id,
         )
-    if result == "UPDATE 0":
+    if int(result.split()[-1]) == 0:
         raise HTTPException(404, detail="Message not found")
     return {"ok": True}

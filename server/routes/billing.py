@@ -9,7 +9,6 @@ GET  /api/billing/subscription — current subscription status
 """
 from __future__ import annotations
 
-import json
 import logging
 from datetime import datetime, timezone
 from uuid import UUID
@@ -162,6 +161,41 @@ async def stripe_webhook(request: Request) -> dict:
                 "WHERE stripe_subscription_id=$1",
                 sub["id"],
             )
+
+    elif event["type"] == "checkout.session.completed":
+        session = event["data"]["object"]
+        user_id_str = session.get("metadata", {}).get("user_id")
+        plan_id = session.get("metadata", {}).get("plan_id", "free")
+        stripe_sub_id = session.get("subscription")
+        customer_id = session.get("customer")
+        if user_id_str and stripe_sub_id:
+            async with pool.acquire() as conn:
+                await conn.execute(
+                    """UPDATE subscriptions
+                       SET stripe_subscription_id=$1, stripe_customer_id=$2,
+                           plan_id=$3, status='active', updated_at=now()
+                       WHERE user_id=$4""",
+                    stripe_sub_id, customer_id, plan_id, UUID(user_id_str),
+                )
+
+    elif event["type"] == "invoice.payment_failed":
+        invoice = event["data"]["object"]
+        customer_id = invoice.get("customer")
+        subscription_id = invoice.get("subscription")
+        logger.warning(
+            "invoice.payment_failed: customer=%s subscription=%s attempt=%s",
+            customer_id,
+            subscription_id,
+            invoice.get("attempt_count"),
+        )
+        # Mark subscription as past_due so the app can surface a warning to the user
+        if subscription_id:
+            async with pool.acquire() as conn:
+                await conn.execute(
+                    "UPDATE subscriptions SET status='past_due', updated_at=now() "
+                    "WHERE stripe_subscription_id=$1",
+                    subscription_id,
+                )
 
     return {"ok": True}
 

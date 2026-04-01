@@ -1,39 +1,113 @@
 import { motion } from "framer-motion";
 import { Link } from "wouter";
-import { 
-  Bot, 
-  Sparkles, 
-  UploadCloud, 
-  Code, 
-  BarChart, 
-  Zap,
-  ArrowRight,
-  ChevronRight,
-  CheckCircle2,
-  MessageSquare,
+import {
+  Sparkles,
+  UploadCloud,
+  Code,
   Palette,
-  Rocket,
-  Headset,
-  ShoppingCart,
-  Users,
-  BookOpen,
-  LayoutDashboard,
-  Layers
+  ArrowRight,
+  CheckCircle2,
+  FileText,
+  MessageSquare,
+  BarChart2,
+  Key,
+  Brain,
+  ChevronDown,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 
+// ── How it Works steps ──────────────────────────────────────────────────────
+const HOW_IT_WORKS = [
+  {
+    icon: UploadCloud,
+    step: "1",
+    title: "Upload",
+    desc: "Drop in your PDFs, docs, CSVs, or paste a URL. Any format works.",
+  },
+  {
+    icon: Palette,
+    step: "2",
+    title: "Customize",
+    desc: "Set your bot's personality, appearance, tone, and behavior.",
+  },
+  {
+    icon: Code,
+    step: "3",
+    title: "Embed",
+    desc: "Copy one line of code and paste it on your website. Done.",
+  },
+];
+
+// ── Feature cards ────────────────────────────────────────────────────────────
+const FEATURES = [
+  {
+    icon: Brain,
+    title: "RAG-Powered Answers",
+    desc: "Answers grounded in your actual documents — not hallucinated knowledge.",
+  },
+  {
+    icon: FileText,
+    title: "Multi-Format Support",
+    desc: "PDF, DOCX, CSV, TXT, HTML, Excel, Markdown, JSON — upload anything.",
+  },
+  {
+    icon: Palette,
+    title: "Customizable Widget",
+    desc: "14 themes, custom colors, icon styles, and personality settings.",
+  },
+  {
+    icon: MessageSquare,
+    title: "Conversation Memory",
+    desc: "Multi-turn conversations that remember context across the session.",
+  },
+  {
+    icon: BarChart2,
+    title: "Analytics Dashboard",
+    desc: "Track queries, find knowledge gaps, and measure satisfaction.",
+  },
+  {
+    icon: Key,
+    title: "API Access",
+    desc: "Integrate programmatically with API keys and REST endpoints.",
+  },
+];
+
+// ── Pricing tiers preview ─────────────────────────────────────────────────────
+const PLANS = [
+  {
+    name: "Free",
+    price: "$0",
+    period: "forever",
+    highlight: false,
+    features: ["500 queries / month", "5 documents", "1 project", "Embeddable widget", "Basic analytics"],
+  },
+  {
+    name: "Pro",
+    price: "$29",
+    period: "/ month",
+    highlight: true,
+    features: ["5,000 queries / month", "50 documents", "5 projects", "API access", "Priority support"],
+  },
+  {
+    name: "Enterprise",
+    price: "Custom",
+    period: "",
+    highlight: false,
+    features: ["50,000+ queries / month", "500 documents", "20 projects", "SLA & SSO", "Dedicated support"],
+  },
+];
+
 export default function Landing() {
   return (
     <div className="min-h-screen bg-background text-foreground overflow-x-hidden selection:bg-primary/20">
-      {/* Navigation */}
+
+      {/* ── Navigation ───────────────────────────────────────────────────────── */}
       <nav className="fixed top-0 left-0 right-0 z-50 glass border-b border-white/5">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-4">
           <Link href="/" className="flex items-center gap-2 min-w-0">
-            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-primary flex items-center justify-center shrink-0">
-              <Bot className="w-4 h-4 sm:w-5 sm:h-5 text-primary-foreground" />
-            </div>
+            <img src="/favicon.svg" alt="botGPT" className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg shrink-0" />
             <span className="font-semibold text-base sm:text-lg tracking-tight truncate">botGPT</span>
           </Link>
           <div className="flex items-center gap-1 sm:gap-2 shrink-0">
@@ -45,388 +119,373 @@ export default function Landing() {
               <Button variant="ghost" size="sm" className="hidden sm:inline-flex rounded-full h-9 px-4">Sign In</Button>
             </Link>
             <Link href="/signup">
-              <Button className="rounded-full h-9 sm:h-10 px-4 sm:px-6 text-sm sm:text-base min-w-[100px] sm:min-w-0">Get Started</Button>
+              <Button className="rounded-full h-9 sm:h-10 px-4 sm:px-6 text-sm sm:text-base">Get Started Free</Button>
             </Link>
           </div>
         </div>
       </nav>
 
-      {/* Hero Section */}
-      <section className="relative pt-24 sm:pt-28 md:pt-32 lg:pt-40 xl:pt-48 pb-16 sm:pb-20 lg:pb-28 xl:pb-32 px-4 sm:px-6 max-w-7xl mx-auto">
-        <div className="absolute inset-0 -z-10 overflow-hidden">
-          <div className="absolute top-1/4 left-1/2 -translate-x-1/2 w-[min(800px,100vw)] h-[300px] sm:h-[400px] bg-primary/20 blur-[100px] sm:blur-[120px] rounded-full opacity-40 sm:opacity-50" />
+      {/* ── Hero ─────────────────────────────────────────────────────────────── */}
+      <section className="relative pt-24 sm:pt-28 md:pt-36 lg:pt-44 pb-16 sm:pb-20 lg:pb-28 px-4 sm:px-6 max-w-7xl mx-auto">
+        {/* Background orbs */}
+        <div className="absolute inset-0 -z-10 overflow-hidden pointer-events-none">
+          <div className="absolute inset-0 opacity-[0.025]" style={{ backgroundImage: "radial-gradient(circle, white 1px, transparent 1px)", backgroundSize: "38px 38px" }} />
+          <motion.div
+            animate={{ y: [0, -20, 0] }}
+            transition={{ duration: 12, repeat: Infinity, ease: "easeInOut" }}
+            className="absolute top-1/3 left-1/2 -translate-x-1/2 w-[min(700px,100vw)] h-[320px] bg-primary/20 blur-[120px] rounded-full opacity-50"
+          />
+          <motion.div
+            animate={{ y: [0, 16, 0] }}
+            transition={{ duration: 15, repeat: Infinity, ease: "easeInOut", delay: 3 }}
+            className="absolute top-1/4 right-1/4 w-80 h-80 bg-violet-500/8 blur-[100px] rounded-full"
+          />
         </div>
-        
-        <div className="grid lg:grid-cols-2 gap-10 lg:gap-12 xl:gap-16 items-center">
-          <motion.div 
-            initial={{ opacity: 0, y: 24 }}
+
+        <div className="flex flex-col items-center text-center gap-6 sm:gap-8 max-w-4xl mx-auto">
+          <motion.div
+            initial={{ opacity: 0, y: 18 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.5, ease: [0.25, 0.46, 0.45, 0.94] }}
-            className="flex flex-col gap-4 sm:gap-6 text-center lg:text-left"
-          >
-            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full border border-white/10 bg-white/5 w-fit mx-auto lg:mx-0">
-              <Sparkles className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-primary shrink-0" />
-              <span className="text-xs sm:text-sm font-medium">Your AI, your way</span>
-            </div>
-            <h1 className="text-3xl sm:text-4xl md:text-5xl lg:text-6xl xl:text-7xl font-semibold tracking-tighter leading-[1.08] sm:leading-[1.1]">
-              Train and customise your chatbot{" "}
-              <br className="hidden sm:block" />
-              <span className="text-muted-foreground block sm:inline mt-1 sm:mt-0">the way you want.</span>
-            </h1>
-            <p className="text-base sm:text-lg text-muted-foreground max-w-xl mx-auto lg:mx-0 leading-relaxed">
-              botGPT lets you build an AI chatbot from your own content—documents, FAQs, or knowledge base. Train it on what you know, customise its look and behaviour, then embed it on your site or app. No coding required.
-            </p>
-            <div className="flex flex-col sm:flex-row gap-3 sm:gap-4 pt-2 sm:pt-4 justify-center lg:justify-start">
-              <Link href="/pricing" className="w-full sm:w-auto">
-                <Button size="lg" className="rounded-full px-6 sm:px-8 h-11 sm:h-12 text-sm sm:text-base w-full group">
-                  View Pricing
-                  <ArrowRight className="w-4 h-4 ml-2 group-hover:translate-x-0.5 transition-transform duration-200" />
-                </Button>
-              </Link>
-              <Button size="lg" variant="outline" asChild className="rounded-full px-6 sm:px-8 h-11 sm:h-12 text-sm sm:text-base w-full sm:w-auto bg-transparent border-white/10 hover:bg-white/5 hover:border-white/20 transition-colors">
-                <a href="#features">View Features</a>
-              </Button>
-            </div>
-          </motion.div>
-
-          {/* Animated Hero Visual */}
-          <motion.div 
-            initial={{ opacity: 0, scale: 0.96 }}
-            animate={{ opacity: 1, scale: 1 }}
-            transition={{ duration: 0.6, delay: 0.15, ease: [0.25, 0.46, 0.45, 0.94] }}
-            className="relative order-first lg:order-none flex justify-center"
-          >
-            <div className="absolute inset-0 bg-gradient-to-tr from-primary/10 to-transparent blur-2xl sm:blur-3xl -z-10 rounded-full scale-90 sm:scale-100" />
-            <div className="glass-card rounded-xl sm:rounded-2xl p-4 sm:p-6 border border-white/10 shadow-xl sm:shadow-2xl relative overflow-hidden w-full max-w-[340px] sm:max-w-[380px] mx-auto">
-              <div className="absolute top-0 left-0 right-0 h-0.5 sm:h-1 bg-gradient-to-r from-transparent via-primary to-transparent opacity-50" />
-              
-              <div className="flex items-center gap-3 border-b border-white/5 pb-3 sm:pb-4 mb-3 sm:mb-4">
-                <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-primary/20 flex items-center justify-center border border-primary/30 shrink-0">
-                  <Bot className="w-4 h-4 sm:w-5 sm:h-5 text-primary" />
-                </div>
-                <div className="min-w-0">
-                  <h3 className="font-medium text-xs sm:text-sm truncate">botGPT Assistant</h3>
-                  <div className="flex items-center gap-1.5">
-                    <span className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-green-500 animate-pulse shrink-0" />
-                    <span className="text-[10px] sm:text-xs text-muted-foreground">Online</span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="space-y-3 sm:space-y-4 font-mono text-xs sm:text-sm">
-                <motion.div 
-                  initial={{ opacity: 0, x: 16 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  transition={{ delay: 0.7, duration: 0.3 }}
-                  className="bg-white/5 p-2.5 sm:p-3 rounded-xl sm:rounded-2xl rounded-tr-sm w-[85%] ml-auto border border-white/5"
-                >
-                  How do I reset my password?
-                </motion.div>
-                <motion.div 
-                  initial={{ opacity: 0, x: -16 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  transition={{ delay: 1.2, duration: 0.3 }}
-                  className="bg-primary/10 p-2.5 sm:p-3 rounded-xl sm:rounded-2xl rounded-tl-sm w-[90%] border border-primary/20"
-                >
-                  To reset your password, go to settings &gt; security and click &quot;Reset Password&quot;. We&apos;ll send a secure link to your email.
-                </motion.div>
-              </div>
-            </div>
-          </motion.div>
-        </div>
-      </section>
-
-      {/* Features Section — Use cases & chatbot types */}
-      <section id="features" className="py-16 sm:py-20 lg:py-28 px-4 sm:px-6 relative border-t border-white/5 bg-white/[0.02] overflow-hidden scroll-mt-20">
-        <div className="max-w-7xl mx-auto relative">
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: true }}
             transition={{ duration: 0.5 }}
-            className="text-center mb-14 sm:mb-16 lg:mb-20"
+            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full border border-white/10 bg-white/5 w-fit"
           >
-            <p className="text-primary font-medium text-sm sm:text-base tracking-wide uppercase mb-3">Features</p>
-            <h2 className="text-2xl sm:text-3xl lg:text-4xl font-semibold mb-4 sm:mb-5 tracking-tight max-w-3xl mx-auto">
-              One platform. Every kind of chatbot.
-            </h2>
-            <p className="text-muted-foreground text-sm sm:text-base lg:text-lg max-w-2xl mx-auto leading-relaxed">
-              From customer support to internal knowledge, sales to FAQs—train one bot or many. Each use case stays on-brand, on your site, and under your control.
-            </p>
+            <Sparkles className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-primary shrink-0" />
+            <span className="text-xs sm:text-sm font-medium">RAG-powered. Ready in minutes.</span>
           </motion.div>
 
-          <div className="space-y-12 sm:space-y-16 lg:space-y-20">
-            {[
-              {
-                icon: Headset,
-                title: "Customer support & help desk",
-                tagline: "Answer tickets before they’re opened.",
-                desc: "Let your knowledge base and policies power 24/7 support. Reduce wait times and free your team for complex issues.",
-                points: ["Instant answers from docs, FAQs, and policies", "Consistent tone and escalation paths", "Embed on help centers, portals, or in-app"],
-                align: "left",
-                preview: { type: "chat", user: "My order #8821 hasn't shipped yet", bot: "I found your order—it's scheduled to ship tomorrow. You'll get tracking by email. Need anything else?" },
-              },
-              {
-                icon: ShoppingCart,
-                title: "Sales & lead qualification",
-                tagline: "Engage visitors and qualify leads in real time.",
-                desc: "Guide prospects through products and pricing, capture intent, and hand off warm leads to your team.",
-                points: ["Product and pricing FAQs on autopilot", "Lead capture and routing", "Works on landing pages and checkout flows"],
-                align: "right",
-                preview: { type: "chat-cta", user: "What's included in the Pro plan?", bot: "Pro includes 10K queries/mo, API access, and priority support.", cta: "Request a demo" },
-              },
-              {
-                icon: Users,
-                title: "Internal knowledge & HR",
-                tagline: "One place for policies, onboarding, and how-tos.",
-                desc: "Give employees a single place to ask about benefits, IT, or processes—without digging through wikis or tickets.",
-                points: ["Secure, internal-only bots", "Onboarding and policy Q&A", "Reduces repeat questions to HR and IT"],
-                align: "left",
-                preview: { type: "qa", question: "How do I submit PTO?", answer: "Workday → Time → Time Off → Request. Approvals go to your manager." },
-              },
-              {
-                icon: BookOpen,
-                title: "FAQ & document Q&A",
-                tagline: "Turn any document into a conversational search.",
-                desc: "Upload PDFs, docs, or spreadsheets. Users ask in plain language and get precise answers with source references.",
-                points: ["PDF, DOCX, CSV, and more", "Strictly document-based answers", "Ideal for manuals, specs, and compliance"],
-                align: "right",
-                preview: { type: "cited", question: "What's the return window?", answer: "Returns are accepted within 30 days of delivery.", source: "Policy doc §3.2" },
-              },
-              {
-                icon: LayoutDashboard,
-                title: "Product & onboarding assistant",
-                tagline: "Guide users from signup to success.",
-                desc: "In-app or on-site assistants that explain features, suggest next steps, and cut time-to-value.",
-                points: ["Feature and workflow guidance", "Customizable by product or segment", "Embed in app, docs, or community"],
-                align: "left",
-                preview: { type: "steps", steps: ["Go to Settings → Team", "Click Invite members", "Add up to 5 on Free plan"] },
-              },
-              {
-                icon: Layers,
-                title: "And more",
-                tagline: "Your use case, your rules.",
-                desc: "Custom flows, integrations, and APIs let you build exactly the experience you need—support, sales, education, or something new.",
-                points: ["Flexible training and customization", "API and embed options", "Scale from one bot to many"],
-                align: "right",
-                preview: { type: "badges", labels: ["REST API", "Webhooks", "Custom flows", "Zapier", "Slack"] },
-              },
-            ].map((feature, i) => (
-              <motion.article
-                key={i}
-                initial={{ opacity: 0, y: 24 }}
-                whileInView={{ opacity: 1, y: 0 }}
-                viewport={{ once: true, margin: "-50px" }}
-                transition={{ duration: 0.45, delay: 0.05 }}
-                className="grid lg:grid-cols-2 gap-8 lg:gap-12 xl:gap-16 items-center"
-              >
-                <div className={feature.align === "right" ? "lg:order-2" : ""}>
-                  <div className="inline-flex items-center justify-center w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-white/5 border border-white/10 mb-4 sm:mb-5">
-                    <feature.icon className="w-6 h-6 sm:w-7 sm:h-7 text-primary" />
-                  </div>
-                  <h3 className="text-xl sm:text-2xl font-semibold tracking-tight mb-2 sm:mb-3">
-                    {feature.title}
-                  </h3>
-                  <p className="text-primary/90 text-sm sm:text-base font-medium mb-3 sm:mb-4">
-                    {feature.tagline}
-                  </p>
-                  <p className="text-muted-foreground text-sm sm:text-base leading-relaxed mb-4 sm:mb-5 max-w-xl">
-                    {feature.desc}
-                  </p>
-                  <ul className="space-y-2 sm:space-y-2.5">
-                    {feature.points.map((point, j) => (
-                      <li key={j} className="flex items-start gap-2.5 text-sm sm:text-base text-muted-foreground">
-                        <CheckCircle2 className="w-4 h-4 sm:w-5 sm:h-5 text-primary shrink-0 mt-0.5" />
-                        <span>{point}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-                <div className={`relative min-h-[200px] sm:min-h-[240px] rounded-2xl border border-white/10 bg-white/[0.02] flex items-center justify-center ${feature.align === "right" ? "lg:order-1" : ""}`}>
-                  <div className="absolute inset-0 rounded-2xl bg-gradient-to-br from-primary/5 to-transparent pointer-events-none" />
-                  <div className="relative w-full p-4 sm:p-6 flex flex-col justify-center min-h-[200px] sm:min-h-[240px]">
-                    {feature.preview.type === "chat" && (
-                      <div className="space-y-3">
-                        <div className="ml-auto max-w-[85%] bg-white/5 border border-white/10 rounded-2xl rounded-tr-sm px-3 py-2 text-xs sm:text-sm text-right">{feature.preview.user}</div>
-                        <div className="max-w-[90%] bg-primary/10 border border-primary/20 rounded-2xl rounded-tl-sm px-3 py-2 text-xs sm:text-sm">{feature.preview.bot}</div>
-                      </div>
-                    )}
-                    {feature.preview.type === "chat-cta" && (
-                      <div className="space-y-3">
-                        <div className="ml-auto max-w-[85%] bg-white/5 border border-white/10 rounded-2xl rounded-tr-sm px-3 py-2 text-xs sm:text-sm text-right">{feature.preview.user}</div>
-                        <div className="max-w-[90%] space-y-2">
-                          <div className="bg-primary/10 border border-primary/20 rounded-2xl rounded-tl-sm px-3 py-2 text-xs sm:text-sm">{feature.preview.bot}</div>
-                          <button type="button" className="w-full py-1.5 rounded-lg bg-primary/20 text-primary text-xs sm:text-sm font-medium border border-primary/30">{feature.preview.cta}</button>
-                        </div>
-                      </div>
-                    )}
-                    {feature.preview.type === "qa" && (
-                      <div className="space-y-2 text-left">
-                        <p className="text-xs sm:text-sm text-muted-foreground font-medium">Q: {feature.preview.question}</p>
-                        <p className="text-xs sm:text-sm text-foreground/90 pl-3 border-l-2 border-primary/30">{feature.preview.answer}</p>
-                      </div>
-                    )}
-                    {feature.preview.type === "cited" && (
-                      <div className="space-y-2 text-left">
-                        <p className="text-xs sm:text-sm text-muted-foreground font-medium">Q: {feature.preview.question}</p>
-                        <p className="text-xs sm:text-sm text-foreground/90">{feature.preview.answer}</p>
-                        <p className="text-[10px] sm:text-xs text-muted-foreground/80 font-mono">Source: {feature.preview.source}</p>
-                      </div>
-                    )}
-                    {feature.preview.type === "steps" && (
-                      <ol className="space-y-2 text-left text-xs sm:text-sm text-foreground/90 list-decimal list-inside">
-                        {(feature.preview.steps ?? []).map((step, k) => (
-                          <li key={k}>{step}</li>
-                        ))}
-                      </ol>
-                    )}
-                    {feature.preview.type === "badges" && (
-                      <div className="flex flex-wrap gap-2 justify-center">
-                        {(feature.preview.labels ?? []).map((label, k) => (
-                          <span key={k} className="px-2.5 py-1 rounded-lg bg-white/5 border border-white/10 text-xs sm:text-sm text-muted-foreground">{label}</span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </motion.article>
-            ))}
-          </div>
+          <motion.h1
+            initial={{ opacity: 0, y: 22 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.55, delay: 0.1 }}
+            className="text-3xl sm:text-5xl md:text-6xl lg:text-7xl font-semibold tracking-tighter leading-[1.08]"
+          >
+            Turn Your Documents Into an{" "}
+            <span className="text-primary">AI Customer Support Bot</span>
+          </motion.h1>
+
+          <motion.p
+            initial={{ opacity: 0, y: 22 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.55, delay: 0.2 }}
+            className="text-base sm:text-lg text-muted-foreground max-w-2xl leading-relaxed"
+          >
+            Upload your FAQs, manuals, and guides. Get an AI chatbot that answers questions based on <em>your</em> content — ready to embed in minutes.
+          </motion.p>
 
           <motion.div
-            initial={{ opacity: 0, y: 16 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: true }}
-            className="text-center mt-14 sm:mt-16 lg:mt-20 pt-10 sm:pt-14 border-t border-white/5"
+            initial={{ opacity: 0, y: 22 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.55, delay: 0.3 }}
+            className="flex flex-col sm:flex-row gap-3 sm:gap-4"
           >
-            <p className="text-muted-foreground text-sm sm:text-base max-w-xl mx-auto mb-6">
-              Join teams who use botGPT to cut support load, qualify more leads, and keep knowledge in one place.
-            </p>
-            <Button size="lg" asChild className="rounded-full px-6 sm:px-8 h-11 sm:h-12 text-sm sm:text-base group">
-              <a href="#how-it-works">
-                How to use?
-                <ArrowRight className="w-4 h-4 ml-2 group-hover:translate-x-0.5 transition-transform" />
+            <Link href="/signup" className="w-full sm:w-auto">
+              <Button size="lg" className="rounded-full px-8 h-12 text-base w-full group">
+                Get Started Free
+                <ArrowRight className="w-4 h-4 ml-2 group-hover:translate-x-0.5 transition-transform duration-200" />
+              </Button>
+            </Link>
+            <Button size="lg" variant="outline" asChild className="rounded-full px-8 h-12 text-base w-full sm:w-auto bg-transparent border-white/10 hover:bg-white/5 hover:border-white/20 transition-colors">
+              <a href="#how-it-works" className="flex items-center gap-2">
+                See How It Works
+                <ChevronDown className="w-4 h-4" />
               </a>
             </Button>
           </motion.div>
         </div>
       </section>
 
-      {/* How it Works */}
-      <section id="how-it-works" className="py-16 sm:py-20 lg:py-24 px-4 sm:px-6 max-w-7xl mx-auto scroll-mt-20">
-        <div className="text-center mb-10 sm:mb-16">
-          <h2 className="text-2xl sm:text-3xl font-semibold mb-3 sm:mb-4 tracking-tight">From zero to live in 60 seconds</h2>
-          <p className="text-muted-foreground text-sm sm:text-base max-w-xl mx-auto">Six simple steps to your own AI chatbot.</p>
-        </div>
+      {/* ── How It Works ─────────────────────────────────────────────────────── */}
+      <section id="how-it-works" className="py-16 sm:py-20 lg:py-24 px-4 sm:px-6 border-t border-white/5 scroll-mt-20">
+        <div className="max-w-5xl mx-auto">
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true }}
+            transition={{ duration: 0.5 }}
+            className="text-center mb-12 sm:mb-16"
+          >
+            <p className="text-primary font-medium text-sm tracking-wide uppercase mb-3">How it works</p>
+            <h2 className="text-2xl sm:text-3xl lg:text-4xl font-semibold tracking-tight">From zero to live chatbot in 3 steps</h2>
+          </motion.div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 sm:gap-6 md:gap-8 lg:gap-4 xl:gap-6 relative">
-          {[
-            { icon: UploadCloud, title: "Upload Document", desc: "Quick, seamless, and requires zero technical knowledge." },
-            { icon: Zap, title: "AI Trains Automatically", desc: "Quick, seamless, and requires zero technical knowledge." },
-            { icon: Code, title: "Embed Anywhere", desc: "Drop a single line of JavaScript onto your website." },
-            { icon: Palette, title: "Customize Widget", desc: "Match your brand with colors, welcome message, and launcher style." },
-            { icon: Rocket, title: "Go Live", desc: "Publish with one click. Your chatbot is live on your site in seconds." },
-            { icon: BarChart, title: "Query Analytics", desc: "Track usage, sentiment, and accuracy in real-time." },
-          ].map((step, i) => (
-            <motion.div 
-              key={i} 
-              initial={{ opacity: 0, y: 12 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true, margin: "-20px" }}
-              transition={{ delay: i * 0.06, duration: 0.35 }}
-              className="relative flex flex-col items-center sm:items-start text-center sm:text-left p-4 sm:p-0 md:p-4 lg:p-3 xl:p-4 rounded-xl md:rounded-2xl md:bg-white/[0.02] md:border md:border-white/5 lg:border-white/5 hover:border-white/10 transition-colors min-h-0"
-            >
-              {/* Horizontal connector: visible on lg (6-col), from center of icon to next */}
-              {i !== 5 && (
-                <div
-                  className="hidden lg:block absolute top-6 xl:top-7 left-[calc(50%+1.5rem)] xl:left-[calc(50%+1.75rem)] right-0 h-[2px] min-w-[8px] xl:min-w-[12px] bg-white/30 pointer-events-none z-0 rounded-full"
-                  style={{ boxShadow: "0 0 8px hsl(var(--primary) / 0.2)" }}
-                  aria-hidden
-                />
-              )}
-              {/* Vertical connector: only on mobile (1-col) where steps stack */}
-              {i !== 5 && (
-                <div
-                  className="sm:hidden absolute top-10 left-1/2 -translate-x-1/2 w-[2px] h-8 bg-white/30 rounded-full pointer-events-none z-0"
-                  style={{ boxShadow: "0 0 6px hsl(var(--primary) / 0.15)" }}
-                  aria-hidden
-                />
-              )}
-              <div className="w-10 h-10 sm:w-12 sm:h-12 md:w-14 md:h-14 lg:w-12 lg:h-12 xl:w-14 xl:h-14 rounded-xl sm:rounded-2xl bg-white/5 border border-white/10 flex items-center justify-center mb-2 sm:mb-3 md:mb-4 lg:mb-3 relative z-10 shadow-sm shrink-0">
-                <step.icon className="w-5 h-5 sm:w-6 sm:h-6 md:w-7 md:h-7 lg:w-6 lg:h-6 xl:w-7 xl:h-7 text-primary" />
-              </div>
-              <h4 className="font-medium text-sm sm:text-base md:text-lg lg:text-sm xl:text-base mb-1 sm:mb-1.5 md:mb-2 lg:mb-1.5">{step.title}</h4>
-              <p className="text-xs sm:text-sm md:text-sm lg:text-xs xl:text-xs text-muted-foreground leading-relaxed max-w-[260px] sm:max-w-none md:max-w-[220px] lg:max-w-none">{step.desc}</p>
-            </motion.div>
-          ))}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-8 md:gap-6 lg:gap-10 relative">
+            {/* Connector line on md+ */}
+            <div className="hidden md:block absolute top-10 left-[calc(16.67%+2rem)] right-[calc(16.67%+2rem)] h-px bg-white/10 pointer-events-none" />
+
+            {HOW_IT_WORKS.map((s, i) => (
+              <motion.div
+                key={i}
+                initial={{ opacity: 0, y: 20 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true }}
+                transition={{ duration: 0.4, delay: i * 0.1 }}
+                className="flex flex-col items-center text-center gap-4"
+              >
+                <div className="relative">
+                  <div className="w-16 h-16 rounded-2xl bg-primary/10 border border-primary/20 flex items-center justify-center">
+                    <s.icon className="w-7 h-7 text-primary" />
+                  </div>
+                  <span className="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-primary text-primary-foreground text-xs font-bold flex items-center justify-center">
+                    {s.step}
+                  </span>
+                </div>
+                <h3 className="text-lg font-semibold">{s.title}</h3>
+                <p className="text-sm text-muted-foreground leading-relaxed max-w-xs">{s.desc}</p>
+              </motion.div>
+            ))}
+          </div>
         </div>
       </section>
 
-      {/* FAQ */}
+      {/* ── Features Grid ─────────────────────────────────────────────────────── */}
+      <section id="features" className="py-16 sm:py-20 lg:py-28 px-4 sm:px-6 border-t border-white/5 bg-white/[0.02] scroll-mt-20">
+        <div className="max-w-7xl mx-auto">
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true }}
+            transition={{ duration: 0.5 }}
+            className="text-center mb-12 sm:mb-16"
+          >
+            <p className="text-primary font-medium text-sm tracking-wide uppercase mb-3">Features</p>
+            <h2 className="text-2xl sm:text-3xl lg:text-4xl font-semibold tracking-tight mb-4">
+              Everything you need to build a production chatbot
+            </h2>
+            <p className="text-muted-foreground text-sm sm:text-base max-w-2xl mx-auto leading-relaxed">
+              From ingestion to deployment — batteries included.
+            </p>
+          </motion.div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
+            {FEATURES.map((f, i) => (
+              <motion.div
+                key={i}
+                initial={{ opacity: 0, y: 16 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true }}
+                transition={{ duration: 0.4, delay: i * 0.07 }}
+                className="rounded-2xl border border-white/10 bg-white/[0.03] p-6 hover:border-white/20 hover:bg-white/[0.05] transition-colors"
+              >
+                <div className="w-11 h-11 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center mb-4">
+                  <f.icon className="w-5 h-5 text-primary" />
+                </div>
+                <h3 className="font-semibold text-base mb-2">{f.title}</h3>
+                <p className="text-sm text-muted-foreground leading-relaxed">{f.desc}</p>
+              </motion.div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* ── Interactive Demo placeholder ──────────────────────────────────────── */}
+      <section className="py-16 sm:py-20 lg:py-24 px-4 sm:px-6 border-t border-white/5">
+        <div className="max-w-3xl mx-auto text-center">
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true }}
+            transition={{ duration: 0.5 }}
+          >
+            <p className="text-primary font-medium text-sm tracking-wide uppercase mb-3">Live demo</p>
+            <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight mb-4">Try it yourself</h2>
+            <p className="text-muted-foreground text-sm sm:text-base mb-8">Ask a question below — powered by a real botGPT project.</p>
+          </motion.div>
+
+          {/* Mock widget conversation */}
+          <motion.div
+            initial={{ opacity: 0, y: 16 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true }}
+            transition={{ duration: 0.45, delay: 0.1 }}
+            className="rounded-2xl border border-white/10 bg-white/[0.03] p-6 text-left space-y-4 max-w-md mx-auto"
+          >
+            <div className="flex items-center gap-2 mb-2">
+              <div className="w-8 h-8 rounded-full bg-primary/20 flex items-center justify-center">
+                <MessageSquare className="w-4 h-4 text-primary" />
+              </div>
+              <span className="text-sm font-medium">Support Bot</span>
+              <span className="ml-auto text-xs text-green-500 font-medium">● Online</span>
+            </div>
+            <div className="space-y-3">
+              <div className="ml-auto max-w-[80%] bg-primary/15 border border-primary/20 rounded-2xl rounded-tr-sm px-3 py-2 text-sm text-right">
+                What's your return policy?
+              </div>
+              <div className="max-w-[85%] bg-white/5 border border-white/10 rounded-2xl rounded-tl-sm px-3 py-2 text-sm text-muted-foreground">
+                We accept returns within 30 days of delivery. Items must be unused and in original packaging. Refunds are processed within 5–7 business days.
+                <p className="text-xs text-muted-foreground/60 mt-1 font-mono">Source: returns-policy.pdf</p>
+              </div>
+            </div>
+            <p className="text-xs text-center text-muted-foreground/50 pt-2 border-t border-white/5">
+              Sign up to create your own chatbot
+            </p>
+          </motion.div>
+
+          <div className="mt-6">
+            <Link href="/signup">
+              <Button className="rounded-full px-8 h-11 group">
+                Build your chatbot
+                <ArrowRight className="w-4 h-4 ml-2 group-hover:translate-x-0.5 transition-transform" />
+              </Button>
+            </Link>
+          </div>
+        </div>
+      </section>
+
+      {/* ── Pricing Preview ───────────────────────────────────────────────────── */}
+      <section id="pricing" className="py-16 sm:py-20 lg:py-28 px-4 sm:px-6 border-t border-white/5 bg-white/[0.02] scroll-mt-20">
+        <div className="max-w-5xl mx-auto">
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true }}
+            transition={{ duration: 0.5 }}
+            className="text-center mb-12"
+          >
+            <p className="text-primary font-medium text-sm tracking-wide uppercase mb-3">Pricing</p>
+            <h2 className="text-2xl sm:text-3xl lg:text-4xl font-semibold tracking-tight mb-4">
+              Simple, transparent pricing
+            </h2>
+            <p className="text-muted-foreground text-sm sm:text-base">Start free. Upgrade when you're ready.</p>
+          </motion.div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            {PLANS.map((plan, i) => (
+              <motion.div
+                key={i}
+                initial={{ opacity: 0, y: 16 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true }}
+                transition={{ duration: 0.4, delay: i * 0.08 }}
+                className={`rounded-2xl border p-6 flex flex-col gap-5 ${
+                  plan.highlight
+                    ? "border-primary/40 bg-primary/5 ring-1 ring-primary/20"
+                    : "border-white/10 bg-white/[0.03]"
+                }`}
+              >
+                {plan.highlight && (
+                  <span className="self-start text-xs font-semibold px-2.5 py-1 rounded-full bg-primary/20 text-primary border border-primary/30">
+                    Most popular
+                  </span>
+                )}
+                <div>
+                  <h3 className="text-lg font-semibold mb-1">{plan.name}</h3>
+                  <p className="text-3xl font-bold">
+                    {plan.price}
+                    <span className="text-sm font-normal text-muted-foreground ml-1">{plan.period}</span>
+                  </p>
+                </div>
+                <ul className="space-y-2 flex-1">
+                  {plan.features.map((f, j) => (
+                    <li key={j} className="flex items-center gap-2 text-sm text-muted-foreground">
+                      <CheckCircle2 className="w-4 h-4 text-primary shrink-0" />
+                      {f}
+                    </li>
+                  ))}
+                </ul>
+                <Link href={plan.name === "Free" ? "/signup" : "/pricing"}>
+                  <Button
+                    className="w-full rounded-full"
+                    variant={plan.highlight ? "default" : "outline"}
+                  >
+                    {plan.name === "Free" ? "Get started free" : plan.name === "Enterprise" ? "Contact us" : "Start Pro trial"}
+                  </Button>
+                </Link>
+              </motion.div>
+            ))}
+          </div>
+
+          <p className="text-center text-sm text-muted-foreground mt-6">
+            Need more?{" "}
+            <Link href="/pricing" className="text-primary hover:underline">
+              See full pricing details →
+            </Link>
+          </p>
+        </div>
+      </section>
+
+      {/* ── FAQ ───────────────────────────────────────────────────────────────── */}
       <section className="py-16 sm:py-20 lg:py-24 px-4 sm:px-6 border-t border-white/5">
         <div className="max-w-3xl mx-auto">
-          <h2 className="text-2xl sm:text-3xl font-semibold mb-6 sm:mb-8 text-center tracking-tight">Frequently asked questions</h2>
+          <h2 className="text-2xl sm:text-3xl font-semibold mb-8 text-center tracking-tight">Frequently asked questions</h2>
           <Accordion type="single" collapsible className="w-full space-y-1">
-            <AccordionItem value="item-1" className="border border-white/10 rounded-lg px-4 overflow-hidden">
+            <AccordionItem value="q1" className="border border-white/10 rounded-lg px-4 overflow-hidden">
               <AccordionTrigger className="hover:no-underline hover:text-primary transition-colors py-4 text-left text-sm sm:text-base">What file formats are supported?</AccordionTrigger>
               <AccordionContent className="text-muted-foreground text-sm sm:text-base pb-4">
-                We support PDF, DOCX, CSV, and plain TXT files. Each file can be up to 50MB. You can upload multiple files to build one knowledge base.
+                PDF, DOCX, CSV, TXT, HTML, Excel, Markdown, and JSON. Each file can be up to 50 MB. Upload multiple files to build one knowledge base.
               </AccordionContent>
             </AccordionItem>
-            <AccordionItem value="item-2" className="border border-white/10 rounded-lg px-4 overflow-hidden">
-              <AccordionTrigger className="hover:no-underline hover:text-primary transition-colors py-4 text-left text-sm sm:text-base">Can I customize the widget design?</AccordionTrigger>
-              <AccordionContent className="text-muted-foreground text-sm sm:text-base pb-4">
-                Yes. You can change the primary color, launcher icon, chat bubble style, and welcome message so the chatbot matches your brand.
-              </AccordionContent>
-            </AccordionItem>
-            <AccordionItem value="item-3" className="border border-white/10 rounded-lg px-4 overflow-hidden">
+            <AccordionItem value="q2" className="border border-white/10 rounded-lg px-4 overflow-hidden">
               <AccordionTrigger className="hover:no-underline hover:text-primary transition-colors py-4 text-left text-sm sm:text-base">Will the bot make up answers?</AccordionTrigger>
               <AccordionContent className="text-muted-foreground text-sm sm:text-base pb-4">
-                No. The bot answers only from the content you upload. If a question isn&apos;t covered in your documents, it can say so or show a custom fallback message you define—so it never invents answers.
+                No. Enable Strict Mode and the bot will only answer from your uploaded documents. If a question isn't covered, it shows a custom fallback message you define.
               </AccordionContent>
             </AccordionItem>
-            <AccordionItem value="item-4" className="border border-white/10 rounded-lg px-4 overflow-hidden">
+            <AccordionItem value="q3" className="border border-white/10 rounded-lg px-4 overflow-hidden">
               <AccordionTrigger className="hover:no-underline hover:text-primary transition-colors py-4 text-left text-sm sm:text-base">How do I add the chatbot to my website?</AccordionTrigger>
               <AccordionContent className="text-muted-foreground text-sm sm:text-base pb-4">
-                Copy a short script snippet from your dashboard and paste it before the closing &lt;/body&gt; tag on your site. The chat widget will appear on every page where the script is loaded. No backend changes needed.
+                Copy one &lt;script&gt; tag from your dashboard and paste it before the &lt;/body&gt; tag. The chat widget appears on every page that loads the script.
               </AccordionContent>
             </AccordionItem>
-            <AccordionItem value="item-5" className="border border-white/10 rounded-lg px-4 overflow-hidden">
-              <AccordionTrigger className="hover:no-underline hover:text-primary transition-colors py-4 text-left text-sm sm:text-base">How long until my bot is ready after I upload files?</AccordionTrigger>
+            <AccordionItem value="q4" className="border border-white/10 rounded-lg px-4 overflow-hidden">
+              <AccordionTrigger className="hover:no-underline hover:text-primary transition-colors py-4 text-left text-sm sm:text-base">How quickly is the bot ready after upload?</AccordionTrigger>
               <AccordionContent className="text-muted-foreground text-sm sm:text-base pb-4">
-                Usually within a minute. Once processing finishes, your bot is live and can answer from the new content. You can keep adding or updating documents anytime.
+                Usually within a minute. Once processing finishes, your bot is live. Add or update documents at any time.
               </AccordionContent>
             </AccordionItem>
-            <AccordionItem value="item-6" className="border border-white/10 rounded-lg px-4 overflow-hidden">
+            <AccordionItem value="q5" className="border border-white/10 rounded-lg px-4 overflow-hidden">
               <AccordionTrigger className="hover:no-underline hover:text-primary transition-colors py-4 text-left text-sm sm:text-base">Is there a free plan?</AccordionTrigger>
               <AccordionContent className="text-muted-foreground text-sm sm:text-base pb-4">
-                Yes. You can start for free and build your first chatbot with limited usage. Upgrade when you need more queries, documents, or features. No credit card required to sign up.
-              </AccordionContent>
-            </AccordionItem>
-            <AccordionItem value="item-7" className="border border-white/10 rounded-lg px-4 overflow-hidden">
-              <AccordionTrigger className="hover:no-underline hover:text-primary transition-colors py-4 text-left text-sm sm:text-base">Can I use the chatbot only for my team or internal use?</AccordionTrigger>
-              <AccordionContent className="text-muted-foreground text-sm sm:text-base pb-4">
-                Yes. You can embed the bot on an internal portal, HR site, or knowledge base so only your employees or members can use it. Restrict access the same way you secure the page (e.g. login, VPN).
+                Yes. Start for free with 500 queries/month and 5 documents. No credit card required. Upgrade when you need more.
               </AccordionContent>
             </AccordionItem>
           </Accordion>
         </div>
       </section>
 
-      {/* Footer CTA */}
+      {/* ── Footer CTA ────────────────────────────────────────────────────────── */}
       <section className="py-20 sm:py-24 lg:py-32 px-4 sm:px-6 text-center relative border-t border-white/5">
         <div className="absolute inset-0 bg-primary/5 blur-3xl -z-10" />
         <div className="max-w-2xl mx-auto">
-          <h2 className="text-2xl sm:text-3xl lg:text-4xl font-semibold mb-4 sm:mb-6 tracking-tight">Ready to automate your support?</h2>
-          <p className="text-muted-foreground text-sm sm:text-base mb-6">Start building your AI chatbot in minutes—no credit card required.</p>
-          <Link href="/pricing">
-            <Button size="lg" className="rounded-full px-6 sm:px-8 h-11 sm:h-12 text-sm sm:text-base shadow-lg shadow-primary/20 hover:shadow-xl hover:shadow-primary/25 transition-shadow">
-              View Pricing
-            </Button>
-          </Link>
-          <p className="mt-4 text-sm text-muted-foreground">No credit card required.</p>
+          <h2 className="text-2xl sm:text-3xl lg:text-4xl font-semibold mb-4 sm:mb-6 tracking-tight">
+            Ready to automate your support?
+          </h2>
+          <p className="text-muted-foreground text-sm sm:text-base mb-8">
+            Start building your AI chatbot in minutes — no credit card required.
+          </p>
+          <div className="flex flex-col sm:flex-row gap-3 justify-center">
+            <Link href="/signup">
+              <Button size="lg" className="rounded-full px-8 h-12 text-base shadow-lg shadow-primary/20 hover:shadow-xl hover:shadow-primary/25 transition-shadow group">
+                Get Started Free
+                <ArrowRight className="w-4 h-4 ml-2 group-hover:translate-x-0.5 transition-transform" />
+              </Button>
+            </Link>
+            <Link href="/pricing">
+              <Button size="lg" variant="outline" className="rounded-full px-8 h-12 text-base bg-transparent border-white/10 hover:bg-white/5">
+                View Pricing
+              </Button>
+            </Link>
+          </div>
         </div>
       </section>
+
+      {/* ── Footer ────────────────────────────────────────────────────────────── */}
+      <footer className="border-t border-white/5 py-8 px-4 sm:px-6">
+        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4 text-sm text-muted-foreground">
+          <div className="flex items-center gap-2">
+            <img src="/favicon.svg" alt="botGPT" className="w-6 h-6 rounded" />
+            <span className="font-medium text-foreground">botGPT</span>
+            <span className="hidden sm:inline">— Built with FastAPI, React, and OpenAI</span>
+          </div>
+          <nav className="flex flex-wrap items-center gap-4 sm:gap-6 justify-center">
+            <Link href="/pricing" className="hover:text-foreground transition-colors">Pricing</Link>
+            <a href="#" className="hover:text-foreground transition-colors">Docs</a>
+            <Link href="/login" className="hover:text-foreground transition-colors">Login</Link>
+            <Link href="/signup" className="hover:text-foreground transition-colors">Sign Up</Link>
+          </nav>
+          <p className="text-xs">© {new Date().getFullYear()} botGPT. All rights reserved.</p>
+        </div>
+      </footer>
+
     </div>
   );
 }

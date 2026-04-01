@@ -136,8 +136,8 @@ export default function Settings() {
 
       <div className="space-y-6">
         {/* ── Profile ─────────────────────────────────────── */}
-        <div className="glass-card rounded-2xl border-white/5 overflow-hidden">
-          <div className="p-5 border-b border-white/5 flex items-center gap-3 bg-white/[0.02]">
+        <div className="glass-card rounded-2xl border-border overflow-hidden">
+          <div className="p-5 border-b border-border flex items-center gap-3 bg-muted/40">
             <User className="w-5 h-5 text-muted-foreground" />
             <h3 className="font-medium">Profile</h3>
           </div>
@@ -149,7 +149,7 @@ export default function Settings() {
               <Input
                 value={user?.email ?? ""}
                 disabled
-                className="mt-2 bg-black/20 border-white/5"
+                className="mt-2 bg-muted border-border"
               />
               <p className="text-xs text-muted-foreground mt-1.5">
                 Your login email. Contact support to change it.
@@ -163,13 +163,13 @@ export default function Settings() {
                 <Input
                   value={user?.id ?? ""}
                   disabled
-                  className="bg-black/20 border-white/5 font-mono text-xs flex-1"
+                  className="bg-muted border-border font-mono text-xs flex-1"
                 />
                 <Button
                   variant="outline"
                   size="sm"
                   onClick={copyAccountId}
-                  className="border-white/10 px-3 shrink-0"
+                  className="border-border px-3 shrink-0"
                 >
                   {copiedId ? (
                     <CheckCircle2 className="w-4 h-4 text-green-500" />
@@ -186,8 +186,8 @@ export default function Settings() {
         </div>
 
         {/* ── Security ─────────────────────────────────────── */}
-        <div className="glass-card rounded-2xl border-white/5 overflow-hidden">
-          <div className="p-5 border-b border-white/5 flex items-center gap-3 bg-white/[0.02]">
+        <div className="glass-card rounded-2xl border-border overflow-hidden">
+          <div className="p-5 border-b border-border flex items-center gap-3 bg-muted/40">
             <Lock className="w-5 h-5 text-muted-foreground" />
             <h3 className="font-medium">Security</h3>
           </div>
@@ -206,7 +206,7 @@ export default function Settings() {
                 size="sm"
                 onClick={handlePasswordReset}
                 disabled={resettingPassword || passwordResetSent}
-                className="border-white/10 shrink-0"
+                className="border-border shrink-0"
               >
                 {resettingPassword ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -224,13 +224,13 @@ export default function Settings() {
         </div>
 
         {/* ── Plan & Usage ─────────────────────────────────── */}
-        <div className="glass-card rounded-2xl border-white/5 overflow-hidden">
-          <div className="p-5 border-b border-white/5 flex items-center justify-between bg-white/[0.02]">
+        <div className="glass-card rounded-2xl border-border overflow-hidden">
+          <div className="p-5 border-b border-border flex items-center justify-between bg-muted/40">
             <div className="flex items-center gap-3">
               <CreditCard className="w-5 h-5 text-muted-foreground" />
               <h3 className="font-medium">Plan &amp; Usage</h3>
             </div>
-            <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-white/10 text-muted-foreground">
+            <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-muted text-muted-foreground">
               Free plan
             </span>
           </div>
@@ -255,7 +255,7 @@ export default function Settings() {
                     )}
                   </span>
                 </div>
-                <div className="h-2 bg-white/5 rounded-full overflow-hidden">
+                <div className="h-2 bg-muted rounded-full overflow-hidden">
                   <div
                     className={`h-full rounded-full transition-all duration-700 ${barColor(queryPct)}`}
                     style={{ width: usageLoading ? "0%" : `${queryPct}%` }}
@@ -282,7 +282,7 @@ export default function Settings() {
                     )}
                   </span>
                 </div>
-                <div className="h-2 bg-white/5 rounded-full overflow-hidden">
+                <div className="h-2 bg-muted rounded-full overflow-hidden">
                   <div
                     className={`h-full rounded-full transition-all duration-700 ${barColor(docPct)}`}
                     style={{ width: usageLoading ? "0%" : `${docPct}%` }}

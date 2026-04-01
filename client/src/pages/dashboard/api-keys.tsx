@@ -30,7 +30,10 @@ export default function ApiKeys() {
     if (!token) return;
     setLoading(true);
     fetch("/api/keys", { headers })
-      .then((r) => r.json())
+      .then((r) => {
+        if (!r.ok) throw new Error(r.statusText || "Failed to load keys");
+        return r.json();
+      })
       .then((data) => setKeys(Array.isArray(data) ? data : []))
       .catch((e) => setError(e instanceof Error ? e.message : "Failed to load"))
       .finally(() => setLoading(false));
@@ -100,7 +103,7 @@ export default function ApiKeys() {
         <div className="glass-card rounded-xl p-4 border border-green-500/20 bg-green-500/5 space-y-3">
           <p className="text-sm font-medium text-green-400">Key created — copy it now. It won't be shown again.</p>
           <div className="flex items-center gap-2">
-            <code className="flex-1 bg-black/30 rounded-lg px-3 py-2 text-xs font-mono text-foreground break-all">
+            <code className="flex-1 bg-muted rounded-lg px-3 py-2 text-xs font-mono text-foreground break-all">
               {createdKey}
             </code>
             <Button variant="outline" size="sm" onClick={copyKey} className="gap-1 flex-shrink-0">
@@ -115,7 +118,7 @@ export default function ApiKeys() {
       )}
 
       {/* Create new key */}
-      <div className="glass-card rounded-2xl border-white/5 p-6 space-y-4">
+      <div className="glass-card rounded-2xl border-border p-6 space-y-4">
         <h2 className="text-lg font-medium">Create New Key</h2>
         <div className="flex gap-3">
           <Input
@@ -133,7 +136,7 @@ export default function ApiKeys() {
       </div>
 
       {/* Key list */}
-      <div className="glass-card rounded-2xl border-white/5 p-6 space-y-4">
+      <div className="glass-card rounded-2xl border-border p-6 space-y-4">
         <h2 className="text-lg font-medium">Your Keys</h2>
         {loading ? (
           <div className="flex justify-center py-6">
@@ -144,7 +147,7 @@ export default function ApiKeys() {
         ) : (
           <div className="space-y-3">
             {keys.map((k) => (
-              <div key={k.id} className="flex items-center justify-between gap-4 py-3 border-b border-white/5 last:border-0">
+              <div key={k.id} className="flex items-center justify-between gap-4 py-3 border-b border-border last:border-0">
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center flex-shrink-0">
                     <Key className="w-4 h-4 text-primary" />
@@ -180,10 +183,10 @@ export default function ApiKeys() {
         )}
       </div>
 
-      <div className="glass-card rounded-2xl border-white/5 p-6 space-y-2">
+      <div className="glass-card rounded-2xl border-border p-6 space-y-2">
         <h3 className="text-sm font-medium">Usage</h3>
         <p className="text-xs text-muted-foreground">Pass your key as a Bearer token in the Authorization header:</p>
-        <code className="block bg-black/30 rounded-lg px-3 py-2 text-xs font-mono text-foreground">
+        <code className="block bg-muted rounded-lg px-3 py-2 text-xs font-mono text-foreground">
           Authorization: Bearer sk-bg-your-key-here
         </code>
       </div>

@@ -16,6 +16,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 
 from server.auth import TokenData, get_current_user
+from server.cache import query_cache
 from server.chunking import chunk_text
 from server.config import get_settings
 from server.database import get_pool
@@ -48,7 +49,7 @@ async def _verify_project_ownership(pool, project_id: UUID, user_id: UUID) -> No
     if not row:
         raise HTTPException(404, detail="Project not found")
 
-ALLOWED_EXTENSIONS = {".pdf", ".docx", ".csv", ".txt"}
+ALLOWED_EXTENSIONS = {".pdf", ".docx", ".csv", ".txt", ".xlsx", ".md", ".html", ".htm", ".json"}
 
 
 def _upload_root() -> Path:
@@ -155,7 +156,11 @@ async def _process_document_task(doc_id: UUID, _attempt: int = 0) -> None:
             await asyncio.sleep(delay)
             await _process_document_task(doc_id, _attempt + 1)
         else:
-            await _set_status(pool, doc_id, "error", "Parse failed")
+            async with pool.acquire() as conn:
+                rc_row = await conn.fetchrow("SELECT reprocess_count FROM documents WHERE id = $1", doc_id)
+            reprocess_count = rc_row["reprocess_count"] if rc_row else 0
+            final_status = "failed" if reprocess_count >= 3 else "error"
+            await _set_status(pool, doc_id, final_status, "Parse failed")
         return
     chunks = await asyncio.to_thread(chunk_text, text)
     logger.info("process_document chunking done: doc_id=%s chunks=%s", doc_id, len(chunks))
@@ -218,17 +223,33 @@ async def _embed_document_task(doc_id: UUID) -> None:
                             vec,
                             row["id"],
                         )
+            # Track progress so a resume can skip already-embedded chunks
+            async with pool.acquire() as conn:
+                await conn.execute(
+                    "UPDATE documents SET embedded_chunks = embedded_chunks + $1, updated_at = now() WHERE id = $2",
+                    len(batch),
+                    doc_id,
+                )
         async with pool.acquire() as conn:
             await conn.execute(
                 "UPDATE documents SET status = $1, updated_at = now() WHERE id = $2",
                 "done",
                 doc_id,
             )
+            # Fetch project_id so we can invalidate the query cache for this project
+            proj_row = await conn.fetchrow("SELECT project_id FROM documents WHERE id = $1", doc_id)
+        if proj_row:
+            query_cache.delete_prefix("q:")
         elapsed = time.monotonic() - t0
         logger.info("embed_document done: doc_id=%s chunks=%s elapsed=%.2fs", doc_id, len(rows), elapsed)
     except Exception as e:
         logger.exception("embed_document failed for %s: %s", doc_id, e)
-        await _set_status(pool, doc_id, "error", "Embedding failed")
+        # After 3 failed reprocess attempts mark as permanently failed
+        async with pool.acquire() as conn:
+            rc_row = await conn.fetchrow("SELECT reprocess_count FROM documents WHERE id = $1", doc_id)
+        reprocess_count = rc_row["reprocess_count"] if rc_row else 0
+        final_status = "failed" if reprocess_count >= 3 else "error"
+        await _set_status(pool, doc_id, final_status, "Embedding failed")
 
 
 class DocumentOut(BaseModel):
@@ -454,7 +475,7 @@ async def delete_document(
                WHERE d.id = $1 AND d.project_id = p.id AND p.user_id = $2""",
             document_id, current_user.user_id,
         )
-    if deleted == "DELETE 0":
+    if int(deleted.split()[-1]) == 0:
         raise HTTPException(404, detail="Document not found")
     doc_dir = _upload_root() / str(document_id)
     if doc_dir.exists():
@@ -480,18 +501,33 @@ async def reprocess_document(
     async with pool.acquire() as conn:
         # Verify ownership before reprocessing
         row = await conn.fetchrow(
-            """SELECT d.id, d.filename, d.status, d.created_at, d.error_message
+            """SELECT d.id, d.filename, d.status, d.created_at, d.error_message,
+                      d.reprocess_count, d.embedded_chunks
                FROM documents d JOIN projects p ON p.id = d.project_id
                WHERE d.id = $1 AND p.user_id = $2""",
             document_id, current_user.user_id,
         )
         if not row:
             raise HTTPException(404, detail="Document not found")
+
+        new_reprocess_count = (row["reprocess_count"] or 0) + 1
         await conn.execute(
-            "UPDATE documents SET status = $1, updated_at = now(), error_message = NULL WHERE id = $2",
-            "processing", document_id,
+            "UPDATE documents SET status = $1, updated_at = now(), error_message = NULL,"
+            " reprocess_count = $2 WHERE id = $3",
+            "processing", new_reprocess_count, document_id,
         )
-    background_tasks.add_task(_process_document_task, document_id)
+
+    # If some chunks are already embedded, skip parse/chunk and resume embedding only
+    already_embedded = row["embedded_chunks"] or 0
+    if already_embedded > 0:
+        logger.info(
+            "reprocess_document: resuming embedding from chunk %d for doc_id=%s",
+            already_embedded, document_id,
+        )
+        background_tasks.add_task(_embed_document_task, document_id)
+    else:
+        background_tasks.add_task(_process_document_task, document_id)
+
     return DocumentOut(
         id=row["id"],
         name=row["filename"],
@@ -499,6 +535,90 @@ async def reprocess_document(
         created_at=row["created_at"].isoformat() if hasattr(row["created_at"], "isoformat") else str(row["created_at"]),
         size_bytes=None,
         chunks_total=0,
-        chunks_embedded=0,
+        chunks_embedded=already_embedded,
         error_message=row.get("error_message"),
     )
+
+
+# ── URL / sitemap scraping ────────────────────────────────────────────────────
+
+class ScrapeIn(BaseModel):
+    project_id: UUID
+    url: str
+    mode: str = "single"  # "single" | "sitemap"
+
+
+async def _scrape_and_process(doc_id: UUID, text: str) -> None:
+    """Save scraped text to disk then run the embed pipeline."""
+    import asyncio
+    upload_root = _upload_root()
+    doc_dir = upload_root / str(doc_id)
+    doc_dir.mkdir(parents=True, exist_ok=True)
+    out_path = doc_dir / "scraped.txt"
+    await asyncio.to_thread(out_path.write_text, text, "utf-8")
+    await _process_document_task(doc_id)
+
+
+@router.post("/scrape", response_model=list[DocumentOut])
+async def scrape_url(
+    body: ScrapeIn,
+    background_tasks: BackgroundTasks,
+    current_user: TokenData = Depends(get_current_user),
+) -> list[DocumentOut]:
+    """
+    Scrape a URL (single page or sitemap) and process each page as a document.
+    Returns immediately; processing runs in the background.
+    """
+    from server.scraping import scrape_single_url, scrape_sitemap
+    from urllib.parse import urlparse
+
+    try:
+        pool = await get_pool()
+    except RuntimeError:
+        raise HTTPException(503, detail=_db_unavailable_detail())
+
+    await _verify_project_ownership(pool, body.project_id, current_user.user_id)
+
+    url = (body.url or "").strip()
+    if not url or not url.startswith(("http://", "https://")):
+        raise HTTPException(400, detail="A valid http/https URL is required")
+
+    mode = body.mode if body.mode in ("single", "sitemap") else "single"
+
+    # Fetch page(s) — do this synchronously so errors surface before returning
+    try:
+        if mode == "single":
+            text = await scrape_single_url(url)
+            pages = [(url, text)]
+        else:
+            pages = await scrape_sitemap(url)
+    except Exception as e:
+        raise HTTPException(422, detail=f"Failed to fetch URL: {e}")
+
+    if not pages:
+        raise HTTPException(422, detail="No content found at the provided URL")
+
+    result: list[DocumentOut] = []
+    for page_url, page_text in pages:
+        parsed = urlparse(page_url)
+        filename = (parsed.netloc + parsed.path).strip("/") or parsed.netloc
+        filename = re.sub(r"[^\w\-./]", "_", filename)[:200] or "scraped"
+        if not filename.endswith(".txt"):
+            filename += ".txt"
+
+        async with pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "INSERT INTO documents (project_id, filename, status, stored_filename)"
+                " VALUES ($1, $2, $3, $4) RETURNING id, created_at",
+                body.project_id, page_url, "processing", filename,
+            )
+        doc_id = row["id"]
+        background_tasks.add_task(_scrape_and_process, doc_id, page_text)
+        result.append(DocumentOut(
+            id=doc_id,
+            name=page_url,
+            status="processing",
+            created_at=row["created_at"].isoformat() if hasattr(row["created_at"], "isoformat") else str(row["created_at"]),
+        ))
+
+    return result

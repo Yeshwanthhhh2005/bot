@@ -6,6 +6,7 @@ from __future__ import annotations
 
 def test_embedding_mock_returns_correct_shape():
     """PDF: mock zero vectors when no API key; 1536 dimensions (text-embedding-3-small)."""
+    import asyncio
     from unittest.mock import patch
 
     from server.embedding import get_embeddings_batch, EMBEDDING_DIM
@@ -13,7 +14,7 @@ def test_embedding_mock_returns_correct_shape():
     with patch("server.embedding.get_settings") as m:
         m.return_value.openai_api_key = ""
         m.return_value.embedding_dimensions = EMBEDDING_DIM
-        vectors = get_embeddings_batch(["hello", "world"])
+        vectors = asyncio.run(get_embeddings_batch(["hello", "world"]))
     assert len(vectors) == 2
     assert len(vectors[0]) == EMBEDDING_DIM == 1536
     assert all(x == 0.0 for x in vectors[0])
@@ -21,9 +22,10 @@ def test_embedding_mock_returns_correct_shape():
 
 
 def test_embedding_empty_batch():
+    import asyncio
     from server.embedding import get_embeddings_batch
 
-    assert get_embeddings_batch([]) == []
+    assert asyncio.run(get_embeddings_batch([])) == []
 
 
 def test_document_out_has_chunks_fields():

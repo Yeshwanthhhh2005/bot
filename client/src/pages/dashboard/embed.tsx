@@ -4,11 +4,15 @@ import {
   Copy, CheckCircle2, Globe, Sparkles, MessageSquare, Loader2,
   Palette, Brain, Upload, ArrowRight, Bot, Headphones,
   ShoppingCart, BookOpen, Briefcase, Users, Zap, Heart, Star,
+  Maximize2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import { Link } from "wouter";
+import {
+  Dialog, DialogContent, DialogHeader, DialogTitle,
+} from "@/components/ui/dialog";
 
 interface WidgetConfig {
   bot_name: string;
@@ -41,6 +45,8 @@ export default function EmbedWidget() {
   const [copied, setCopied] = useState(false);
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [iframeKey, setIframeKey] = useState(0);
+  const [testOpen, setTestOpen] = useState(false);
   const [projects, setProjects] = useState<{ id: string; name: string }[]>([]);
   const { projectId: authProjectId, token } = useAuth();
   const [projectId, setProjectId] = useState(authProjectId ?? "");
@@ -133,6 +139,7 @@ export default function EmbedWidget() {
 
       if (widgetRes.ok && chatbotRes.ok) {
         toast({ title: "Saved", description: "Chatbot setup saved successfully." });
+        setIframeKey((k) => k + 1);
       } else {
         const err = await (widgetRes.ok ? chatbotRes : widgetRes).json().catch(() => ({}));
         toast({ title: "Error", description: (err as { detail?: string }).detail || "Failed to save", variant: "destructive" });
@@ -149,7 +156,7 @@ export default function EmbedWidget() {
     : `<script src="https://YOUR-BACKEND-URL/widget.js" data-project-id="YOUR-PROJECT-ID" data-api-base="https://YOUR-BACKEND-URL"></script>`;
 
   const previewUrl = apiBaseUrl && projectId
-    ? `${apiBaseUrl.replace(/\/$/, "")}/widget-preview?project_id=${projectId}`
+    ? `${apiBaseUrl.replace(/\/$/, "")}/widget-preview?project_id=${projectId}&_k=${iframeKey}`
     : "#";
 
   const handleCopy = () => {
@@ -184,8 +191,8 @@ export default function EmbedWidget() {
         <div className="space-y-6">
 
           {/* ── Basic Chatbot Customization ── */}
-          <div className="glass-card rounded-2xl border-white/10 overflow-hidden">
-            <div className="px-5 py-4 border-b border-white/5 bg-white/[0.02] flex items-center gap-2">
+          <div className="glass-card rounded-2xl border-border overflow-hidden">
+            <div className="px-5 py-4 border-b border-border bg-muted/40 flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-primary" />
               <span className="text-sm font-semibold tracking-wide">Basic Chatbot Customization</span>
             </div>
@@ -196,7 +203,7 @@ export default function EmbedWidget() {
                   <select
                     value={projectId}
                     onChange={(e) => setProjectId(e.target.value)}
-                    className="w-full bg-black/40 border border-white/10 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/40 transition"
+                    className="w-full bg-background border border-input rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/40 transition"
                   >
                     {projects.map((p) => (
                       <option key={p.id} value={p.id}>{p.name}</option>
@@ -211,7 +218,7 @@ export default function EmbedWidget() {
                   type="text"
                   value={config.bot_name}
                   onChange={(e) => setConfig((c) => ({ ...c, bot_name: e.target.value }))}
-                  className="w-full bg-black/40 border border-white/10 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/40 transition placeholder:text-muted-foreground/50"
+                  className="w-full bg-background border border-input rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/40 transition placeholder:text-muted-foreground/50"
                   placeholder="e.g. Aria, HelpBot, SupportAI"
                 />
               </div>
@@ -223,13 +230,13 @@ export default function EmbedWidget() {
                     type="color"
                     value={config.theme_color}
                     onChange={(e) => setConfig((c) => ({ ...c, theme_color: e.target.value }))}
-                    className="w-11 h-11 rounded-xl border border-white/10 cursor-pointer bg-transparent flex-shrink-0"
+                    className="w-11 h-11 rounded-xl border border-border cursor-pointer bg-transparent flex-shrink-0"
                   />
                   <input
                     type="text"
                     value={config.theme_color}
                     onChange={(e) => setConfig((c) => ({ ...c, theme_color: e.target.value }))}
-                    className="flex-1 bg-black/40 border border-white/10 rounded-xl px-3 py-2.5 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-primary/40 transition"
+                    className="flex-1 bg-background border border-input rounded-xl px-3 py-2.5 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-primary/40 transition"
                   />
                 </div>
               </div>
@@ -240,7 +247,7 @@ export default function EmbedWidget() {
                   value={config.welcome_message}
                   onChange={(e) => setConfig((c) => ({ ...c, welcome_message: e.target.value }))}
                   rows={2}
-                  className="w-full bg-black/40 border border-white/10 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/40 transition resize-none placeholder:text-muted-foreground/50"
+                  className="w-full bg-background border border-input rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/40 transition resize-none placeholder:text-muted-foreground/50"
                   placeholder="Hi! How can I help you today?"
                 />
               </div>
@@ -248,8 +255,8 @@ export default function EmbedWidget() {
           </div>
 
           {/* ── Chatbot Role ── */}
-          <div className="glass-card rounded-2xl border-white/10 overflow-hidden">
-            <div className="px-5 py-4 border-b border-white/5 bg-white/[0.02] flex items-center gap-2">
+          <div className="glass-card rounded-2xl border-border overflow-hidden">
+            <div className="px-5 py-4 border-b border-border bg-muted/40 flex items-center gap-2">
               <Bot className="w-4 h-4 text-primary" />
               <span className="text-sm font-semibold tracking-wide">Chatbot Role</span>
             </div>
@@ -267,7 +274,7 @@ export default function EmbedWidget() {
                       className={`flex items-center gap-2.5 px-3 py-2.5 rounded-xl border text-left text-sm transition-all duration-150 ${
                         active
                           ? "border-primary/60 bg-primary/10 text-foreground"
-                          : "border-white/8 bg-white/[0.02] text-muted-foreground hover:border-white/20 hover:bg-white/5 hover:text-foreground"
+                          : "border-border bg-background text-muted-foreground hover:border-border hover:bg-muted/50 hover:text-foreground"
                       }`}
                     >
                       <Icon className={`w-4 h-4 flex-shrink-0 ${active ? role.color : ""}`} />
@@ -281,7 +288,7 @@ export default function EmbedWidget() {
 
               {/* Active role description hint */}
               {selectedRole !== "custom" && (
-                <div className="flex items-start gap-3 rounded-xl px-4 py-3 bg-white/[0.03] border border-white/8">
+                <div className="flex items-start gap-3 rounded-xl px-4 py-3 bg-muted/20 border border-border">
                   <activeRole.icon className={`w-4 h-4 mt-0.5 flex-shrink-0 ${activeRole.color}`} />
                   <p className="text-xs text-muted-foreground leading-relaxed">{activeRole.description}</p>
                 </div>
@@ -295,7 +302,7 @@ export default function EmbedWidget() {
                     type="text"
                     value={customRoleName}
                     onChange={(e) => setCustomRoleName(e.target.value)}
-                    className="w-full bg-black/40 border border-primary/30 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/40 transition placeholder:text-muted-foreground/40"
+                    className="w-full bg-background border border-primary/30 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/40 transition placeholder:text-muted-foreground/40"
                     placeholder="e.g. Onboarding Specialist, Legal Assistant…"
                     autoFocus
                   />
@@ -312,7 +319,7 @@ export default function EmbedWidget() {
                   value={roleDescription}
                   onChange={(e) => setRoleDescription(e.target.value)}
                   rows={4}
-                  className="w-full bg-black/40 border border-white/10 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/40 transition resize-none placeholder:text-muted-foreground/40 leading-relaxed"
+                  className="w-full bg-background border border-input rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/40 transition resize-none placeholder:text-muted-foreground/40 leading-relaxed"
                   placeholder={`e.g. "You are a friendly customer support agent for Acme Corp. Always greet users by name if they share it. Only answer questions related to our products. Escalate billing issues to the support team."`}
                 />
                 <p className="text-xs text-muted-foreground/60 mt-1.5">This description is sent directly to the AI as its personality and instructions.</p>
@@ -326,14 +333,14 @@ export default function EmbedWidget() {
           </div>
 
           {/* ── Backend URL ── */}
-          <div className="glass-card rounded-2xl border-white/10 p-5">
+          <div className="glass-card rounded-2xl border-border p-5">
             <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider block mb-2">Backend URL (for embed code)</label>
             <input
               type="url"
               value={apiBaseUrl}
               onChange={(e) => setApiBaseUrl(e.target.value)}
               placeholder="https://your-backend.com"
-              className="w-full bg-black/40 border border-white/10 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/40 transition placeholder:text-muted-foreground/50"
+              className="w-full bg-background border border-input rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/40 transition placeholder:text-muted-foreground/50"
             />
           </div>
 
@@ -347,7 +354,7 @@ export default function EmbedWidget() {
                 { to: "/app/upload", icon: Upload, label: "Knowledge", desc: "Upload FAQs & documents", color: "text-cyan-400", glow: "from-cyan-500/10" },
               ].map(({ to, icon: Icon, label, desc, color, glow }) => (
                 <Link key={to} href={to}>
-                  <div className={`group glass-card rounded-xl border-white/8 p-4 hover:border-white/20 transition-all duration-200 cursor-pointer hover:bg-white/[0.04] relative overflow-hidden`}>
+                  <div className={`group glass-card rounded-xl border-border p-4 hover:border-primary/30 transition-all duration-200 cursor-pointer hover:bg-muted/50 relative overflow-hidden`}>
                     <div className={`absolute inset-0 bg-gradient-to-br ${glow} to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200`} />
                     <Icon className={`w-5 h-5 ${color} mb-2.5 relative z-10`} />
                     <p className="text-sm font-semibold leading-tight relative z-10">{label}</p>
@@ -367,7 +374,7 @@ export default function EmbedWidget() {
           {/* ── Embed Snippet ── */}
           <div className="glass-card rounded-2xl border-primary/20 overflow-hidden shadow-xl ring-1 ring-primary/10">
             {/* Gradient header */}
-            <div className="px-5 py-4 bg-gradient-to-r from-primary/20 via-primary/8 to-transparent flex items-center justify-between border-b border-white/8">
+            <div className="px-5 py-4 bg-gradient-to-r from-primary/20 via-primary/8 to-transparent flex items-center justify-between border-b border-border">
               <div className="flex items-center gap-3">
                 <div className="w-8 h-8 rounded-xl bg-primary/25 flex items-center justify-center flex-shrink-0 shadow-inner">
                   <Globe className="w-4 h-4 text-primary" />
@@ -384,7 +391,7 @@ export default function EmbedWidget() {
 
             <div className="p-5 space-y-4">
               {/* Instruction steps */}
-              <div className="rounded-xl bg-white/[0.025] border border-white/8 divide-y divide-white/5 overflow-hidden">
+              <div className="rounded-xl bg-muted/20 border border-border divide-y divide-border overflow-hidden">
                 {[
                   {
                     n: "1",
@@ -394,12 +401,12 @@ export default function EmbedWidget() {
                   {
                     n: "2",
                     label: "Open your HTML file",
-                    text: <>Go to your app or website's <code className="text-[11px] bg-black/50 px-1.5 py-0.5 rounded font-mono text-blue-300">index.html</code> (or any page you want the chatbot on).</>,
+                    text: <>Go to your app or website's <code className="text-[11px] bg-muted px-1.5 py-0.5 rounded font-mono text-primary/80">index.html</code> (or any page you want the chatbot on).</>,
                   },
                   {
                     n: "3",
                     label: "Paste inside the body tag",
-                    text: <>Place the snippet anywhere between <code className="text-[11px] bg-black/50 px-1.5 py-0.5 rounded font-mono text-blue-300">{`<body>`}</code> and <code className="text-[11px] bg-black/50 px-1.5 py-0.5 rounded font-mono text-blue-300">{`</body>`}</code> in your <code className="text-[11px] bg-black/50 px-1.5 py-0.5 rounded font-mono text-blue-300">index.html</code>.</>,
+                    text: <>Place the snippet anywhere between <code className="text-[11px] bg-muted px-1.5 py-0.5 rounded font-mono text-primary/80">{`<body>`}</code> and <code className="text-[11px] bg-muted px-1.5 py-0.5 rounded font-mono text-primary/80">{`</body>`}</code> in your <code className="text-[11px] bg-muted px-1.5 py-0.5 rounded font-mono text-primary/80">index.html</code>.</>,
                   },
                 ].map(({ n, label, text }) => (
                   <div key={n} className="flex items-start gap-3.5 px-4 py-3">
@@ -413,7 +420,7 @@ export default function EmbedWidget() {
               </div>
 
               {/* Code block — masked preview */}
-              <div className="relative rounded-xl overflow-hidden border border-white/10 bg-[#0d0d14] group cursor-pointer" onClick={handleCopy}>
+              <div className="relative rounded-xl overflow-hidden border border-border bg-[#0d0d14] group cursor-pointer" onClick={handleCopy}>
                 {/* Traffic lights only, no label */}
                 <div className="flex items-center gap-1.5 px-3.5 py-2.5 border-b border-white/[0.06] bg-white/[0.015]">
                   <span className="w-2.5 h-2.5 rounded-full bg-red-500/60" />
@@ -449,24 +456,34 @@ export default function EmbedWidget() {
               {/* CORS note */}
               <p className="text-[11px] text-muted-foreground/50 leading-relaxed text-center">
                 To allow the widget on external domains, set{" "}
-                <code className="text-[11px] bg-black/40 px-1 py-0.5 rounded font-mono text-muted-foreground/70">CORS_ORIGINS</code>{" "}
+                <code className="text-[11px] bg-muted px-1 py-0.5 rounded font-mono text-muted-foreground/70">CORS_ORIGINS</code>{" "}
                 in your backend env.
               </p>
             </div>
           </div>
 
           {/* Live Preview */}
-          <div className="glass-card rounded-2xl border-white/10 flex flex-col overflow-hidden shadow-2xl">
-            <div className="px-5 py-3.5 border-b border-white/5 bg-white/[0.02] flex items-center justify-between">
+          <div className="glass-card rounded-2xl border-border flex flex-col overflow-hidden shadow-2xl">
+            <div className="px-5 py-3.5 border-b border-border bg-muted/40 flex items-center justify-between">
               <span className="text-sm font-semibold flex items-center gap-2">
                 <MessageSquare className="w-4 h-4 text-primary" />
                 Live Preview
               </span>
-              {previewUrl !== "#" && (
-                <a href={previewUrl} target="_blank" rel="noopener noreferrer" className="text-xs text-primary/70 hover:text-primary transition-colors flex items-center gap-1">
-                  Open in new tab <ArrowRight className="w-3 h-3" />
-                </a>
-              )}
+              <div className="flex items-center gap-2">
+                {previewUrl !== "#" && (
+                  <button
+                    onClick={() => setTestOpen(true)}
+                    className="text-xs text-primary hover:text-primary/80 transition-colors flex items-center gap-1 font-medium"
+                  >
+                    <Maximize2 className="w-3 h-3" /> Test Your Chatbot
+                  </button>
+                )}
+                {previewUrl !== "#" && (
+                  <a href={previewUrl} target="_blank" rel="noopener noreferrer" className="text-xs text-muted-foreground hover:text-foreground transition-colors flex items-center gap-1">
+                    Open in new tab <ArrowRight className="w-3 h-3" />
+                  </a>
+                )}
+              </div>
             </div>
             <div className="min-h-[480px] bg-muted/10">
               {previewUrl !== "#" ? (
@@ -485,6 +502,27 @@ export default function EmbedWidget() {
           </div>
         </div>
       </div>
+
+      {/* Test Your Chatbot dialog */}
+      <Dialog open={testOpen} onOpenChange={setTestOpen}>
+        <DialogContent className="max-w-lg w-full p-0 overflow-hidden">
+          <DialogHeader className="px-5 py-4 border-b border-border">
+            <DialogTitle className="flex items-center gap-2">
+              <MessageSquare className="w-4 h-4 text-primary" />
+              Test Your Chatbot
+            </DialogTitle>
+          </DialogHeader>
+          <div className="h-[600px]">
+            {previewUrl !== "#" && testOpen && (
+              <iframe
+                title="Chatbot test"
+                src={previewUrl}
+                className="w-full h-full border-0"
+              />
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
     </motion.div>
   );
 }

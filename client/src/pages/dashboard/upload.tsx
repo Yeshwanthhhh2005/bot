@@ -2,7 +2,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   UploadCloud, FileText, CheckCircle2, Trash2, AlertCircle,
-  Loader2, RefreshCcw, Database, Sparkles, FileCheck,
+  Loader2, RefreshCcw, Database, Sparkles, FileCheck, Globe, Link2,
 } from "lucide-react";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -10,8 +10,9 @@ import { useAuth } from "@/hooks/useAuth";
 
 const API = "/api/documents";
 const UPLOAD_URL = "/api/documents/upload";
+const SCRAPE_URL = "/api/documents/scrape";
 const MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024;
-const ALLOWED_EXTENSIONS = [".pdf", ".docx", ".csv", ".txt"];
+const ALLOWED_EXTENSIONS = [".pdf", ".docx", ".csv", ".txt", ".xlsx", ".md", ".html", ".htm", ".json"];
 
 function isAllowedFile(file: File): boolean {
   const name = file.name.toLowerCase();
@@ -20,7 +21,7 @@ function isAllowedFile(file: File): boolean {
 
 function validateFiles(files: File[]): string | null {
   for (const f of files) {
-    if (!isAllowedFile(f)) return `"${f.name}" has an unsupported format. Use PDF, DOCX, CSV, or TXT.`;
+    if (!isAllowedFile(f)) return `"${f.name}" has an unsupported format. Use PDF, DOCX, CSV, TXT, XLSX, MD, HTML, or JSON.`;
     if (f.size > MAX_FILE_SIZE_BYTES) return `"${f.name}" is too large. Maximum size is 50MB.`;
   }
   return null;
@@ -53,7 +54,7 @@ function fileTypeStyle(name: string) {
     case "docx": return { color: "text-blue-400",   bg: "bg-blue-500/10",   label: "DOCX" };
     case "csv":  return { color: "text-emerald-400",bg: "bg-emerald-500/10",label: "CSV"  };
     case "txt":  return { color: "text-amber-400",  bg: "bg-amber-500/10",  label: "TXT"  };
-    default:     return { color: "text-muted-foreground", bg: "bg-white/5", label: (ext?.toUpperCase() ?? "FILE") };
+    default:     return { color: "text-muted-foreground", bg: "bg-muted", label: (ext?.toUpperCase() ?? "FILE") };
   }
 }
 
@@ -69,7 +70,7 @@ function EmbedProgress({ embedded, total }: { embedded: number; total: number })
         </span>
         <span className="font-mono">{embedded}/{total} · {pct}%</span>
       </div>
-      <div className="h-1 bg-white/10 rounded-full overflow-hidden">
+      <div className="h-1 bg-muted rounded-full overflow-hidden">
         <motion.div
           className="h-full bg-gradient-to-r from-primary to-violet-400 rounded-full"
           initial={{ width: "0%" }}
@@ -88,7 +89,7 @@ function StatCard({
   icon: React.ElementType; label: string; value: number; color: string;
 }) {
   return (
-    <div className="glass-card rounded-xl border-white/5 px-4 py-3 flex items-center gap-3">
+    <div className="glass-card rounded-xl border-border px-4 py-3 flex items-center gap-3">
       <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${color}`}>
         <Icon className="w-4 h-4" />
       </div>
@@ -103,7 +104,7 @@ function StatCard({
 // ── Format badge ────────────────────────────────────────────────────────────
 function FormatBadge({ label, color }: { label: string; color: string }) {
   return (
-    <span className={`px-2 py-0.5 rounded-md text-[10px] font-semibold uppercase tracking-wide border border-white/10 bg-white/[0.04] ${color}`}>
+    <span className={`px-2 py-0.5 rounded-md text-[10px] font-semibold uppercase tracking-wide border border-border bg-muted/20 ${color}`}>
       {label}
     </span>
   );
@@ -119,6 +120,10 @@ export default function FileUpload() {
   const [validationError, setValidationError] = useState<string | null>(null);
   const [page, setPage] = useState(0);
   const limit = 50;
+  const [activeTab, setActiveTab] = useState<"files" | "url">("files");
+  const [scrapeUrl, setScrapeUrl] = useState("");
+  const [scrapeMode, setScrapeMode] = useState<"single" | "sitemap">("single");
+  const [scrapeError, setScrapeError] = useState<string | null>(null);
 
   const { data, isLoading, isError } = useQuery<{
     items: DocumentRow[];
@@ -201,6 +206,25 @@ export default function FileUpload() {
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: [API] }); },
   });
 
+  const scrapeMutation = useMutation({
+    mutationFn: async ({ url, mode }: { url: string; mode: "single" | "sitemap" }) => {
+      if (!pid) throw new Error("No project selected.");
+      const res = await fetch(SCRAPE_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify({ project_id: pid, url, mode }),
+      });
+      if (!res.ok) throw new Error(await parseApiError(res));
+      return res.json();
+    },
+    onSuccess: () => {
+      setScrapeError(null);
+      setScrapeUrl("");
+      queryClient.invalidateQueries({ queryKey: [API] });
+    },
+    onError: (e: Error) => setScrapeError(e.message),
+  });
+
   const handleDragOver = (e: React.DragEvent) => { e.preventDefault(); setIsDragging(true); };
   const handleDragLeave = () => setIsDragging(false);
   const handleDrop = (e: React.DragEvent) => {
@@ -235,8 +259,92 @@ export default function FileUpload() {
         </p>
       </div>
 
+      {/* ── Tab toggle ──────────────────────────────────────────────────────── */}
+      <div className="flex gap-1 p-1 bg-muted/50 rounded-xl w-fit border border-border">
+        <button
+          onClick={() => setActiveTab("files")}
+          className={`px-4 py-1.5 rounded-lg text-sm font-medium transition-all ${activeTab === "files" ? "bg-background shadow-sm text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+        >
+          <span className="flex items-center gap-1.5"><UploadCloud className="w-3.5 h-3.5" /> Upload Files</span>
+        </button>
+        <button
+          onClick={() => setActiveTab("url")}
+          className={`px-4 py-1.5 rounded-lg text-sm font-medium transition-all ${activeTab === "url" ? "bg-background shadow-sm text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+        >
+          <span className="flex items-center gap-1.5"><Globe className="w-3.5 h-3.5" /> Import from URL</span>
+        </button>
+      </div>
+
+      {/* ── URL import panel ─────────────────────────────────────────────────── */}
+      {activeTab === "url" && (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="glass-card rounded-2xl border-border p-6 space-y-5"
+        >
+          <div className="flex items-center gap-2 mb-1">
+            <Link2 className="w-4 h-4 text-primary" />
+            <span className="font-semibold text-sm">Import from URL</span>
+          </div>
+          <p className="text-xs text-muted-foreground">Scrape a webpage or an entire sitemap and add it to your knowledge base.</p>
+
+          <div>
+            <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider block mb-2">URL</label>
+            <input
+              type="url"
+              value={scrapeUrl}
+              onChange={(e) => setScrapeUrl(e.target.value)}
+              placeholder="https://example.com/docs"
+              className="w-full bg-background border border-input rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/40 transition placeholder:text-muted-foreground/50"
+            />
+          </div>
+
+          <div>
+            <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider block mb-2">Mode</label>
+            <div className="flex gap-4">
+              {(["single", "sitemap"] as const).map((m) => (
+                <label key={m} className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="scrape-mode"
+                    value={m}
+                    checked={scrapeMode === m}
+                    onChange={() => setScrapeMode(m)}
+                    className="accent-primary"
+                  />
+                  <span className="text-sm">{m === "single" ? "Single Page" : "Crawl Sitemap"}</span>
+                </label>
+              ))}
+            </div>
+            {scrapeMode === "sitemap" && (
+              <p className="text-xs text-muted-foreground/70 mt-2">Will fetch the sitemap XML and import up to 50 pages.</p>
+            )}
+          </div>
+
+          {scrapeError && (
+            <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="text-sm text-destructive flex items-center gap-1.5">
+              <AlertCircle className="w-4 h-4 shrink-0" />{scrapeError}
+            </motion.p>
+          )}
+
+          {scrapeMutation.isSuccess && (
+            <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="text-sm text-emerald-400 flex items-center gap-1.5">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />Import queued — document will appear below shortly.
+            </motion.p>
+          )}
+
+          <Button
+            onClick={() => { setScrapeError(null); scrapeMutation.mutate({ url: scrapeUrl.trim(), mode: scrapeMode }); }}
+            disabled={!scrapeUrl.trim() || scrapeMutation.isPending}
+            className="w-full h-10 rounded-xl"
+          >
+            {scrapeMutation.isPending ? <><Loader2 className="w-4 h-4 animate-spin mr-2" />Importing…</> : <><Globe className="w-4 h-4 mr-2" />Scrape & Import</>}
+          </Button>
+        </motion.div>
+      )}
+
       {/* ── Drop zone ───────────────────────────────────────────────────────── */}
-      <div
+      {activeTab === "files" && <div
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
@@ -245,7 +353,7 @@ export default function FileUpload() {
           flex flex-col items-center justify-center py-14 px-8 text-center select-none
           ${isDragging
             ? "border-primary bg-primary/8 scale-[1.01]"
-            : "border-white/10 bg-white/[0.02] hover:border-primary/40 hover:bg-primary/[0.03]"
+            : "border-border bg-background hover:border-primary/40 hover:bg-primary/[0.03]"
           }`}
       >
         {/* Subtle grid pattern */}
@@ -276,7 +384,7 @@ export default function FileUpload() {
           animate={isDragging ? { scale: 1.15, y: -4 } : { scale: 1, y: 0 }}
           transition={{ type: "spring", stiffness: 300, damping: 20 }}
           className={`relative w-20 h-20 rounded-2xl flex items-center justify-center mb-5 transition-colors duration-300 ${
-            isDragging ? "bg-primary/20" : "bg-white/5"
+            isDragging ? "bg-primary/20" : "bg-muted"
           }`}
         >
           {uploadMutation.isPending ? (
@@ -309,10 +417,14 @@ export default function FileUpload() {
           <FormatBadge label="DOCX" color="text-blue-400" />
           <FormatBadge label="CSV" color="text-emerald-400" />
           <FormatBadge label="TXT" color="text-amber-400" />
+          <FormatBadge label="XLSX" color="text-green-400" />
+          <FormatBadge label="MD" color="text-purple-400" />
+          <FormatBadge label="HTML" color="text-orange-400" />
+          <FormatBadge label="JSON" color="text-cyan-400" />
           <span className="text-xs text-muted-foreground ml-1">· Max 50 MB</span>
         </div>
 
-        <input ref={fileInputRef} type="file" accept=".pdf,.docx,.csv,.txt" multiple className="hidden" onChange={handleSelectFiles} />
+        <input ref={fileInputRef} type="file" accept=".pdf,.docx,.csv,.txt,.xlsx,.md,.html,.htm,.json" multiple className="hidden" onChange={handleSelectFiles} />
 
         <Button
           variant="secondary"
@@ -337,7 +449,7 @@ export default function FileUpload() {
             {validationError ?? String(uploadMutation.error?.message)}
           </motion.p>
         )}
-      </div>
+      </div>}
 
       {/* ── Stats row ───────────────────────────────────────────────────────── */}
       {documents.length > 0 && (
@@ -350,7 +462,7 @@ export default function FileUpload() {
 
       {/* ── Document list ────────────────────────────────────────────────────── */}
       <div className="space-y-3">
-        <div className="flex items-center justify-between border-b border-white/5 pb-4">
+        <div className="flex items-center justify-between border-b border-border pb-4">
           <h3 className="font-medium text-base">
             Trained Documents
             {total > 0 && <span className="ml-2 text-xs text-muted-foreground font-normal">({total})</span>}
@@ -360,11 +472,11 @@ export default function FileUpload() {
         {isLoading && (
           <div className="space-y-3">
             {[1, 2, 3].map((i) => (
-              <div key={i} className="glass-card rounded-xl border-white/5 p-4 flex items-center gap-4 animate-pulse">
-                <div className="w-10 h-10 rounded-lg bg-white/5" />
+              <div key={i} className="glass-card rounded-xl border-border p-4 flex items-center gap-4 animate-pulse">
+                <div className="w-10 h-10 rounded-lg bg-muted" />
                 <div className="flex-1 space-y-2">
-                  <div className="h-3 bg-white/5 rounded w-1/3" />
-                  <div className="h-2 bg-white/5 rounded w-1/5" />
+                  <div className="h-3 bg-muted rounded w-1/3" />
+                  <div className="h-2 bg-muted rounded w-1/5" />
                 </div>
               </div>
             ))}
@@ -402,7 +514,7 @@ export default function FileUpload() {
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, x: -16, height: 0, marginBottom: 0 }}
                 transition={{ delay: i * 0.04, duration: 0.25 }}
-                className={`glass-card rounded-xl border-white/5 p-4 flex items-start gap-4 transition-colors
+                className={`glass-card rounded-xl border-border p-4 flex items-start gap-4 transition-colors
                   ${(isProcessing || isEmbedding) ? "border-amber-500/10 bg-amber-500/[0.02]" : ""}
                   ${isDone ? "hover:border-emerald-500/15" : ""}
                   ${isError ? "border-destructive/10 bg-destructive/[0.02]" : ""}
@@ -484,7 +596,7 @@ export default function FileUpload() {
             animate={{ opacity: 1 }}
             className="flex flex-col items-center justify-center py-16 text-center"
           >
-            <div className="w-16 h-16 rounded-2xl bg-white/[0.03] border border-white/8 flex items-center justify-center mb-4">
+            <div className="w-16 h-16 rounded-2xl bg-muted/20 border border-border flex items-center justify-center mb-4">
               <Database className="w-7 h-7 text-muted-foreground opacity-40" />
             </div>
             <p className="text-muted-foreground text-sm font-medium">No documents yet</p>
@@ -494,7 +606,7 @@ export default function FileUpload() {
 
         {/* Pagination */}
         {totalPages > 1 && (
-          <div className="flex items-center justify-between pt-4 border-t border-white/5">
+          <div className="flex items-center justify-between pt-4 border-t border-border">
             <p className="text-sm text-muted-foreground">
               {page * limit + 1}–{Math.min((page + 1) * limit, total)} of {total}
             </p>

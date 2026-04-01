@@ -127,5 +127,5 @@ async def revoke_key(
         result = await conn.execute(
             "DELETE FROM api_keys WHERE id=$1 AND user_id=$2", key_id, current_user.user_id
         )
-    if result == "DELETE 0":
+    if int(result.split()[-1]) == 0:
         raise HTTPException(404, detail="Key not found")

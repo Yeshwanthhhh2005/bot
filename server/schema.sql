@@ -52,6 +52,16 @@ DO $$ BEGIN
 EXCEPTION WHEN duplicate_column THEN NULL;
 END $$;
 
+-- Phase 6: add full-text search column and GIN index for hybrid search
+DO $$ BEGIN
+    ALTER TABLE chunks ADD COLUMN tsv tsvector
+        GENERATED ALWAYS AS (to_tsvector('english', text)) STORED;
+EXCEPTION WHEN duplicate_column THEN NULL;
+       WHEN feature_not_supported THEN NULL;
+END $$;
+
+CREATE INDEX IF NOT EXISTS idx_chunks_tsv ON chunks USING gin(tsv);
+
 -- Phase 3: allow document status 'embedding' (parsing done, embedding in progress)
 ALTER TABLE documents DROP CONSTRAINT IF EXISTS documents_status_check;
 ALTER TABLE documents ADD CONSTRAINT documents_status_check
@@ -238,5 +248,43 @@ CREATE INDEX IF NOT EXISTS idx_api_keys_key_hash ON api_keys(key_hash);
 -- Phase E: max_similarity tracking on queries
 DO $$ BEGIN
     ALTER TABLE queries ADD COLUMN max_similarity FLOAT;
+EXCEPTION WHEN duplicate_column THEN NULL;
+END $$;
+
+-- Phase 1 Security: embedded_chunks counter for resumable embedding
+DO $$ BEGIN
+    ALTER TABLE documents ADD COLUMN embedded_chunks INT NOT NULL DEFAULT 0;
+EXCEPTION WHEN duplicate_column THEN NULL;
+END $$;
+
+-- Phase 1 Security: reprocess_count to enforce max retry limit
+DO $$ BEGIN
+    ALTER TABLE documents ADD COLUMN reprocess_count INT NOT NULL DEFAULT 0;
+EXCEPTION WHEN duplicate_column THEN NULL;
+END $$;
+
+-- Phase 1 Security: add 'failed' status (permanent failure after max retries)
+ALTER TABLE documents DROP CONSTRAINT IF EXISTS documents_status_check;
+ALTER TABLE documents ADD CONSTRAINT documents_status_check
+    CHECK (status IN ('uploaded', 'processing', 'embedding', 'done', 'error', 'failed'));
+
+-- Phase 4: conversation handoff requests (low-confidence escalation to human)
+CREATE TABLE IF NOT EXISTS handoff_requests (
+    id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    project_id   UUID REFERENCES projects(id) ON DELETE CASCADE,
+    session_id   UUID REFERENCES chat_sessions(id) ON DELETE SET NULL,
+    user_email   TEXT,
+    user_message TEXT,
+    status       TEXT NOT NULL DEFAULT 'pending'
+                 CHECK (status IN ('pending', 'resolved', 'dismissed')),
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_handoff_requests_project_id ON handoff_requests(project_id);
+CREATE INDEX IF NOT EXISTS idx_handoff_requests_status     ON handoff_requests(status);
+
+-- Phase 5: Onboarding tracking — marks when a user has completed the first-time wizard
+DO $$ BEGIN
+    ALTER TABLE users ADD COLUMN onboarding_completed BOOLEAN NOT NULL DEFAULT FALSE;
 EXCEPTION WHEN duplicate_column THEN NULL;
 END $$;

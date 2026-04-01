@@ -4,22 +4,26 @@ POST /api/query and POST /api/chat; returns { answer, sources }; logs to queries
 """
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import time
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, HTTPException
+from fastapi.responses import StreamingResponse
+from openai import AsyncOpenAI
 from pydantic import BaseModel, Field
 
 from pgvector import Vector
 
 from server.auth import TokenData, get_current_user
+from server.cache import embedding_cache, embedding_key
 from server.config import get_settings
 from server.database import get_pool
 from server.embedding import get_embeddings_batch
 from server.routes.widget_public import _build_system_prompt, _LENGTH_TOKENS
+
+async_openai = AsyncOpenAI()
 
 logger = logging.getLogger(__name__)
 
@@ -93,24 +97,20 @@ def _build_messages(context_text: str, question: str, system_prompt: str) -> lis
     ]
 
 
-def _call_gpt4o(messages: list[dict], model: str, max_tokens: int = 800) -> str:
-    """Call OpenAI Chat Completions; return assistant message content."""
-    from openai import OpenAI
-
+async def _call_gpt4o(messages: list[dict], model: str, max_tokens: int = 800) -> str:
+    """Call OpenAI Chat Completions async; return assistant message content."""
     settings = get_settings()
-    api_key = settings.openai_api_key or getattr(settings, "openai_api_key", "")
-    if not api_key:
-        return get_settings().rag_fallback_answer
-    client = OpenAI(api_key=api_key, timeout=get_settings().openai_timeout)
-    resp = client.chat.completions.create(
+    if not settings.openai_api_key:
+        return settings.rag_fallback_answer
+    resp = await async_openai.chat.completions.create(
         model=model,
         messages=messages,
         max_tokens=max_tokens,
         temperature=0.3,
     )
     if not resp.choices:
-        return get_settings().rag_fallback_answer
-    return (resp.choices[0].message.content or "").strip() or get_settings().rag_fallback_answer
+        return settings.rag_fallback_answer
+    return (resp.choices[0].message.content or "").strip() or settings.rag_fallback_answer
 
 
 @router.post("/api/query", response_model=QueryOut)
@@ -212,13 +212,18 @@ async def _query_impl(_request: Request, req: QueryIn, t0: float, request_id: st
     max_tokens = _LENGTH_TOKENS.get(cfg.get("response_length", "medium"), 800)
     system_prompt = _build_system_prompt(system_prompt, bot_name, cfg)
 
-    # 1. Embed the question (same model as chunks); run sync OpenAI call in thread to avoid blocking event loop
-    try:
-        query_vectors = await get_embeddings_batch([req.question.strip()])
-        query_embedding = query_vectors[0] if query_vectors else None
-    except Exception as e:
-        logger.exception("Query embedding failed project_id=%s request_id=%s: %s", project_id, request_id, e)
-        raise HTTPException(503, detail="Embedding service unavailable. Check OPENAI_API_KEY and network.")
+    # 1. Embed the question (cache hit avoids OpenAI call for repeated questions)
+    _eq_key = embedding_key(req.question.strip())
+    query_embedding = embedding_cache.get(_eq_key)
+    if query_embedding is None:
+        try:
+            query_vectors = await get_embeddings_batch([req.question.strip()])
+            query_embedding = query_vectors[0] if query_vectors else None
+            if query_embedding is not None:
+                embedding_cache.set(_eq_key, query_embedding)
+        except Exception as e:
+            logger.exception("Query embedding failed project_id=%s request_id=%s: %s", project_id, request_id, e)
+            raise HTTPException(503, detail="Embedding service unavailable. Check OPENAI_API_KEY and network.")
 
     if not query_embedding:
         elapsed_ms = int((time.monotonic() - t0) * 1000)
@@ -283,9 +288,10 @@ async def _query_impl(_request: Request, req: QueryIn, t0: float, request_id: st
 
     # 5. Call GPT-4o
     base_messages = _build_messages(context_text, req.question, system_prompt)
-    all_messages = history_messages + base_messages if history_messages else base_messages
+    # System must be first; history in the middle; current user question last
+    all_messages = [base_messages[0]] + history_messages + [base_messages[1]] if history_messages else base_messages
     try:
-        answer = await asyncio.to_thread(_call_gpt4o, all_messages, chat_model, max_tokens)
+        answer = await _call_gpt4o(all_messages, chat_model, max_tokens)
     except Exception as e:
         logger.exception("GPT-4o call failed project_id=%s request_id=%s: %s", project_id, request_id, e)
         answer = fallback
@@ -332,3 +338,178 @@ async def _log_query(
             )
     except Exception as e:
         logger.warning("Failed to log query: %s", e)
+
+
+# ── Streaming endpoints ────────────────────────────────────────────────────────
+
+@router.post("/api/query/stream")
+@router.post("/api/chat/stream")
+async def query_stream(
+    _request: Request,
+    req: QueryIn,
+    current_user: TokenData = Depends(get_current_user),
+) -> StreamingResponse:
+    """
+    Streaming SSE version of /api/query.
+    Emits token events then a done event; saves session + logs analytics at the end.
+    """
+    t0 = time.monotonic()
+    try:
+        pool = await get_pool()
+    except RuntimeError:
+        raise HTTPException(503, detail="Database not available")
+
+    if req.project_id:
+        await _verify_project_ownership(pool, req.project_id, current_user.user_id)
+        project_id = req.project_id
+    else:
+        project_id = await _get_user_default_project(pool, current_user.user_id)
+
+    settings = get_settings()
+    if not settings.openai_api_key:
+        raise HTTPException(503, detail="OpenAI API key not set.")
+
+    # Load project config
+    cfg: dict = {}
+    bot_name = "Assistant"
+    fallback = settings.rag_fallback_answer
+    try:
+        async with pool.acquire() as conn:
+            proj_row = await conn.fetchrow(
+                "SELECT chatbot_config, widget_config FROM projects WHERE id = $1", project_id
+            )
+        if proj_row:
+            raw_wc = proj_row.get("widget_config")
+            wc = json.loads(raw_wc) if isinstance(raw_wc, str) else (raw_wc or {})
+            bot_name = (wc.get("bot_name") or "Assistant").strip() or "Assistant"
+            raw_cc = proj_row.get("chatbot_config")
+            cfg = json.loads(raw_cc) if isinstance(raw_cc, str) else (raw_cc or {})
+            if cfg.get("fallback_answer"):
+                fallback = cfg["fallback_answer"]
+    except Exception:
+        pass
+
+    max_tokens = _LENGTH_TOKENS.get(cfg.get("response_length", "medium"), 800)
+    system_prompt = _build_system_prompt(settings.rag_system_prompt, bot_name, cfg)
+
+    # Embed + retrieve (with embedding cache)
+    _eq_key_s = embedding_key(req.question.strip())
+    query_embedding = embedding_cache.get(_eq_key_s)
+    if query_embedding is None:
+        try:
+            query_vectors = await get_embeddings_batch([req.question.strip()])
+            query_embedding = query_vectors[0] if query_vectors else None
+            if query_embedding is not None:
+                embedding_cache.set(_eq_key_s, query_embedding)
+        except Exception:
+            raise HTTPException(503, detail="Embedding service unavailable.")
+
+    if not query_embedding:
+        async def _empty():
+            yield f"data: {json.dumps({'type': 'token', 'content': fallback})}\n\n"
+            yield f"data: {json.dumps({'type': 'done'})}\n\n"
+        return StreamingResponse(_empty(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-cache"})
+
+    chunks, max_sim = await _retrieve_chunks_async(project_id, query_embedding, settings.rag_top_k)
+
+    if not chunks:
+        no_ctx = ("I couldn't find any relevant content in your knowledge base for this question. "
+                  "Try rephrasing, or upload documents that cover this topic.")
+        async def _no_ctx():
+            yield f"data: {json.dumps({'type': 'token', 'content': no_ctx})}\n\n"
+            yield f"data: {json.dumps({'type': 'done'})}\n\n"
+        return StreamingResponse(_no_ctx(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-cache"})
+
+    context_parts = [f"[From {fn}]\n{text}" for text, fn in chunks]
+    context_text = "\n\n".join(context_parts)
+    if len(context_text) > settings.rag_max_context_chars:
+        context_text = context_text[:settings.rag_max_context_chars] + "\n\n[Context truncated.]"
+    sources = list(dict.fromkeys(fn for _, fn in chunks))
+
+    # Session + history
+    session_id = req.session_id
+    history_messages: list[dict] = []
+    if session_id:
+        try:
+            async with pool.acquire() as conn:
+                hist = await conn.fetch(
+                    "SELECT role, content FROM messages WHERE session_id = $1 ORDER BY created_at DESC LIMIT 10",
+                    session_id,
+                )
+            for r in reversed(hist):
+                history_messages.append({"role": r["role"] if r["role"] == "user" else "assistant", "content": r["content"]})
+        except Exception:
+            pass
+
+    if not session_id:
+        try:
+            async with pool.acquire() as conn:
+                s_row = await conn.fetchrow(
+                    "INSERT INTO chat_sessions (project_id, source) VALUES ($1, 'dashboard') RETURNING id",
+                    project_id,
+                )
+            session_id = s_row["id"]
+        except Exception:
+            pass
+
+    base_msgs = _build_messages(context_text, req.question, system_prompt)
+    all_messages = [base_msgs[0]] + history_messages + [base_msgs[1]] if history_messages else base_msgs
+
+    async def _gen():
+        full_answer = ""
+        src_json = json.dumps(sources)
+
+        try:
+            stream_resp = await async_openai.chat.completions.create(
+                model=settings.chat_model,
+                messages=all_messages,
+                max_tokens=max_tokens,
+                temperature=0.3,
+                stream=True,
+            )
+            async for chunk in stream_resp:
+                if chunk.choices and chunk.choices[0].delta and chunk.choices[0].delta.content:
+                    token = chunk.choices[0].delta.content
+                    full_answer += token
+                    yield f"data: {json.dumps({'type': 'token', 'content': token})}\n\n"
+        except Exception:
+            logger.exception("query_stream: GPT error project_id=%s", project_id)
+            yield f"data: {json.dumps({'type': 'error', 'content': 'Something went wrong.'})}\n\n"
+            return
+
+        if not full_answer:
+            full_answer = fallback
+            yield f"data: {json.dumps({'type': 'token', 'content': fallback})}\n\n"
+
+        elapsed_ms = int((time.monotonic() - t0) * 1000)
+
+        # Store session messages
+        if session_id:
+            try:
+                async with pool.acquire() as conn:
+                    await conn.execute(
+                        "INSERT INTO messages (session_id, role, content) VALUES ($1, 'user', $2)",
+                        session_id, req.question,
+                    )
+                    await conn.execute(
+                        "INSERT INTO messages (session_id, role, content, sources, response_time_ms)"
+                        " VALUES ($1, 'assistant', $2, $3::jsonb, $4)",
+                        session_id, full_answer, src_json, elapsed_ms,
+                    )
+                    await conn.execute(
+                        "UPDATE chat_sessions SET updated_at = now() WHERE id = $1", session_id
+                    )
+            except Exception as e:
+                logger.warning("query_stream: failed to store messages: %s", e)
+
+        yield f"data: {json.dumps({'type': 'done', 'session_id': str(session_id) if session_id else None, 'sources': sources})}\n\n"
+
+        await _log_query(pool, project_id, req.question, full_answer, sources, elapsed_ms, session_id, max_sim)
+
+    return StreamingResponse(
+        _gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )

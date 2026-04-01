@@ -67,8 +67,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         bucket = self._minute_bucket()
         self._clean_old()
         key = (ip, bucket)
-        self._counts[key] += 1
-        if self._counts[key] > self.rpm:
+        if self._counts[key] >= self.rpm:
             return JSONResponse(
                 status_code=429,
                 content={
@@ -77,4 +76,5 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                 },
                 headers={"Retry-After": "60"},
             )
+        self._counts[key] += 1
         return await call_next(request)

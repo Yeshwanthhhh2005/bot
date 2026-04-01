@@ -224,11 +224,11 @@ function LanguageModal({
         initial={{ opacity: 0, scale: 0.96, y: 8 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         transition={{ duration: 0.15 }}
-        className="bg-card border border-white/10 rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden flex flex-col"
+        className="bg-card border border-border rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden flex flex-col"
         style={{ maxHeight: "85vh" }}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-white/5 flex-shrink-0">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-border flex-shrink-0">
           <div className="flex items-center gap-2">
             <Globe className="w-4 h-4 text-primary" />
             <h3 className="font-semibold text-sm">Select Language</h3>
@@ -236,7 +236,7 @@ function LanguageModal({
           </div>
           <button
             onClick={onClose}
-            className="w-7 h-7 rounded-lg hover:bg-white/10 flex items-center justify-center transition-colors"
+            className="w-7 h-7 rounded-lg hover:bg-muted flex items-center justify-center transition-colors"
           >
             <X size={15} />
           </button>
@@ -258,7 +258,7 @@ function LanguageModal({
                     className={`relative py-2.5 px-3 rounded-xl border text-sm font-medium transition-all text-left ${
                       isActive
                         ? "border-primary bg-primary/10 text-primary"
-                        : "border-white/10 bg-white/[0.02] text-muted-foreground hover:border-white/20 hover:bg-white/5"
+                        : "border-border bg-background text-muted-foreground hover:border-border hover:bg-muted/50"
                     }`}
                   >
                     {r}
@@ -288,7 +288,7 @@ function LanguageModal({
                       className={`relative flex items-center justify-between gap-2 py-2.5 px-3 rounded-xl border text-sm font-medium transition-all text-left ${
                         active
                           ? "border-primary bg-primary/10 text-primary"
-                          : "border-white/10 bg-white/[0.02] text-muted-foreground hover:border-white/20 hover:bg-white/5"
+                          : "border-border bg-background text-muted-foreground hover:border-border hover:bg-muted/50"
                       }`}
                     >
                       <span className="truncate">{label}</span>
@@ -312,7 +312,7 @@ function LanguageModal({
         </div>
 
         {/* Footer — selected language */}
-        <div className="px-5 py-3.5 border-t border-white/5 bg-white/[0.015] flex-shrink-0">
+        <div className="px-5 py-3.5 border-t border-border bg-muted/40 flex-shrink-0">
           <p className="text-sm text-muted-foreground">
             Selected language:{" "}
             <span className="text-foreground font-semibold">
@@ -350,7 +350,7 @@ function ToggleRow({
   return (
     <div
       className={`flex items-start justify-between gap-4 p-4 rounded-xl border transition-colors cursor-pointer ${
-        value ? "border-primary/40 bg-primary/5" : "border-white/8 bg-white/[0.02] hover:bg-white/[0.04]"
+        value ? "border-primary/40 bg-primary/5" : "border-border bg-background hover:bg-muted/50"
       }`}
       onClick={() => onChange(!value)}
     >
@@ -360,7 +360,7 @@ function ToggleRow({
       </div>
       <div
         className={`relative flex-shrink-0 w-11 h-6 rounded-full transition-colors mt-0.5 ${
-          value ? "bg-primary" : "bg-white/15"
+          value ? "bg-primary" : "bg-muted"
         }`}
       >
         <div
@@ -380,8 +380,8 @@ function SectionCard({
   title: string; desc?: string; children: React.ReactNode;
 }) {
   return (
-    <div className="glass-card rounded-2xl border-white/5 overflow-hidden">
-      <div className="px-6 py-4 border-b border-white/5 bg-white/[0.02]">
+    <div className="glass-card rounded-2xl border-border overflow-hidden">
+      <div className="px-6 py-4 border-b border-border bg-muted/40">
         <h3 className="font-medium">{title}</h3>
         {desc && <p className="text-xs text-muted-foreground mt-0.5">{desc}</p>}
       </div>
@@ -523,7 +523,7 @@ export default function Behavior() {
             <input
               value={config.welcome_message}
               onChange={(e) => set("welcome_message", e.target.value)}
-              className="w-full bg-black/40 border border-white/10 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary/50"
+              className="w-full bg-background border border-input rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary/50"
               placeholder="Hi! How can I help you today?"
             />
           </div>
@@ -536,7 +536,7 @@ export default function Behavior() {
               value={config.greeting}
               onChange={(e) => set("greeting", e.target.value)}
               rows={2}
-              className="w-full bg-black/40 border border-white/10 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary/50 resize-none"
+              className="w-full bg-background border border-input rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary/50 resize-none"
               placeholder="Hi! How can I help you today?"
             />
           </div>
@@ -549,7 +549,7 @@ export default function Behavior() {
               value={config.fallback_answer}
               onChange={(e) => set("fallback_answer", e.target.value)}
               rows={3}
-              className="w-full bg-black/40 border border-white/10 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary/50 resize-none"
+              className="w-full bg-background border border-input rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary/50 resize-none"
               placeholder={DEFAULT_FALLBACK}
             />
           </div>
@@ -572,7 +572,7 @@ export default function Behavior() {
                 className={`relative flex flex-col items-center gap-2.5 p-4 rounded-xl border transition-all text-center ${
                   active
                     ? "border-primary bg-primary/10 text-primary"
-                    : "border-white/10 bg-white/[0.02] text-muted-foreground hover:border-white/20 hover:bg-white/5"
+                    : "border-border bg-background text-muted-foreground hover:border-border hover:bg-muted/50"
                 }`}
               >
                 <Icon className={`w-6 h-6 ${active ? "text-primary" : "opacity-60"}`} />
@@ -614,7 +614,7 @@ export default function Behavior() {
                     className={`relative flex flex-col items-center gap-2 p-4 rounded-xl border transition-all text-center ${
                       active
                         ? "border-primary bg-primary/10"
-                        : "border-white/10 bg-white/[0.02] hover:border-white/20 hover:bg-white/5"
+                        : "border-border bg-background hover:border-border hover:bg-muted/50"
                     }`}
                   >
                     <Icon className={`w-5 h-5 ${active ? "text-primary" : "text-muted-foreground opacity-60"}`} />
@@ -669,7 +669,7 @@ export default function Behavior() {
                   className={`relative flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl border text-sm font-medium transition-all ${
                     active
                       ? "border-primary bg-primary/10 text-primary"
-                      : "border-white/10 bg-white/[0.02] text-muted-foreground hover:border-white/20 hover:bg-white/5"
+                      : "border-border bg-background text-muted-foreground hover:border-border hover:bg-muted/50"
                   }`}
                 >
                   <span className="truncate">{label}</span>
@@ -687,7 +687,7 @@ export default function Behavior() {
           <button
             type="button"
             onClick={() => setShowLangModal(true)}
-            className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground border border-white/10 rounded-lg px-3 py-2 transition-all hover:bg-white/5 hover:border-white/20"
+            className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground border border-border rounded-lg px-3 py-2 transition-all hover:bg-muted/50"
           >
             <Globe size={13} />
             More languages
@@ -716,7 +716,7 @@ export default function Behavior() {
             value={config.topics_to_avoid}
             onChange={(e) => set("topics_to_avoid", e.target.value)}
             rows={3}
-            className="w-full bg-black/40 border border-white/10 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary/50 resize-none"
+            className="w-full bg-background border border-input rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary/50 resize-none"
             placeholder="e.g. politics, religion, competitor products, pricing discounts"
           />
         </div>
@@ -735,7 +735,7 @@ export default function Behavior() {
             value={config.custom_instructions}
             onChange={(e) => set("custom_instructions", e.target.value)}
             rows={5}
-            className="w-full bg-black/40 border border-white/10 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary/50 resize-none font-mono"
+            className="w-full bg-background border border-input rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary/50 resize-none font-mono"
             placeholder={"e.g. Always end responses with a follow-up question.\nNever mention pricing unless explicitly asked.\nRefer to the user as 'valued customer'."}
           />
           <p className="text-[11px] text-muted-foreground">

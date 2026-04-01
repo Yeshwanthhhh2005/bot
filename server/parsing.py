@@ -1,28 +1,24 @@
 """
-Extract plain text from uploaded documents (Phase 2).
-Supports PDF, DOCX, CSV, and TXT.
+Extract plain text from uploaded documents.
+Supports PDF, DOCX, CSV, TXT, XLSX, Markdown, HTML, and JSON.
 """
 from __future__ import annotations
 
 import csv
-import io
+import json as _json
+import re
 from pathlib import Path
 
 
 def _clean_text(text: str) -> str:
     """Normalize whitespace and strip zero-width / control characters."""
     import unicodedata
-    # Remove zero-width and control chars (except newlines/tabs)
     text = "".join(
         ch for ch in text
         if unicodedata.category(ch) not in ("Cc", "Cf") or ch in "\n\t\r"
     )
-    # Normalize line endings
     text = text.replace("\r\n", "\n").replace("\r", "\n")
-    # Collapse runs of blank lines to max 2
-    import re
     text = re.sub(r"\n{3,}", "\n\n", text)
-    # Collapse excessive spaces/tabs on a single line
     text = re.sub(r"[ \t]{2,}", " ", text)
     return text.strip()
 
@@ -30,21 +26,18 @@ def _clean_text(text: str) -> str:
 def parse_pdf(path: Path) -> str:
     """Extract text from a PDF using PyMuPDF, sorted by reading order."""
     import fitz  # PyMuPDF
-    import re
 
     doc = fitz.open(path)
     try:
         pages: list[str] = []
         for page in doc:
-            # Sort blocks top-to-bottom, left-to-right for correct reading order
             blocks = page.get_text("blocks")
-            blocks.sort(key=lambda b: (round(b[1] / 20), b[0]))  # (row-band, x)
+            blocks.sort(key=lambda b: (round(b[1] / 20), b[0]))
             lines = []
             for b in blocks:
                 line = b[4].strip()
                 if not line:
                     continue
-                # Skip very short lines likely to be page numbers or artefacts
                 if len(line) <= 3 and re.fullmatch(r"[\d\W]+", line):
                     continue
                 lines.append(line)
@@ -81,11 +74,8 @@ def parse_csv(path: Path) -> str:
     if not rows:
         return ""
     headers = [h.strip() for h in rows[0]]
-    lines: list[str] = []
-    # Include header row itself
-    lines.append(", ".join(headers))
+    lines: list[str] = [", ".join(headers)]
     for row in rows[1:]:
-        # Format as "Key: value" pairs so the LLM understands the structure
         pairs = [f"{h}: {v.strip()}" for h, v in zip(headers, row) if v.strip()]
         if pairs:
             lines.append(", ".join(pairs))
@@ -97,6 +87,91 @@ def parse_txt(path: Path) -> str:
     return _clean_text(path.read_text(encoding="utf-8", errors="replace"))
 
 
+def parse_xlsx(path: Path) -> str:
+    """
+    Extract text from an Excel workbook.
+    Each sheet is prefixed with its name; rows formatted as 'Header: value | ...'
+    """
+    import openpyxl
+
+    wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
+    parts: list[str] = []
+    for sheet_name in wb.sheetnames:
+        ws = wb[sheet_name]
+        rows = list(ws.iter_rows(values_only=True))
+        if not rows:
+            continue
+        headers = [str(c).strip() if c is not None else "" for c in rows[0]]
+        if not any(headers):
+            continue
+        parts.append(f"[Sheet: {sheet_name}]")
+        parts.append(", ".join(h for h in headers if h))
+        for row in rows[1:]:
+            pairs = [
+                f"{h}: {str(v).strip()}"
+                for h, v in zip(headers, row)
+                if h and v is not None and str(v).strip()
+            ]
+            if pairs:
+                parts.append(" | ".join(pairs))
+    wb.close()
+    return _clean_text("\n".join(parts))
+
+
+def parse_md(path: Path) -> str:
+    """
+    Read a Markdown file as plain text.
+    Strips YAML/TOML frontmatter (--- or +++ delimited blocks at file start).
+    """
+    text = path.read_text(encoding="utf-8", errors="replace")
+    # Strip frontmatter: --- ... --- or +++ ... +++ at the very start
+    text = re.sub(r"^(?:---|\+\+\+)\s*\n.*?\n(?:---|\+\+\+)\s*\n", "", text, flags=re.DOTALL)
+    return _clean_text(text)
+
+
+def parse_html(path: Path) -> str:
+    """
+    Extract readable text from an HTML file using BeautifulSoup.
+    Strips nav, footer, header, aside, script, style, and noscript tags.
+    """
+    from bs4 import BeautifulSoup
+
+    html = path.read_text(encoding="utf-8", errors="replace")
+    soup = BeautifulSoup(html, "lxml")
+    for tag in soup(["script", "style", "noscript", "nav", "footer", "header", "aside"]):
+        tag.decompose()
+    text = soup.get_text(separator="\n")
+    return _clean_text(text)
+
+
+def _flatten_json(obj, prefix: str = "") -> list[str]:
+    """Recursively flatten a JSON object into 'key.sub: value' lines."""
+    lines: list[str] = []
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            key = f"{prefix}.{k}" if prefix else k
+            lines.extend(_flatten_json(v, key))
+    elif isinstance(obj, list):
+        for i, v in enumerate(obj):
+            lines.extend(_flatten_json(v, f"{prefix}[{i}]"))
+    else:
+        val = str(obj).strip()
+        if val and val.lower() != "none" and val.lower() != "null":
+            lines.append(f"{prefix}: {val}")
+    return lines
+
+
+def parse_json(path: Path) -> str:
+    """Flatten a JSON file into readable key: value lines."""
+    text = path.read_text(encoding="utf-8", errors="replace")
+    try:
+        data = _json.loads(text)
+    except _json.JSONDecodeError as e:
+        raise ValueError(f"Invalid JSON: {e}") from e
+    lines = _flatten_json(data)
+    return _clean_text("\n".join(lines))
+
+
 def parse_document(path: Path, suffix: str) -> str:
     """
     Parse a document by extension. Returns plain text (may be empty).
@@ -105,12 +180,18 @@ def parse_document(path: Path, suffix: str) -> str:
     if not path.exists() or not path.is_file():
         raise ValueError("File not found or not a file")
     suffix = suffix.lower()
-    if suffix == ".pdf":
-        return parse_pdf(path)
-    if suffix == ".docx":
-        return parse_docx(path)
-    if suffix == ".csv":
-        return parse_csv(path)
-    if suffix == ".txt":
-        return parse_txt(path)
-    raise ValueError(f"Unsupported file type: {suffix}")
+    parsers = {
+        ".pdf":  parse_pdf,
+        ".docx": parse_docx,
+        ".csv":  parse_csv,
+        ".txt":  parse_txt,
+        ".xlsx": parse_xlsx,
+        ".md":   parse_md,
+        ".html": parse_html,
+        ".htm":  parse_html,
+        ".json": parse_json,
+    }
+    parser = parsers.get(suffix)
+    if parser is None:
+        raise ValueError(f"Unsupported file type: {suffix}")
+    return parser(path)
