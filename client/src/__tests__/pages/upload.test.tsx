@@ -3,7 +3,7 @@
  */
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
@@ -13,6 +13,8 @@ import Upload from "@/pages/dashboard/upload";
 import { mockSupabaseAuth, mockSession } from "../setup";
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
+
+const FAKE_PROJECT_ID = "00000000-0000-0000-0000-000000000001";
 
 function makeQueryClient() {
   return new QueryClient({
@@ -64,9 +66,45 @@ const FAKE_DOCS = [
   },
 ];
 
+/**
+ * URL-based fetch mock so auth/me and documents calls get the right responses.
+ * Accepts an optional docs override for specific tests.
+ */
+function mockFetchForUpload(docs: typeof FAKE_DOCS | [] = []) {
+  (global.fetch as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
+    const u = typeof url === "string" ? url : String(url);
+
+    if (u.includes("/api/auth/me")) {
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: async () => ({ default_project_id: FAKE_PROJECT_ID }),
+        text: async () => JSON.stringify({ default_project_id: FAKE_PROJECT_ID }),
+      } as Response);
+    }
+
+    if (u.includes("/api/documents")) {
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: async () => ({ items: docs, total: docs.length, limit: 50, offset: 0 }),
+        text: async () => JSON.stringify({ items: docs, total: docs.length }),
+      } as Response);
+    }
+
+    return Promise.resolve({
+      ok: true,
+      status: 200,
+      json: async () => ({}),
+      text: async () => "{}",
+    } as Response);
+  });
+}
+
 describe("Upload page", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
 
     // Simulate a logged-in user
     mockSupabaseAuth.getSession.mockResolvedValue({
@@ -75,32 +113,22 @@ describe("Upload page", () => {
     });
 
     // Default: empty document list
-    (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: async () => ({ items: [], total: 0, limit: 50, offset: 0 }),
-      text: async () => JSON.stringify({ items: [], total: 0 }),
-    } as unknown as Response);
+    mockFetchForUpload([]);
   });
 
   it("renders the upload area / drop-zone", async () => {
     renderUpload();
-    // The upload section should include some upload-related text
     await waitFor(() => {
       expect(
-        screen.queryByText(/upload/i) || screen.queryByText(/drag/i) || screen.queryByText(/drop/i)
-      ).toBeTruthy();
+        screen.queryAllByText(/upload/i).length > 0 ||
+        screen.queryAllByText(/drag/i).length > 0 ||
+        screen.queryAllByText(/drop/i).length > 0
+      ).toBe(true);
     });
   });
 
   it("shows the list of documents after a successful fetch", async () => {
-    (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
-      ok: true,
-      status: 200,
-      json: async () => ({ items: FAKE_DOCS, total: FAKE_DOCS.length, limit: 50, offset: 0 }),
-      text: async () => JSON.stringify({ items: FAKE_DOCS, total: FAKE_DOCS.length }),
-    } as unknown as Response);
-
+    mockFetchForUpload(FAKE_DOCS);
     renderUpload();
 
     await waitFor(() => {
@@ -111,13 +139,7 @@ describe("Upload page", () => {
   });
 
   it("displays 'done' status badge for a completed document", async () => {
-    (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
-      ok: true,
-      status: 200,
-      json: async () => ({ items: [FAKE_DOCS[0]], total: 1, limit: 50, offset: 0 }),
-      text: async () => JSON.stringify({ items: [FAKE_DOCS[0]], total: 1 }),
-    } as unknown as Response);
-
+    mockFetchForUpload([FAKE_DOCS[0]]);
     renderUpload();
 
     await waitFor(() => {
@@ -125,18 +147,11 @@ describe("Upload page", () => {
     });
 
     // The status 'done' should be reflected somewhere (badge, icon, or text)
-    const row = screen.getByText("report.pdf").closest("div, li, tr") ?? document.body;
-    expect(within(row).queryByText(/done|ready|complete/i) ?? screen.queryByText(/done|ready|complete/i)).toBeTruthy();
+    expect(screen.queryAllByText(/done|ready|complete/i).length).toBeGreaterThan(0);
   });
 
   it("shows an error indicator for a document in error state", async () => {
-    (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
-      ok: true,
-      status: 200,
-      json: async () => ({ items: [FAKE_DOCS[2]], total: 1, limit: 50, offset: 0 }),
-      text: async () => JSON.stringify({ items: [FAKE_DOCS[2]], total: 1 }),
-    } as unknown as Response);
-
+    mockFetchForUpload([FAKE_DOCS[2]]);
     renderUpload();
 
     await waitFor(() => {
@@ -153,21 +168,49 @@ describe("Upload page", () => {
 
   it("rejects a file with an unsupported extension before uploading", async () => {
     renderUpload();
-    await waitFor(() => screen.queryByText(/upload/i));
+    // Wait for the page to be ready
+    await waitFor(() => screen.getByText(/knowledge base/i));
 
     const input = document.querySelector('input[type="file"]') as HTMLInputElement;
     if (!input) return; // skip if file input is not directly in DOM
 
-    const user = userEvent.setup();
+    // The file input is hidden (display: none), so use fireEvent to bypass visibility checks
     const badFile = new File(["bad content"], "virus.exe", { type: "application/octet-stream" });
-    await user.upload(input, badFile);
+    Object.defineProperty(input, "files", {
+      value: [badFile],
+      writable: false,
+      configurable: true,
+    });
+    fireEvent.change(input);
 
     await waitFor(() => {
       expect(
         screen.queryByText(/unsupported/i) ||
-        screen.queryByText(/not allowed/i) ||
-        screen.queryByText(/\.exe/i)
+        screen.queryByText(/not allowed/i)
       ).toBeTruthy();
     });
+  });
+
+  it("shows Knowledge Base heading and page renders without errors", async () => {
+    renderUpload();
+    await waitFor(() => {
+      expect(screen.getByText(/knowledge base/i)).toBeInTheDocument();
+    });
+  });
+
+  it("shows embedding progress indicator for a document in embedding state", async () => {
+    mockFetchForUpload([FAKE_DOCS[1]]);
+    renderUpload();
+
+    await waitFor(() => {
+      expect(screen.getByText("notes.txt")).toBeInTheDocument();
+    });
+
+    // The embedding status should be visible somewhere
+    expect(
+      screen.queryByText(/embedding/i) ||
+      screen.queryByText(/processing/i) ||
+      screen.queryByText(/1.*3|1 of 3/i)
+    ).toBeTruthy();
   });
 });

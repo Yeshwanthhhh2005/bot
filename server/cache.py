@@ -1,13 +1,19 @@
 """
-Phase 6: In-memory TTL cache for widget config, embeddings, and query results.
-No Redis required — pure Python, thread-safe for asyncio (single-threaded event loop).
+Cache: in-memory TTLCache (default) with optional async Redis backend.
+Set REDIS_URL to enable Redis (e.g. redis://localhost:6379/0).
+Falls back to in-memory TTLCache when Redis is unavailable or not configured.
 """
 from __future__ import annotations
 
 import hashlib
+import json
+import logging
+import os
 import time
 from collections import OrderedDict
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 
 class TTLCache:
@@ -47,22 +53,135 @@ class TTLCache:
         self._cache.clear()
 
 
+# ── Redis singleton ────────────────────────────────────────────────────────────
+
+_redis_client: Any = None
+_redis_checked: bool = False
+
+
+def _get_redis_client() -> Any:
+    """Return a redis.asyncio.Redis client or None if Redis is not configured."""
+    global _redis_client, _redis_checked
+    if _redis_checked:
+        return _redis_client
+    _redis_checked = True
+    url = os.environ.get("REDIS_URL", "")
+    if not url:
+        return None
+    try:
+        import redis.asyncio as aioredis  # type: ignore[import]
+        _redis_client = aioredis.from_url(url, decode_responses=False)
+        logger.info("Redis cache enabled: %s", url)
+    except Exception as exc:  # pragma: no cover
+        logger.warning("Redis unavailable, using in-memory cache: %s", exc)
+        _redis_client = None
+    return _redis_client
+
+
+# ── RedisCache ────────────────────────────────────────────────────────────────
+
+class RedisCache:
+    """
+    Cache backed by Redis (when REDIS_URL is set) with in-memory TTLCache fallback.
+
+    Sync methods (get/set/delete/delete_prefix) always use the in-memory fallback —
+    safe to call from non-async code.
+
+    Async methods (aget/aset/adelete/adelete_prefix) prefer Redis; on error or when
+    Redis is not configured they transparently fall back to in-memory.
+    """
+
+    def __init__(self, prefix: str, ttl: float, maxsize: int = 256) -> None:
+        self._prefix = prefix
+        self._ttl = int(ttl)
+        self._fallback = TTLCache(maxsize=maxsize, ttl=int(ttl))
+
+    # ── Key helpers ───────────────────────────────────────────────────────────
+
+    def _rkey(self, key: str) -> str:
+        return f"botgpt:{self._prefix}:{key}"
+
+    # ── Sync interface (in-memory only) ───────────────────────────────────────
+
+    def get(self, key: str) -> Any | None:
+        return self._fallback.get(key)
+
+    def set(self, key: str, value: Any) -> None:
+        self._fallback.set(key, value)
+
+    def delete(self, key: str) -> None:
+        self._fallback.delete(key)
+
+    def delete_prefix(self, prefix: str) -> None:
+        self._fallback.delete_prefix(prefix)
+
+    # ── Async interface (Redis + in-memory) ───────────────────────────────────
+
+    async def aget(self, key: str) -> Any | None:
+        r = _get_redis_client()
+        if r is not None:
+            try:
+                raw = await r.get(self._rkey(key))
+                if raw is not None:
+                    return json.loads(raw)
+                return None
+            except Exception as exc:
+                logger.debug("Redis aget error, falling back to memory: %s", exc)
+        return self._fallback.get(key)
+
+    async def aset(self, key: str, value: Any) -> None:
+        self._fallback.set(key, value)
+        r = _get_redis_client()
+        if r is not None:
+            try:
+                await r.set(self._rkey(key), json.dumps(value), ex=self._ttl)
+            except Exception as exc:
+                logger.debug("Redis aset error: %s", exc)
+
+    async def adelete(self, key: str) -> None:
+        self._fallback.delete(key)
+        r = _get_redis_client()
+        if r is not None:
+            try:
+                await r.delete(self._rkey(key))
+            except Exception as exc:
+                logger.debug("Redis adelete error: %s", exc)
+
+    async def adelete_prefix(self, prefix: str) -> None:
+        self._fallback.delete_prefix(prefix)
+        r = _get_redis_client()
+        if r is not None:
+            try:
+                pattern = self._rkey(prefix) + "*"
+                async for rkey in r.scan_iter(match=pattern):
+                    await r.delete(rkey)
+            except Exception as exc:
+                logger.debug("Redis adelete_prefix error: %s", exc)
+
+
+def _make_cache(prefix: str, ttl: float, maxsize: int = 256) -> RedisCache:
+    """Return a RedisCache instance (falls back to in-memory when Redis unavailable)."""
+    return RedisCache(prefix=prefix, ttl=ttl, maxsize=maxsize)
+
+
 # ── Cache instances ────────────────────────────────────────────────────────────
 
 # Widget appearance config: keyed by project_id string. TTL 5 min.
-widget_config_cache = TTLCache(maxsize=500, ttl=300)
+widget_config_cache = _make_cache("widget", ttl=300, maxsize=500)
 
 # Embedding vectors: keyed by hash of question text. TTL 1 hour.
-embedding_cache = TTLCache(maxsize=2000, ttl=3600)
+embedding_cache = _make_cache("emb", ttl=3600, maxsize=2000)
 
 # Full RAG query responses: keyed by hash of (project_id + question). TTL 10 min.
-query_cache = TTLCache(maxsize=1000, ttl=600)
+query_cache = _make_cache("query", ttl=600, maxsize=1000)
 
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
 
 def embedding_key(text: str) -> str:
-    return "emb:" + hashlib.sha256(text.encode()).hexdigest()
+    # Normalize: lowercase + collapse whitespace so "What is X?" and "what is x?" share a cache entry
+    normalized = " ".join(text.lower().split())
+    return "emb:" + hashlib.sha256(normalized.encode()).hexdigest()
 
 
 def query_cache_key(project_id: str, question: str) -> str:

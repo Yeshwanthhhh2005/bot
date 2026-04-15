@@ -118,25 +118,42 @@ async def list_sessions(
     if not proj:
         raise HTTPException(404, detail="Project not found")
 
-    date_clause = f"AND s.updated_at >= now() - interval '{int(days)} days'" if days > 0 else ""
-
     async with pool.acquire() as conn:
-        total_row = await conn.fetchrow(
-            f"SELECT count(*) AS n FROM chat_sessions s WHERE s.project_id = $1 {date_clause}", project_id
-        )
-        total = int(total_row["n"]) if total_row else 0
-        rows = await conn.fetch(
-            f"""SELECT s.*,
-                  count(m.id) AS message_count,
-                  (SELECT content FROM messages WHERE session_id = s.id ORDER BY created_at DESC LIMIT 1) AS last_message
-               FROM chat_sessions s
-               LEFT JOIN messages m ON m.session_id = s.id
-               WHERE s.project_id = $1 {date_clause}
-               GROUP BY s.id
-               ORDER BY s.updated_at DESC
-               LIMIT $2 OFFSET $3""",
-            project_id, limit, offset,
-        )
+        if days > 0:
+            total_row = await conn.fetchrow(
+                "SELECT count(*) AS n FROM chat_sessions s WHERE s.project_id = $1 AND s.updated_at >= now() - $2 * interval '1 day'",
+                project_id, days,
+            )
+            total = int(total_row["n"]) if total_row else 0
+            rows = await conn.fetch(
+                """SELECT s.*,
+                      count(m.id) AS message_count,
+                      (SELECT content FROM messages WHERE session_id = s.id ORDER BY created_at DESC LIMIT 1) AS last_message
+                   FROM chat_sessions s
+                   LEFT JOIN messages m ON m.session_id = s.id
+                   WHERE s.project_id = $1 AND s.updated_at >= now() - $4 * interval '1 day'
+                   GROUP BY s.id
+                   ORDER BY s.updated_at DESC
+                   LIMIT $2 OFFSET $3""",
+                project_id, limit, offset, days,
+            )
+        else:
+            total_row = await conn.fetchrow(
+                "SELECT count(*) AS n FROM chat_sessions s WHERE s.project_id = $1", project_id
+            )
+            total = int(total_row["n"]) if total_row else 0
+            rows = await conn.fetch(
+                """SELECT s.*,
+                      count(m.id) AS message_count,
+                      (SELECT content FROM messages WHERE session_id = s.id ORDER BY created_at DESC LIMIT 1) AS last_message
+                   FROM chat_sessions s
+                   LEFT JOIN messages m ON m.session_id = s.id
+                   WHERE s.project_id = $1
+                   GROUP BY s.id
+                   ORDER BY s.updated_at DESC
+                   LIMIT $2 OFFSET $3""",
+                project_id, limit, offset,
+            )
     items = []
     for r in rows:
         meta = r["metadata"]

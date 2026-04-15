@@ -3,9 +3,18 @@ import { motion, AnimatePresence } from "framer-motion";
 import {
   UploadCloud, FileText, CheckCircle2, Trash2, AlertCircle,
   Loader2, RefreshCcw, Database, Sparkles, FileCheck, Globe, Link2,
+  RefreshCw, Clock, Eye,
 } from "lucide-react";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { useAuth } from "@/hooks/useAuth";
 
 const API = "/api/documents";
@@ -28,6 +37,7 @@ function validateFiles(files: File[]): string | null {
 }
 
 type DocStatus = "uploaded" | "processing" | "embedding" | "done" | "error";
+type SyncStatus = "none" | "scheduled" | "syncing" | "synced" | "failed";
 
 interface DocumentRow {
   id: string;
@@ -38,6 +48,32 @@ interface DocumentRow {
   chunks_total?: number;
   chunks_embedded?: number;
   error_message?: string | null;
+  source_url?: string | null;
+  sync_interval_hours?: number | null;
+  last_synced_at?: string | null;
+  next_sync_at?: string | null;
+  sync_status?: SyncStatus;
+}
+
+const SYNC_INTERVAL_OPTIONS: { label: string; value: number | null }[] = [
+  { label: "No auto-sync", value: null },
+  { label: "Every 6 hours",  value: 6   },
+  { label: "Every 12 hours", value: 12  },
+  { label: "Every 24 hours", value: 24  },
+  { label: "Every 2 days",   value: 48  },
+  { label: "Every 3 days",   value: 72  },
+  { label: "Weekly",         value: 168 },
+];
+
+function formatNextSync(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  const diff = d.getTime() - Date.now();
+  if (diff < 0) return "Due now";
+  const h = Math.floor(diff / 3600000);
+  const m = Math.floor((diff % 3600000) / 60000);
+  if (h > 0) return `in ${h}h ${m}m`;
+  return `in ${m}m`;
 }
 
 function formatSize(bytes: number | null | undefined): string {
@@ -56,6 +92,191 @@ function fileTypeStyle(name: string) {
     case "txt":  return { color: "text-amber-400",  bg: "bg-amber-500/10",  label: "TXT"  };
     default:     return { color: "text-muted-foreground", bg: "bg-muted", label: (ext?.toUpperCase() ?? "FILE") };
   }
+}
+
+// ── Preview types ────────────────────────────────────────────────────────────
+interface ChunkPreview {
+  chunk_index: number;
+  text: string;
+  has_embedding: boolean;
+}
+
+interface ParsingInfo {
+  format: string;
+  word_count: number;
+  pages: number | null;
+  rows: number | null;
+}
+
+interface PreviewData {
+  parsed_text: string;
+  chunks: ChunkPreview[];
+  total_chunks: number;
+  page: number;
+  parsing_info: ParsingInfo;
+}
+
+// ── Document preview dialog ───────────────────────────────────────────────────
+function DocumentPreviewDialog({
+  docId,
+  docName,
+  token,
+  onClose,
+}: {
+  docId: string;
+  docName: string;
+  token: string | null;
+  onClose: () => void;
+}) {
+  const [activeTab, setActiveTab] = useState<"text" | "chunks">("text");
+  const [chunksPage, setChunksPage] = useState(0);
+
+  const { data, isLoading, isError } = useQuery<PreviewData>({
+    queryKey: ["/api/documents", docId, "preview", chunksPage],
+    queryFn: async () => {
+      const res = await fetch(`/api/documents/${docId}/preview?page=${chunksPage}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!res.ok) throw new Error("Failed to load preview");
+      return res.json();
+    },
+  });
+
+  const totalChunksPages = data ? Math.ceil(data.total_chunks / 50) : 1;
+
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
+      <DialogContent className="max-w-3xl flex flex-col gap-0 p-0 overflow-hidden" style={{ height: "82vh" }}>
+        <DialogHeader className="px-6 pt-5 pb-3 border-b border-border shrink-0">
+          <DialogTitle className="flex items-center gap-2 text-base">
+            <FileText className="w-4 h-4 text-muted-foreground" />
+            <span className="truncate max-w-[32rem]">{docName}</span>
+          </DialogTitle>
+          {data && (
+            <div className="flex items-center gap-2 text-xs text-muted-foreground mt-1 flex-wrap">
+              <span className="font-semibold text-foreground uppercase text-[10px] tracking-wide bg-muted px-1.5 py-0.5 rounded">
+                {data.parsing_info.format}
+              </span>
+              <span>{data.parsing_info.word_count.toLocaleString()} words</span>
+              <span>·</span>
+              <span>{data.total_chunks} chunk{data.total_chunks !== 1 ? "s" : ""}</span>
+              {data.parsing_info.pages != null && (
+                <><span>·</span><span>{data.parsing_info.pages} pages</span></>
+              )}
+              {data.parsing_info.rows != null && (
+                <><span>·</span><span>{data.parsing_info.rows.toLocaleString()} rows</span></>
+              )}
+            </div>
+          )}
+        </DialogHeader>
+
+        <div className="flex-1 min-h-0 flex flex-col px-6 pb-6 pt-4">
+          {isLoading && (
+            <div className="flex-1 flex items-center justify-center">
+              <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
+            </div>
+          )}
+          {isError && (
+            <div className="flex-1 flex items-center justify-center gap-2 text-sm text-destructive">
+              <AlertCircle className="w-4 h-4" /> Failed to load preview
+            </div>
+          )}
+          {data && !isLoading && (
+            <Tabs
+              value={activeTab}
+              onValueChange={(v) => setActiveTab(v as "text" | "chunks")}
+              className="flex-1 min-h-0 flex flex-col"
+            >
+              <TabsList className="w-fit shrink-0 mb-3">
+                <TabsTrigger value="text">Parsed Text</TabsTrigger>
+                <TabsTrigger value="chunks" className="gap-1.5">
+                  Chunks
+                  <span className="text-[10px] bg-muted text-muted-foreground px-1.5 py-0.5 rounded-full font-mono">
+                    {data.total_chunks}
+                  </span>
+                </TabsTrigger>
+              </TabsList>
+
+              {/* ── Text tab ───────────────────────────────────────────── */}
+              <TabsContent value="text" className="flex-1 min-h-0 mt-0 data-[state=active]:flex data-[state=active]:flex-col">
+                <ScrollArea className="flex-1 rounded-lg border border-border bg-muted/20">
+                  <pre className="p-4 text-xs font-mono whitespace-pre-wrap break-words leading-relaxed text-foreground/80">
+                    {data.parsed_text || "(No text was extracted from this document)"}
+                    {data.parsed_text.length >= 50_000
+                      ? "\n\n— Showing first 50,000 characters. Document may contain more content. —"
+                      : ""}
+                  </pre>
+                </ScrollArea>
+              </TabsContent>
+
+              {/* ── Chunks tab ─────────────────────────────────────────── */}
+              <TabsContent value="chunks" className="flex-1 min-h-0 mt-0 data-[state=active]:flex data-[state=active]:flex-col gap-3">
+                <ScrollArea className="flex-1 rounded-lg">
+                  <div className="space-y-2 pr-1">
+                    {data.chunks.map((chunk) => (
+                      <div
+                        key={chunk.chunk_index}
+                        className={`rounded-lg border p-3 transition-colors ${
+                          chunk.has_embedding
+                            ? "border-emerald-500/20 bg-emerald-500/[0.04] hover:border-emerald-500/30"
+                            : "border-amber-500/20 bg-amber-500/[0.04] hover:border-amber-500/30"
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 mb-1.5">
+                          <span className="text-[10px] font-mono text-muted-foreground bg-muted px-1.5 py-0.5 rounded">
+                            #{chunk.chunk_index}
+                          </span>
+                          {chunk.has_embedding ? (
+                            <span className="flex items-center gap-1 text-[10px] text-emerald-400 font-medium">
+                              <Sparkles className="w-2.5 h-2.5" /> Embedded
+                            </span>
+                          ) : (
+                            <span className="flex items-center gap-1 text-[10px] text-amber-500 font-medium">
+                              <AlertCircle className="w-2.5 h-2.5" /> No embedding
+                            </span>
+                          )}
+                          <span className="ml-auto text-[10px] text-muted-foreground font-mono">
+                            {chunk.text.length} chars
+                          </span>
+                        </div>
+                        <p className="text-xs text-muted-foreground leading-relaxed line-clamp-4 whitespace-pre-wrap">
+                          {chunk.text}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </ScrollArea>
+
+                {totalChunksPages > 1 && (
+                  <div className="flex items-center justify-between shrink-0 pt-1 border-t border-border">
+                    <span className="text-xs text-muted-foreground">
+                      Page {chunksPage + 1} of {totalChunksPages}
+                    </span>
+                    <div className="flex gap-2">
+                      <Button
+                        variant="outline" size="sm"
+                        onClick={() => setChunksPage((p) => Math.max(0, p - 1))}
+                        disabled={chunksPage === 0 || isLoading}
+                      >
+                        Previous
+                      </Button>
+                      <Button
+                        variant="outline" size="sm"
+                        onClick={() => setChunksPage((p) => Math.min(totalChunksPages - 1, p + 1))}
+                        disabled={chunksPage >= totalChunksPages - 1 || isLoading}
+                      >
+                        Next
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </TabsContent>
+            </Tabs>
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
 }
 
 // ── Embedding progress bar ──────────────────────────────────────────────────
@@ -124,6 +345,8 @@ export default function FileUpload() {
   const [scrapeUrl, setScrapeUrl] = useState("");
   const [scrapeMode, setScrapeMode] = useState<"single" | "sitemap">("single");
   const [scrapeError, setScrapeError] = useState<string | null>(null);
+  const [syncInterval, setSyncInterval] = useState<number | null>(null);
+  const [previewDocId, setPreviewDocId] = useState<string | null>(null);
 
   const { data, isLoading, isError } = useQuery<{
     items: DocumentRow[];
@@ -207,12 +430,12 @@ export default function FileUpload() {
   });
 
   const scrapeMutation = useMutation({
-    mutationFn: async ({ url, mode }: { url: string; mode: "single" | "sitemap" }) => {
+    mutationFn: async ({ url, mode, sync_interval_hours }: { url: string; mode: "single" | "sitemap"; sync_interval_hours: number | null }) => {
       if (!pid) throw new Error("No project selected.");
       const res = await fetch(SCRAPE_URL, {
         method: "POST",
         headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-        body: JSON.stringify({ project_id: pid, url, mode }),
+        body: JSON.stringify({ project_id: pid, url, mode, sync_interval_hours }),
       });
       if (!res.ok) throw new Error(await parseApiError(res));
       return res.json();
@@ -225,13 +448,25 @@ export default function FileUpload() {
     onError: (e: Error) => setScrapeError(e.message),
   });
 
+  const syncNowMutation = useMutation({
+    mutationFn: async (id: string) => {
+      const res = await fetch(`${API}/${id}/sync-now`, {
+        method: "POST",
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!res.ok) throw new Error(await parseApiError(res));
+      return res.json();
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: [API] }),
+  });
+
   const handleDragOver = (e: React.DragEvent) => { e.preventDefault(); setIsDragging(true); };
   const handleDragLeave = () => setIsDragging(false);
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault(); setIsDragging(false); setValidationError(null);
     const all = Array.from(e.dataTransfer.files);
     const dropped = all.filter(isAllowedFile);
-    if (dropped.length === 0) { if (all.length > 0) setValidationError("Only PDF, DOCX, CSV, and TXT files are supported."); return; }
+    if (dropped.length === 0) { if (all.length > 0) setValidationError("Only PDF, DOCX, XLSX, CSV, TXT, MD, HTML, and JSON files are supported."); return; }
     const err = validateFiles(dropped);
     if (err) { setValidationError(err); return; }
     uploadMutation.mutate(dropped);
@@ -246,7 +481,7 @@ export default function FileUpload() {
   };
 
   const doneCount       = documents.filter((d) => d.status === "done").length;
-  const processingCount = documents.filter((d) => d.status !== "done" && d.status !== "error").length;
+  const processingCount = documents.filter((d) => d.status !== "done" && d.status !== "error" && d.status !== "failed").length;
 
   return (
     <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="space-y-8 max-w-4xl">
@@ -321,6 +556,24 @@ export default function FileUpload() {
             )}
           </div>
 
+          <div>
+            <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider block mb-2">Auto-Sync</label>
+            <select
+              value={syncInterval ?? ""}
+              onChange={(e) => setSyncInterval(e.target.value ? Number(e.target.value) : null)}
+              className="w-full bg-background border border-input rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/40 transition"
+            >
+              {SYNC_INTERVAL_OPTIONS.map((o) => (
+                <option key={o.value ?? "none"} value={o.value ?? ""}>{o.label}</option>
+              ))}
+            </select>
+            {syncInterval && (
+              <p className="text-xs text-muted-foreground/70 mt-1.5">
+                The page will be re-scraped automatically. Content updates only if the page changes.
+              </p>
+            )}
+          </div>
+
           {scrapeError && (
             <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="text-sm text-destructive flex items-center gap-1.5">
               <AlertCircle className="w-4 h-4 shrink-0" />{scrapeError}
@@ -334,7 +587,7 @@ export default function FileUpload() {
           )}
 
           <Button
-            onClick={() => { setScrapeError(null); scrapeMutation.mutate({ url: scrapeUrl.trim(), mode: scrapeMode }); }}
+            onClick={() => { setScrapeError(null); scrapeMutation.mutate({ url: scrapeUrl.trim(), mode: scrapeMode, sync_interval_hours: syncInterval }); }}
             disabled={!scrapeUrl.trim() || scrapeMutation.isPending}
             className="w-full h-10 rounded-xl"
           >
@@ -561,10 +814,39 @@ export default function FileUpload() {
                       <span className="truncate">{doc.error_message?.trim() || "Processing failed"}</span>
                     </div>
                   )}
+                  {/* Auto-sync status */}
+                  {doc.sync_interval_hours && doc.sync_status && doc.sync_status !== "none" && (
+                    <div className="flex items-center gap-2 mt-1.5 flex-wrap">
+                      <span className={`flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md font-medium
+                        ${doc.sync_status === "synced"    ? "bg-emerald-500/10 text-emerald-400" :
+                          doc.sync_status === "syncing"   ? "bg-amber-500/10 text-amber-400" :
+                          doc.sync_status === "failed"    ? "bg-destructive/10 text-destructive" :
+                          "bg-primary/10 text-primary"}`}
+                      >
+                        {doc.sync_status === "syncing" ? <Loader2 className="w-2.5 h-2.5 animate-spin" /> : <RefreshCw className="w-2.5 h-2.5" />}
+                        {doc.sync_status === "synced" ? "Synced" : doc.sync_status === "syncing" ? "Syncing…" : doc.sync_status === "failed" ? "Sync failed" : "Auto-sync on"}
+                      </span>
+                      {doc.next_sync_at && doc.sync_status !== "syncing" && (
+                        <span className="flex items-center gap-1 text-[10px] text-muted-foreground">
+                          <Clock className="w-2.5 h-2.5" />Next: {formatNextSync(doc.next_sync_at)}
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {/* Actions */}
                 <div className="flex items-center gap-1 shrink-0 mt-0.5">
+                  {doc.sync_interval_hours && doc.sync_status !== "syncing" && isDone && (
+                    <Button
+                      variant="ghost" size="sm"
+                      className="h-8 text-xs gap-1.5 text-muted-foreground hover:text-foreground"
+                      onClick={() => syncNowMutation.mutate(doc.id)}
+                      disabled={syncNowMutation.isPending}
+                    >
+                      <RefreshCw className="w-3 h-3" /> Sync Now
+                    </Button>
+                  )}
                   {isError && (
                     <Button
                       variant="ghost" size="sm"
@@ -573,6 +855,15 @@ export default function FileUpload() {
                       disabled={reprocessMutation.isPending}
                     >
                       <RefreshCcw className="w-3 h-3" /> Retry
+                    </Button>
+                  )}
+                  {(doc.chunks_total ?? 0) > 0 && (
+                    <Button
+                      variant="ghost" size="sm"
+                      className="h-8 text-xs gap-1.5 text-muted-foreground hover:text-foreground"
+                      onClick={() => setPreviewDocId(doc.id)}
+                    >
+                      <Eye className="w-3 h-3" /> Preview
                     </Button>
                   )}
                   <Button
@@ -621,6 +912,16 @@ export default function FileUpload() {
           </div>
         )}
       </div>
+
+      {/* Document preview dialog */}
+      {previewDocId && (
+        <DocumentPreviewDialog
+          docId={previewDocId}
+          docName={documents.find((d) => d.id === previewDocId)?.name ?? "Document"}
+          token={token}
+          onClose={() => setPreviewDocId(null)}
+        />
+      )}
     </motion.div>
   );
 }

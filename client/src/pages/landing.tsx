@@ -7,12 +7,14 @@ import {
   Palette,
   ArrowRight,
   CheckCircle2,
-  FileText,
   MessageSquare,
-  BarChart2,
-  Key,
   Brain,
   ChevronDown,
+  Zap,
+  Globe,
+  RefreshCw,
+  Users,
+  Terminal,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -43,59 +45,70 @@ const HOW_IT_WORKS = [
 // ── Feature cards ────────────────────────────────────────────────────────────
 const FEATURES = [
   {
+    icon: Zap,
+    title: "Agent Actions",
+    desc: "The bot doesn't just answer — it acts. Trigger Zendesk tickets, HubSpot contacts, Calendly bookings, and custom webhooks mid-conversation.",
+  },
+  {
+    icon: Globe,
+    title: "Omnichannel",
+    desc: "Deploy to your website widget, Slack workspace, and WhatsApp Business number — all from one project.",
+  },
+  {
+    icon: RefreshCw,
+    title: "Self-Improving",
+    desc: "BotGPT analyses unanswered questions and drafts FAQ entries for you to review and publish with one click.",
+  },
+  {
+    icon: Users,
+    title: "Cross-Channel Memory",
+    desc: "Unified contact profiles link conversations across channels. Know when a Slack user is the same person who chatted on your website.",
+  },
+  {
     icon: Brain,
-    title: "RAG-Powered Answers",
-    desc: "Answers grounded in your actual documents — not hallucinated knowledge.",
+    title: "Team Collaboration",
+    desc: "Invite teammates with role-based permissions. Manage documents, review leads, and monitor analytics together.",
   },
   {
-    icon: FileText,
-    title: "Multi-Format Support",
-    desc: "PDF, DOCX, CSV, TXT, HTML, Excel, Markdown, JSON — upload anything.",
-  },
-  {
-    icon: Palette,
-    title: "Customizable Widget",
-    desc: "14 themes, custom colors, icon styles, and personality settings.",
-  },
-  {
-    icon: MessageSquare,
-    title: "Conversation Memory",
-    desc: "Multi-turn conversations that remember context across the session.",
-  },
-  {
-    icon: BarChart2,
-    title: "Analytics Dashboard",
-    desc: "Track queries, find knowledge gaps, and measure satisfaction.",
-  },
-  {
-    icon: Key,
-    title: "API Access",
-    desc: "Integrate programmatically with API keys and REST endpoints.",
+    icon: Terminal,
+    title: "Developer-First",
+    desc: "Official JS and Python SDKs, REST API, webhooks, and environment separation (dev / staging / production) built in.",
   },
 ];
 
 // ── Pricing tiers preview ─────────────────────────────────────────────────────
 const PLANS = [
   {
+    id: "free",
     name: "Free",
     price: "$0",
     period: "forever",
     highlight: false,
-    features: ["500 queries / month", "5 documents", "1 project", "Embeddable widget", "Basic analytics"],
+    features: ["500 queries / month", "3 documents", "1 project", "Embeddable widget", "Basic analytics"],
   },
   {
-    name: "Pro",
+    id: "growth",
+    name: "Growth",
     price: "$29",
     period: "/ month",
-    highlight: true,
-    features: ["5,000 queries / month", "50 documents", "5 projects", "API access", "Priority support"],
+    highlight: false,
+    features: ["10,000 queries / month", "100 documents", "5 projects", "API access", "Email support"],
   },
   {
+    id: "pro",
+    name: "Pro",
+    price: "$59",
+    period: "/ month",
+    highlight: true,
+    features: ["50,000 queries / month", "500 documents", "20 projects", "Remove branding", "Priority support"],
+  },
+  {
+    id: "enterprise",
     name: "Enterprise",
     price: "Custom",
     period: "",
     highlight: false,
-    features: ["50,000+ queries / month", "500 documents", "20 projects", "SLA & SSO", "Dedicated support"],
+    features: ["Unlimited queries", "Unlimited documents", "Unlimited projects", "SLA + SSO", "Dedicated support"],
   },
 ];
 
@@ -150,7 +163,7 @@ export default function Landing() {
             className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full border border-white/10 bg-white/5 w-fit"
           >
             <Sparkles className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-primary shrink-0" />
-            <span className="text-xs sm:text-sm font-medium">RAG-powered. Ready in minutes.</span>
+            <span className="text-xs sm:text-sm font-medium">Agentic AI. Ready in minutes.</span>
           </motion.div>
 
           <motion.h1
@@ -159,8 +172,8 @@ export default function Landing() {
             transition={{ duration: 0.55, delay: 0.1 }}
             className="text-3xl sm:text-5xl md:text-6xl lg:text-7xl font-semibold tracking-tighter leading-[1.08]"
           >
-            Turn Your Documents Into an{" "}
-            <span className="text-primary">AI Customer Support Bot</span>
+            The AI agent that doesn't just answer —{" "}
+            <span className="text-primary">it acts.</span>
           </motion.h1>
 
           <motion.p
@@ -169,7 +182,7 @@ export default function Landing() {
             transition={{ duration: 0.55, delay: 0.2 }}
             className="text-base sm:text-lg text-muted-foreground max-w-2xl leading-relaxed"
           >
-            Upload your FAQs, manuals, and guides. Get an AI chatbot that answers questions based on <em>your</em> content — ready to embed in minutes.
+            Upload your docs. Connect your tools. Deploy across every channel. BotGPT turns your knowledge base into an AI agent that answers, books, escalates, and learns — automatically.
           </motion.p>
 
           <motion.div
@@ -249,10 +262,10 @@ export default function Landing() {
           >
             <p className="text-primary font-medium text-sm tracking-wide uppercase mb-3">Features</p>
             <h2 className="text-2xl sm:text-3xl lg:text-4xl font-semibold tracking-tight mb-4">
-              Everything you need to build a production chatbot
+              Not just a chatbot. An AI agent.
             </h2>
             <p className="text-muted-foreground text-sm sm:text-base max-w-2xl mx-auto leading-relaxed">
-              From ingestion to deployment — batteries included.
+              From knowledge ingestion to cross-channel deployment — every capability you need, out of the box.
             </p>
           </motion.div>
 
@@ -348,10 +361,10 @@ export default function Landing() {
             <p className="text-muted-foreground text-sm sm:text-base">Start free. Upgrade when you're ready.</p>
           </motion.div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
             {PLANS.map((plan, i) => (
               <motion.div
-                key={i}
+                key={plan.id}
                 initial={{ opacity: 0, y: 16 }}
                 whileInView={{ opacity: 1, y: 0 }}
                 viewport={{ once: true }}
@@ -382,22 +395,36 @@ export default function Landing() {
                     </li>
                   ))}
                 </ul>
-                <Link href={plan.name === "Free" ? "/signup" : "/pricing"}>
-                  <Button
-                    className="w-full rounded-full"
-                    variant={plan.highlight ? "default" : "outline"}
-                  >
-                    {plan.name === "Free" ? "Get started free" : plan.name === "Enterprise" ? "Contact us" : "Start Pro trial"}
-                  </Button>
-                </Link>
+                {plan.id === "free" ? (
+                  <Link href="/signup">
+                    <Button className="w-full rounded-full" variant="outline">
+                      Get started free
+                    </Button>
+                  </Link>
+                ) : plan.id === "enterprise" ? (
+                  <a href="mailto:sales@botgpt.com">
+                    <Button className="w-full rounded-full" variant="outline">
+                      Contact sales
+                    </Button>
+                  </a>
+                ) : (
+                  <Link href="/pricing">
+                    <Button
+                      className="w-full rounded-full"
+                      variant={plan.highlight ? "default" : "outline"}
+                    >
+                      Subscribe
+                    </Button>
+                  </Link>
+                )}
               </motion.div>
             ))}
           </div>
 
-          <p className="text-center text-sm text-muted-foreground mt-6">
-            Need more?{" "}
+          <p className="text-center text-sm text-muted-foreground mt-8">
+            No free trials. No hidden fees. Cancel anytime.{" "}
             <Link href="/pricing" className="text-primary hover:underline">
-              See full pricing details →
+              See all 7 plans →
             </Link>
           </p>
         </div>
@@ -447,10 +474,10 @@ export default function Landing() {
         <div className="absolute inset-0 bg-primary/5 blur-3xl -z-10" />
         <div className="max-w-2xl mx-auto">
           <h2 className="text-2xl sm:text-3xl lg:text-4xl font-semibold mb-4 sm:mb-6 tracking-tight">
-            Ready to automate your support?
+            Ready to deploy an AI agent that acts?
           </h2>
           <p className="text-muted-foreground text-sm sm:text-base mb-8">
-            Start building your AI chatbot in minutes — no credit card required.
+            Start free. No credit card required. Live in minutes.
           </p>
           <div className="flex flex-col sm:flex-row gap-3 justify-center">
             <Link href="/signup">

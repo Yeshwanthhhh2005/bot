@@ -8,6 +8,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import NotFound from "@/pages/not-found";
 import { AuthProvider } from "@/hooks/useAuth";
 import { ProtectedRoute } from "@/components/ProtectedRoute";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 
 function RedirectToWidget() {
   const [, setLocation] = useLocation();
@@ -39,6 +40,16 @@ const Conversations  = React.lazy(() => import("./pages/dashboard/conversations"
 const ApiKeys        = React.lazy(() => import("./pages/dashboard/api-keys"));
 const Handoffs       = React.lazy(() => import("./pages/dashboard/handoffs"));
 const Help           = React.lazy(() => import("./pages/dashboard/help"));
+const Usage          = React.lazy(() => import("./pages/dashboard/usage"));
+const Leads          = React.lazy(() => import("./pages/dashboard/leads"));
+const Webhooks       = React.lazy(() => import("./pages/dashboard/webhooks"));
+const Templates      = React.lazy(() => import("./pages/dashboard/templates"));
+const Integrations   = React.lazy(() => import("./pages/dashboard/integrations"));
+const Actions          = React.lazy(() => import("./pages/dashboard/actions"));
+const Team             = React.lazy(() => import("./pages/dashboard/team"));
+const Contacts         = React.lazy(() => import("./pages/dashboard/contacts"));
+const Suggestions      = React.lazy(() => import("./pages/dashboard/suggestions"));
+const BusinessMetrics  = React.lazy(() => import("./pages/dashboard/business-metrics"));
 
 // Skeleton shown while a lazy page chunk is loading
 function PageSkeleton() {
@@ -65,6 +76,7 @@ function PageSkeleton() {
 
 function Router() {
   return (
+    <ErrorBoundary>
     <Switch>
       <Route path="/" component={Landing} />
       <Route path="/pricing" component={Pricing} />
@@ -85,9 +97,19 @@ function Router() {
                 <Route path="/app/customization" component={Customization} />
                 <Route path="/app/behavior"      component={Behavior} />
                 <Route path="/app/api-keys"      component={ApiKeys} />
+                <Route path="/app/leads"         component={Leads} />
+                <Route path="/app/webhooks"      component={Webhooks} />
+                <Route path="/app/templates"     component={Templates} />
                 <Route path="/app/handoffs"      component={Handoffs} />
                 <Route path="/app/settings"      component={Settings} />
                 <Route path="/app/pricing"       component={DashboardPricing} />
+                <Route path="/app/usage"         component={Usage} />
+                <Route path="/app/integrations"  component={Integrations} />
+                <Route path="/app/actions"       component={Actions} />
+                <Route path="/app/contacts"      component={Contacts} />
+                <Route path="/app/team"          component={Team} />
+                <Route path="/app/suggestions"   component={Suggestions} />
+                <Route path="/app/business"      component={BusinessMetrics} />
                 <Route path="/app/help"          component={Help} />
                 <Route path="/app"               component={RedirectToWidget} />
                 <Route                           component={EmbedWidget} />
@@ -99,6 +121,7 @@ function Router() {
 
       <Route component={NotFound} />
     </Switch>
+    </ErrorBoundary>
   );
 }
 

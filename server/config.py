@@ -53,6 +53,11 @@ class Settings(BaseSettings):
     # In production, set this explicitly; avoid "*" or empty for public APIs.
     cors_origins: str = ""
 
+    # Storage backend: "local" (default) or "s3" (recommended for production).
+    # Use S3-compatible storage (AWS S3, Cloudflare R2, MinIO) in production to
+    # avoid data loss when containers restart. See .env.example for full config.
+    storage_backend: str = "local"
+
     # Phase 2: file uploads (directory under project root)
     uploads_dir: str = "uploads"
     upload_max_size_mb: int = 50
@@ -85,8 +90,17 @@ class Settings(BaseSettings):
     # Phase 7: token/context budgeting (cap context so prompt stays within GPT-4o 128k window)
     rag_max_context_chars: int = 12000  # ~3k tokens; question + system already limited
 
+    # Conversation history: max messages (individual rows, not turns) prepended to the prompt
+    # when a session_id is provided. 5 messages ≈ 2–3 conversational turns.
+    # Set to 0 to disable history for all queries (single-shot mode).
+    rag_conversation_history_limit: int = 5
+
     # Phase 7: rate limiting (queries per minute per IP for /api/query and /api/chat)
     rate_limit_queries_per_minute: int = 60
+
+    # Background recovery worker: how long (minutes) a document must be stuck in
+    # "processing" or "embedding" before the recovery worker intervenes.
+    stuck_document_timeout_minutes: int = 10
 
     # Phase 8: Supabase auth — verify JWTs issued by Supabase
     supabase_jwt_secret: str = ""
@@ -104,6 +118,29 @@ class Settings(BaseSettings):
 
     # Phase F: Sentry error tracking (optional)
     sentry_dsn: str = ""
+
+    # Transactional email via Resend (https://resend.com)
+    # Leave RESEND_API_KEY empty to disable email sending (emails are logged instead).
+    resend_api_key: str = ""
+    from_email: str = "BotGPT <noreply@botgpt.ai>"
+
+    # Trusted proxy IPs for X-Forwarded-Proto inspection (comma-separated).
+    # Leave empty to trust all proxies — correct for single-proxy setups like Cloudflare or Railway.
+    # Set to specific IPs (e.g. "1.2.3.4,5.6.7.8") when running behind multiple proxies.
+    trusted_proxies: str = ""
+
+    # RAG retrieval mode: "hybrid" (vector + full-text via RRF, default) or "vector" (cosine-only).
+    # Hybrid mode improves recall for exact-term queries (error codes, product names, etc.).
+    # Falls back to vector-only automatically when the FTS index (chunks.tsv) is unavailable.
+    rag_search_mode: str = "hybrid"
+
+    # Phase 4: Slack integration (optional — only needed when Slack channel is used)
+    slack_client_id: str = ""
+    slack_client_secret: str = ""
+    slack_signing_secret: str = ""
+    # Base URL used to build redirect_uri in Slack OAuth (e.g. https://yourdomain.com).
+    # Falls back to the request's base URL when not set — fine for local dev.
+    base_url: str = ""
 
 
 @lru_cache

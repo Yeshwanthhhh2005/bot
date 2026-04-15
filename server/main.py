@@ -19,6 +19,7 @@ if True:
         pass
 
 import asyncio
+import hashlib
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -39,14 +40,25 @@ from server.routes import (
     analytics, auth_routes, documents, health, projects, query,
     settings_routes, widget_public,
 )
-from server.routes import conversations, stream, billing, api_keys, handoffs
+from server.routes import conversations, stream, billing, api_keys, handoffs, ai_assist, leads, webhooks as webhooks_routes, templates as templates_routes
+from server.routes import slack as slack_routes
+from server.routes import teams as teams_routes
+from server.routes import contacts as contacts_routes
+from server.routes import whatsapp as whatsapp_routes
+from server.routes import custom_actions as custom_actions_routes
+from server.routes import integrations_hub as integrations_hub_routes
+from server.routes import suggestions as suggestions_routes
+from server.routes import telegram as telegram_routes
+from server.routes import discord as discord_routes
+from server.routes import email_integration as email_routes
+from server.routes.account import router as account_router
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI):
+async def lifespan(_app: FastAPI):
     """Startup: init DB pool and schema. Shutdown: close pool."""
     from server.config import get_settings
 
@@ -89,6 +101,11 @@ async def lifespan(app: FastAPI):
             uploads_dir = (getattr(s, "uploads_dir", "") or "uploads").strip() or "uploads"
             upload_root = _project_root() / uploads_dir
             logger.info("Uploads directory (check file permissions): %s", upload_root.resolve())
+            from server.sync_worker import start_recovery_loop, start_sync_loop
+            from server.webhooks import start_delivery_worker
+            await start_sync_loop(pool)
+            await start_recovery_loop(pool)
+            await start_delivery_worker(pool)
         else:
             logger.warning(
                 "Database not initialized. Set DATABASE_URL in .env (project root) and restart."
@@ -142,6 +159,17 @@ async def lifespan(app: FastAPI):
             bool(supabase_url),
         )
 
+    # ── Validate storage backend ──────────────────────────────────────────────
+    storage_backend = (getattr(s, "storage_backend", "") or "local").lower()
+    if s.environment == "production" and storage_backend == "local":
+        logger.warning(
+            "STARTUP_CONFIG_WARNING: STORAGE_BACKEND=local in production. "
+            "Uploaded files will be lost if the container restarts or is replaced. "
+            "Set STORAGE_BACKEND=s3 and configure S3_BUCKET, AWS_ACCESS_KEY_ID, "
+            "AWS_SECRET_ACCESS_KEY (or use Cloudflare R2 with S3_ENDPOINT_URL). "
+            "See .env.example for the full S3 configuration."
+        )
+
     try:
         yield
     finally:
@@ -186,6 +214,17 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
     """Production-safe 500: no stack trace; log full error server-side; return clean message."""
     import traceback
     correlation_id = _get_correlation_id(request)
+    # Enrich Sentry scope with user and request context where available.
+    # Auth dependencies that set request.state.user_id will be picked up here.
+    try:
+        import sentry_sdk
+        user_id = getattr(request.state, "user_id", None)
+        if user_id:
+            sentry_sdk.set_user({"id": str(user_id)})
+        if correlation_id:
+            sentry_sdk.set_tag("request_id", correlation_id)
+    except Exception:
+        pass
     logger.exception(
         "unhandled_exception request_id=%s path=%s error=%s traceback=%s",
         correlation_id,
@@ -230,6 +269,41 @@ def _cors_config():
 
 _origins, _credentials = _cors_config()
 
+# ── HTTPS redirect middleware (production only) ───────────────────────────────
+class HTTPSRedirectMiddleware(BaseHTTPMiddleware):
+    """Redirect HTTP → HTTPS in production using X-Forwarded-Proto.
+
+    The app runs behind a reverse proxy (Cloudflare, Railway, etc.) so the raw
+    connection is always TLS-terminated at the proxy; the actual scheme is
+    communicated via X-Forwarded-Proto.
+
+    TRUSTED_PROXIES (comma-separated IPs): when set, only trust the header if
+    the immediate connecting IP is in that list.  Leave empty to trust all
+    proxies — the correct default for single-proxy setups.
+    """
+
+    async def dispatch(self, request: Request, call_next) -> StarletteResponse:
+        from server.config import get_settings
+        s = get_settings()
+        if s.environment != "production":
+            return await call_next(request)
+
+        # If TRUSTED_PROXIES is set, only inspect the header for known proxy IPs.
+        trusted_raw = (s.trusted_proxies or "").strip()
+        if trusted_raw:
+            trusted = frozenset(ip.strip() for ip in trusted_raw.split(",") if ip.strip())
+            client_host = (request.client.host if request.client else "") or ""
+            if client_host not in trusted:
+                return await call_next(request)
+
+        proto = request.headers.get("x-forwarded-proto", "").lower()
+        if proto == "http":
+            https_url = str(request.url).replace("http://", "https://", 1)
+            return RedirectResponse(url=https_url, status_code=301)
+
+        return await call_next(request)
+
+
 # ── Security headers middleware ───────────────────────────────────────────────
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     """Add security headers to every response.
@@ -243,8 +317,28 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response.headers["X-XSS-Protection"] = "1; mode=block"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+        # HSTS: only in production — dev runs on plain HTTP.
+        from server.config import get_settings
+        if get_settings().environment == "production":
+            response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
         path = request.scope.get("path", "")
         response.headers["X-Frame-Options"] = "SAMEORIGIN" if path == "/widget-preview" else "DENY"
+        # Widget API paths are embedded on external sites; all other paths forbid framing.
+        if path.startswith("/api/widget/") or path == "/widget-preview":
+            csp_frame = "*"
+        else:
+            csp_frame = "'none'"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; "
+            "script-src 'self'; "
+            "style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data: https:; "
+            "font-src 'self' https://fonts.gstatic.com; "
+            "connect-src 'self' https://api.openai.com https://*.supabase.co https://*.stripe.com; "
+            f"frame-ancestors {csp_frame}; "
+            "base-uri 'self'; "
+            "form-action 'self';"
+        )
         return response
 
 
@@ -270,7 +364,11 @@ app.add_middleware(
 from starlette.middleware.gzip import GZipMiddleware
 app.add_middleware(GZipMiddleware, minimum_size=500)
 
-# Security headers on every response
+# HTTP → HTTPS redirect (production only); sits inside SecurityHeaders so
+# HSTS is also present on 301 redirect responses.
+app.add_middleware(HTTPSRedirectMiddleware)
+
+# Security headers on every response (including redirects from HTTPSRedirectMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
 
 # Phase 7: structured request logging + Prometheus metrics (outermost so all responses logged)
@@ -279,16 +377,29 @@ app.add_middleware(LoggingMiddleware)
 # F6: Sentry error tracking (optional — only if SENTRY_DSN is set)
 def _init_sentry():
     from server.config import get_settings
-    dsn = (getattr(get_settings(), "sentry_dsn", "") or "").strip()
-    if dsn:
-        try:
-            import sentry_sdk
-            from sentry_sdk.integrations.fastapi import FastApiIntegration
-            from sentry_sdk.integrations.starlette import StarletteIntegration
-            sentry_sdk.init(dsn=dsn, integrations=[StarletteIntegration(), FastApiIntegration()], traces_sample_rate=0.1)
-            logger.info("Sentry initialized")
-        except ImportError:
-            logger.warning("sentry-sdk not installed; skipping Sentry init")
+    s = get_settings()
+    dsn = (getattr(s, "sentry_dsn", "") or "").strip()
+    if not dsn:
+        return
+    try:
+        import sentry_sdk
+        from sentry_sdk.integrations.fastapi import FastApiIntegration
+        from sentry_sdk.integrations.starlette import StarletteIntegration
+
+        is_prod = s.environment == "production"
+        sentry_sdk.init(
+            dsn=dsn,
+            integrations=[StarletteIntegration(), FastApiIntegration()],
+            # Sample 10% of transactions in production; skip tracing overhead in dev.
+            traces_sample_rate=0.1 if is_prod else 0.0,
+            # Tag every event with the deployment environment.
+            environment=s.environment,
+            # Don't send raw PII (emails, IPs) — Sentry enriches from request headers.
+            send_default_pii=False,
+        )
+        logger.info("Sentry initialized (environment=%s, tracing=%s)", s.environment, is_prod)
+    except ImportError:
+        logger.warning("sentry-sdk not installed; skipping Sentry init")
 
 _init_sentry()
 
@@ -325,23 +436,72 @@ app.include_router(billing.router)
 app.include_router(api_keys.router)
 # Phase 4
 app.include_router(handoffs.router)
+app.include_router(ai_assist.router)
+app.include_router(leads.router)
+app.include_router(webhooks_routes.router)
+app.include_router(templates_routes.router)
+app.include_router(templates_routes.projects_router)
+# Phase 4: Channel integrations (Slack events endpoint has NO auth middleware)
+app.include_router(slack_routes.router)
+# Phase 5: Team management and audit log
+app.include_router(teams_routes.router)
+# Phase 6: Cross-channel contacts + WhatsApp (webhook has no auth middleware)
+app.include_router(contacts_routes.router)
+app.include_router(whatsapp_routes.router)
+# Phase 7: Custom actions + pre-built integrations hub
+app.include_router(custom_actions_routes.router)
+app.include_router(integrations_hub_routes.router)
+# Phase 8: Knowledge suggestions
+app.include_router(suggestions_routes.router)
+# New integrations: Telegram, Discord, Email
+app.include_router(telegram_routes.router)
+app.include_router(discord_routes.router)
+app.include_router(email_routes.router)
+app.include_router(account_router)
 
 
 # ----- Phase 5: Widget (embed script + preview page) -----
 
 _widget_js_path = _project_root() / "server" / "static" / "widget.js"
+_widget_etag: str = ""
 
 
-@app.get("/widget.js")
-def serve_widget_js():
-    """Serve the embeddable chat widget script (Phase 5)."""
+def _get_widget_etag() -> str:
+    """Return a SHA-256 ETag for widget.js, computed once and cached."""
+    global _widget_etag
+    if not _widget_etag and _widget_js_path.exists():
+        digest = hashlib.sha256(_widget_js_path.read_bytes()).hexdigest()
+        _widget_etag = f'"{digest[:32]}"'
+    return _widget_etag
+
+
+def _widget_response(request: Request, max_age: int):
+    """Shared handler: returns 304 on ETag match, otherwise FileResponse."""
     if not _widget_js_path.exists():
         return JSONResponse({"error": "Widget not found"}, status_code=404)
+    etag = _get_widget_etag()
+    if request.headers.get("if-none-match") == etag:
+        return StarletteResponse(status_code=304)
     return FileResponse(
         str(_widget_js_path),
         media_type="application/javascript",
-        headers={"Cache-Control": "no-cache, no-store, must-revalidate", "Pragma": "no-cache"},
+        headers={
+            "Cache-Control": f"public, max-age={max_age}",
+            "ETag": etag,
+        },
     )
+
+
+@app.get("/widget.js")
+def serve_widget_js(request: Request):
+    """Serve the latest widget — short cache so updates propagate within 5 minutes."""
+    return _widget_response(request, max_age=300)
+
+
+@app.get("/widget.v1.js")
+def serve_widget_v1_js(request: Request):
+    """Pinned widget route for embed snippets — longer cache, stable URL."""
+    return _widget_response(request, max_age=3600)
 
 
 @app.get("/widget-preview")

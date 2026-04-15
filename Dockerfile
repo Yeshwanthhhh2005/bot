@@ -50,4 +50,4 @@ RUN mkdir -p uploads
 
 EXPOSE 5000
 
-CMD ["uvicorn", "server.main:app", "--host", "0.0.0.0", "--port", "5000", "--workers", "2"]
+CMD ["uvicorn", "server.main:app", "--host", "0.0.0.0", "--port", "5000", "--workers", "1", "--limit-concurrency", "100"]

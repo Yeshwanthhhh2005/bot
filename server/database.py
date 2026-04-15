@@ -9,6 +9,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import ssl
+from contextlib import asynccontextmanager
+from typing import AsyncGenerator
+from uuid import UUID
 
 import asyncpg
 from pgvector.asyncpg import register_vector
@@ -217,6 +220,46 @@ async def _run_schema(conn: asyncpg.Connection) -> None:
     for stmt in statements:
         if stmt:
             await conn.execute(stmt)
+
+
+@asynccontextmanager
+async def project_context_conn(
+    project_id: str | UUID,
+    pool: asyncpg.Pool | None = None,
+) -> AsyncGenerator[asyncpg.Connection, None]:
+    """Acquire a connection and bind ``app.current_project_id`` for RLS enforcement.
+
+    Postgres RLS policies on tenant tables use ``current_setting('app.current_project_id', true)``
+    to restrict rows to the given project.  This helper sets the session variable on checkout
+    and clears it in a ``finally`` block so the connection returns to the pool clean.
+
+    Background workers and internal tasks should use plain ``pool.acquire()`` — their connections
+    carry no project context, so the RLS "bypass when unset" clause lets them see all rows.
+
+    Usage::
+
+        async with project_context_conn(project_id, pool) as conn:
+            rows = await conn.fetch("SELECT * FROM documents WHERE project_id = $1", project_id)
+    """
+    if pool is None:
+        pool = await get_pool()
+
+    async with pool.acquire() as conn:
+        await conn.execute(
+            "SELECT set_config('app.current_project_id', $1, false)",
+            str(project_id),
+        )
+        try:
+            yield conn
+        finally:
+            # Clear context before the connection is returned to the pool.
+            # Swallow errors here so they never mask the original exception.
+            try:
+                await conn.execute(
+                    "SELECT set_config('app.current_project_id', '', false)"
+                )
+            except Exception:
+                pass
 
 
 async def close_db() -> None:

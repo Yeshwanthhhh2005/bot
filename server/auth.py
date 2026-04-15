@@ -24,6 +24,7 @@ from jose import JWTError, jwt
 from pydantic import BaseModel
 
 from server.config import get_settings
+from server.middleware.rate_limit import _api_key_limiter
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +39,7 @@ _JWKS_TTL = 3600.0
 class TokenData(BaseModel):
     user_id: UUID
     email: str
+    bound_project_id: UUID | None = None  # set only for API-key auth (key scoped to a project)
 
 
 async def _fetch_jwks() -> list:
@@ -139,9 +141,10 @@ async def verify_token(token: str) -> TokenData:
 
 
 async def _verify_api_key(key: str) -> TokenData:
-    """D4: Verify a sk-bg- API key against the database. Updates last_used timestamp."""
+    """D4: Verify a sk-bg- API key against the database. Updates last_used and enforces rate limit."""
     import hashlib
     from server.database import get_pool
+    from server.usage import get_plan_for_user
     key_hash = hashlib.sha256(key.encode()).hexdigest()
     try:
         pool = await get_pool()
@@ -149,7 +152,10 @@ async def _verify_api_key(key: str) -> TokenData:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Could not validate credentials")
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
-            "SELECT ak.user_id, u.email FROM api_keys ak JOIN users u ON u.id = ak.user_id WHERE ak.key_hash = $1",
+            """SELECT ak.id, ak.user_id, ak.project_id, COALESCE(u.email, '') AS email
+               FROM api_keys ak
+               LEFT JOIN users u ON u.id = ak.user_id
+               WHERE ak.key_hash = $1""",
             key_hash,
         )
     if not row:
@@ -158,13 +164,33 @@ async def _verify_api_key(key: str) -> TokenData:
             detail="Invalid API key",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    # Update last_used async (fire-and-forget)
+
+    # Per-key rate limiting based on user's plan
+    try:
+        plan = await get_plan_for_user(pool, row["user_id"])
+        rpm = plan.get("rate_limit_per_min", 5)
+    except Exception:
+        rpm = 5
+    allowed, retry_after = await _api_key_limiter.is_allowed(str(row["id"]), rpm)
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"API key rate limit exceeded ({rpm} requests/min). Upgrade your plan for a higher limit.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+    # Update last_used (fire-and-forget)
     try:
         async with pool.acquire() as conn:
-            await conn.execute("UPDATE api_keys SET last_used = now() WHERE key_hash = $1", key_hash)
+            await conn.execute("UPDATE api_keys SET last_used = now() WHERE id = $1", row["id"])
     except Exception:
         pass
-    return TokenData(user_id=row["user_id"], email=row["email"] or "")
+
+    return TokenData(
+        user_id=row["user_id"],
+        email=row["email"] or "",
+        bound_project_id=row["project_id"],
+    )
 
 
 async def get_current_user(

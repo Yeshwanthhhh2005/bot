@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   Copy,
   ArrowRight,
+  ExternalLink,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -17,65 +18,74 @@ import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/lib/supabase";
 import { Link } from "wouter";
 
-const FREE_PLAN = {
-  name: "Free",
-  queryLimit: 1000,
-  docLimit: 3,
-};
+interface UsageMetric {
+  used: number;
+  limit: number;
+  percent: number;
+}
+
+interface BillingUsage {
+  plan_id: string;
+  plan_name: string;
+  status: string | null;
+  current_period_end: string | null;
+  cancel_at_period_end: boolean;
+  usage: {
+    queries: UsageMetric;
+    documents: UsageMetric;
+    projects: UsageMetric;
+    api_keys: UsageMetric;
+  };
+  features: Record<string, unknown>;
+}
 
 export default function Settings() {
-  const { user, token, projectId } = useAuth();
+  const { user, token } = useAuth();
   const { toast } = useToast();
-  const pid = projectId ?? "";
 
   const [resettingPassword, setResettingPassword] = useState(false);
   const [passwordResetSent, setPasswordResetSent] = useState(false);
   const [copiedId, setCopiedId] = useState(false);
 
-  const [queriesUsed, setQueriesUsed] = useState<number | null>(null);
-  const [docsCount, setDocsCount] = useState<number | null>(null);
+  const [billing, setBilling] = useState<BillingUsage | null>(null);
   const [usageLoading, setUsageLoading] = useState(true);
+  const [portalLoading, setPortalLoading] = useState(false);
 
-  // Fetch real usage: queries this month + doc count
   useEffect(() => {
-    if (!pid || !token) return;
+    if (!token) return;
     let cancelled = false;
-    const now = new Date();
-    const startStr = new Date(now.getFullYear(), now.getMonth(), 1)
-      .toISOString()
-      .slice(0, 10);
-    const endStr = now.toISOString().slice(0, 10);
-
-    Promise.all([
-      fetch(
-        `/api/analytics/queries?start=${startStr}&end=${endStr}&project_id=${pid}`,
-        { headers: { Authorization: `Bearer ${token}` } }
-      ).then((r) => (r.ok ? r.json() : null)),
-      fetch(`/api/documents?project_id=${pid}&limit=1`, {
-        headers: { Authorization: `Bearer ${token}` },
-      }).then((r) => (r.ok ? r.json() : null)),
-    ])
-      .then(([analytics, docs]) => {
-        if (cancelled) return;
-        if (analytics) setQueriesUsed(analytics.total_queries ?? 0);
-        if (docs) setDocsCount(docs.total ?? 0);
-      })
+    setUsageLoading(true);
+    fetch("/api/billing/usage", { headers: { Authorization: `Bearer ${token}` } })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (!cancelled) setBilling(d); })
       .catch(() => {})
-      .finally(() => {
-        if (!cancelled) setUsageLoading(false);
-      });
+      .finally(() => { if (!cancelled) setUsageLoading(false); });
+    return () => { cancelled = true; };
+  }, [token]);
 
-    return () => {
-      cancelled = true;
-    };
-  }, [pid, token]);
+  const handlePortal = async () => {
+    if (!token) return;
+    setPortalLoading(true);
+    try {
+      const res = await fetch(`/api/billing/portal?return_url=${encodeURIComponent(window.location.href)}`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await res.json();
+      if (data.url) window.location.href = data.url;
+    } catch {
+      toast({ title: "Error", description: "Could not open billing portal.", variant: "destructive" });
+    } finally {
+      setPortalLoading(false);
+    }
+  };
 
   const handlePasswordReset = async () => {
     if (!user?.email) return;
     setResettingPassword(true);
     try {
       const { error } = await supabase.auth.resetPasswordForEmail(user.email, {
-        redirectTo: `${window.location.origin}/login`,
+        redirectTo: `${window.location.origin}/app/settings`,
       });
       if (error) throw error;
       setPasswordResetSent(true);
@@ -101,20 +111,50 @@ export default function Settings() {
     setTimeout(() => setCopiedId(false), 2000);
   };
 
-  const queryPct =
-    queriesUsed != null
-      ? Math.min(100, (queriesUsed / FREE_PLAN.queryLimit) * 100)
-      : 0;
-  const docPct =
-    docsCount != null
-      ? Math.min(100, (docsCount / FREE_PLAN.docLimit) * 100)
-      : 0;
-
   function barColor(pct: number) {
     if (pct >= 90) return "bg-red-500";
     if (pct >= 70) return "bg-amber-500";
     return "bg-primary";
   }
+
+  function StatusBadge({ status }: { status: string | null }) {
+    if (!status || status === "active") {
+      return (
+        <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-green-500/15 text-green-500">
+          Active
+        </span>
+      );
+    }
+    if (status === "past_due") {
+      return (
+        <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-500">
+          Payment Failed
+        </span>
+      );
+    }
+    if (status === "canceling") {
+      return (
+        <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-orange-500/15 text-orange-500">
+          Canceling
+        </span>
+      );
+    }
+    if (status === "canceled" || status === "unpaid") {
+      return (
+        <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-red-500/15 text-red-500">
+          Canceled
+        </span>
+      );
+    }
+    return (
+      <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-muted text-muted-foreground">
+        {billing?.plan_name ?? "Free"}
+      </span>
+    );
+  }
+
+  const isFreePlan = !billing || billing.plan_id === "free";
+  const isPaidPlan = billing && billing.plan_id !== "free" && billing.plan_id !== "enterprise";
 
   const currentMonth = new Date().toLocaleString("en-US", {
     month: "long",
@@ -230,9 +270,16 @@ export default function Settings() {
               <CreditCard className="w-5 h-5 text-muted-foreground" />
               <h3 className="font-medium">Plan &amp; Usage</h3>
             </div>
-            <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-muted text-muted-foreground">
-              Free plan
-            </span>
+            {usageLoading ? (
+              <Loader2 className="w-4 h-4 animate-spin text-muted-foreground" />
+            ) : (
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-muted text-muted-foreground">
+                  {billing?.plan_name ?? "Free"}
+                </span>
+                <StatusBadge status={billing?.status ?? null} />
+              </div>
+            )}
           </div>
           <div className="p-6 space-y-6">
             {/* Usage bars */}
@@ -241,71 +288,170 @@ export default function Settings() {
                 {currentMonth}
               </p>
 
-              {/* Queries */}
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-sm text-muted-foreground">
-                    Queries used
-                  </span>
-                  <span className="text-sm font-medium tabular-nums">
-                    {usageLoading ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin inline" />
-                    ) : (
-                      `${(queriesUsed ?? 0).toLocaleString()} / ${FREE_PLAN.queryLimit.toLocaleString()}`
+              {usageLoading ? (
+                <div className="flex justify-center py-6">
+                  <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
+                </div>
+              ) : (
+                <>
+                  {/* Queries */}
+                  {billing?.usage.queries && (() => {
+                    const m = billing.usage.queries;
+                    const pct = m.percent;
+                    return (
+                      <div>
+                        <div className="flex items-center justify-between mb-2">
+                          <span className="text-sm text-muted-foreground">Queries / month</span>
+                          <span className="text-sm font-medium tabular-nums">
+                            {m.used.toLocaleString()} / {m.limit >= 999999999 ? "Unlimited" : m.limit.toLocaleString()}
+                          </span>
+                        </div>
+                        {m.limit < 999999999 && (
+                          <div className="h-2 bg-muted rounded-full overflow-hidden">
+                            <div
+                              className={`h-full rounded-full transition-all duration-700 ${barColor(pct)}`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        )}
+                        {pct >= 90 && m.limit < 999999999 && (
+                          <p className="text-xs text-red-400 mt-1.5">
+                            Nearly at your monthly limit. Upgrade to avoid interruptions.
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })()}
+
+                  {/* Documents */}
+                  {billing?.usage.documents && (() => {
+                    const m = billing.usage.documents;
+                    const pct = m.percent;
+                    return (
+                      <div>
+                        <div className="flex items-center justify-between mb-2">
+                          <span className="text-sm text-muted-foreground">Documents</span>
+                          <span className="text-sm font-medium tabular-nums">
+                            {m.used.toLocaleString()} / {m.limit >= 999999 ? "Unlimited" : m.limit.toLocaleString()}
+                          </span>
+                        </div>
+                        {m.limit < 999999 && (
+                          <div className="h-2 bg-muted rounded-full overflow-hidden">
+                            <div
+                              className={`h-full rounded-full transition-all duration-700 ${barColor(pct)}`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+
+                  {/* Projects */}
+                  {billing?.usage.projects && (() => {
+                    const m = billing.usage.projects;
+                    const pct = m.percent;
+                    return (
+                      <div>
+                        <div className="flex items-center justify-between mb-2">
+                          <span className="text-sm text-muted-foreground">Projects</span>
+                          <span className="text-sm font-medium tabular-nums">
+                            {m.used.toLocaleString()} / {m.limit >= 9999 ? "Unlimited" : m.limit.toLocaleString()}
+                          </span>
+                        </div>
+                        {m.limit < 9999 && (
+                          <div className="h-2 bg-muted rounded-full overflow-hidden">
+                            <div
+                              className={`h-full rounded-full transition-all duration-700 ${barColor(pct)}`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+
+                  {/* API Keys */}
+                  {billing?.usage.api_keys && billing.usage.api_keys.limit > 0 && (() => {
+                    const m = billing.usage.api_keys;
+                    const pct = m.percent;
+                    return (
+                      <div>
+                        <div className="flex items-center justify-between mb-2">
+                          <span className="text-sm text-muted-foreground">API Keys</span>
+                          <span className="text-sm font-medium tabular-nums">
+                            {m.used.toLocaleString()} / {m.limit >= 9999 ? "Unlimited" : m.limit.toLocaleString()}
+                          </span>
+                        </div>
+                        {m.limit < 9999 && (
+                          <div className="h-2 bg-muted rounded-full overflow-hidden">
+                            <div
+                              className={`h-full rounded-full transition-all duration-700 ${barColor(pct)}`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+                </>
+              )}
+            </div>
+
+            {/* Billing date */}
+            {!usageLoading && billing?.current_period_end && (
+              <p className="text-xs text-muted-foreground">
+                {billing.status === "canceling"
+                  ? `Access ends ${new Date(billing.current_period_end).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}`
+                  : `Next billing date: ${new Date(billing.current_period_end).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}`}
+              </p>
+            )}
+
+            {/* Past due warning */}
+            {!usageLoading && billing?.status === "past_due" && (
+              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-600 dark:text-amber-400">
+                Your last payment failed. Please update your payment method to avoid service interruption.
+              </div>
+            )}
+
+            {/* Actions */}
+            {!usageLoading && (
+              <div className="flex flex-wrap items-center gap-3">
+                {isFreePlan ? (
+                  <Link href="/app/pricing">
+                    <Button size="sm" className="rounded-full gap-1.5">
+                      Upgrade plan
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </Button>
+                  </Link>
+                ) : (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="rounded-full border-border gap-1.5"
+                      onClick={handlePortal}
+                      disabled={portalLoading}
+                    >
+                      {portalLoading ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      )}
+                      Manage Billing
+                    </Button>
+                    {isPaidPlan && (
+                      <Link href="/app/pricing">
+                        <Button size="sm" variant="ghost" className="rounded-full gap-1.5 text-muted-foreground hover:text-foreground">
+                          Change plan
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </Button>
+                      </Link>
                     )}
-                  </span>
-                </div>
-                <div className="h-2 bg-muted rounded-full overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all duration-700 ${barColor(queryPct)}`}
-                    style={{ width: usageLoading ? "0%" : `${queryPct}%` }}
-                  />
-                </div>
-                {queryPct >= 90 && !usageLoading && (
-                  <p className="text-xs text-red-400 mt-1.5">
-                    You're nearly at your monthly limit. Upgrade to avoid interruptions.
-                  </p>
+                  </>
                 )}
               </div>
-
-              {/* Documents */}
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-sm text-muted-foreground">
-                    Documents uploaded
-                  </span>
-                  <span className="text-sm font-medium tabular-nums">
-                    {usageLoading ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin inline" />
-                    ) : (
-                      `${docsCount ?? 0} / ${FREE_PLAN.docLimit}`
-                    )}
-                  </span>
-                </div>
-                <div className="h-2 bg-muted rounded-full overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all duration-700 ${barColor(docPct)}`}
-                    style={{ width: usageLoading ? "0%" : `${docPct}%` }}
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* Upgrade CTA */}
-            <div className="rounded-xl border border-primary/20 bg-primary/5 p-4 flex items-center justify-between gap-4">
-              <div>
-                <p className="text-sm font-semibold">Upgrade to Pro</p>
-                <p className="text-xs text-muted-foreground mt-0.5">
-                  50,000 queries/mo · Unlimited documents · Full analytics &amp; API access
-                </p>
-              </div>
-              <Link href="/app/pricing">
-                <Button size="sm" className="rounded-full shrink-0 gap-1.5">
-                  See plans
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </Button>
-              </Link>
-            </div>
+            )}
           </div>
         </div>
       </div>

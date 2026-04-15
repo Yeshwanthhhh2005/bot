@@ -3,12 +3,13 @@ import { motion } from "framer-motion";
 import {
   Save, Loader2, Smile, Briefcase, Zap, Heart,
   AlignLeft, AlignJustify, BookOpen,
-  ShieldCheck, MessageSquareOff, Check, Globe, X,
+  ShieldCheck, MessageSquareOff, Check, Globe, X, BrainCircuit, LayoutTemplate,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
+import { useLocation } from "wouter";
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 interface BehaviorConfig {
@@ -22,6 +23,9 @@ interface BehaviorConfig {
   strict_mode: boolean;
   custom_instructions: string;
   topics_to_avoid: string;
+  enable_actions: boolean;
+  pii_mode: string;
+  moderation_level: string;
 }
 
 // ── Constants ─────────────────────────────────────────────────────────────────
@@ -339,6 +343,9 @@ const defaults: BehaviorConfig = {
   strict_mode: false,
   custom_instructions: "",
   topics_to_avoid: "",
+  enable_actions: false,
+  pii_mode: "off",
+  moderation_level: "off",
 };
 
 // ── Toggle row ─────────────────────────────────────────────────────────────────
@@ -399,6 +406,7 @@ export default function Behavior() {
   const { toast } = useToast();
   const { projectId, token } = useAuth();
   const pid = projectId ?? "";
+  const [, setLocation] = useLocation();
 
   const set = <K extends keyof BehaviorConfig>(key: K, val: BehaviorConfig[K]) =>
     setConfig((c) => ({ ...c, [key]: val }));
@@ -425,6 +433,9 @@ export default function Behavior() {
           strict_mode:       cc?.strict_mode       ?? defaults.strict_mode,
           custom_instructions: cc?.custom_instructions ?? defaults.custom_instructions,
           topics_to_avoid:   cc?.topics_to_avoid   ?? defaults.topics_to_avoid,
+          enable_actions:    cc?.enable_actions     ?? defaults.enable_actions,
+          pii_mode:          cc?.pii_mode          ?? defaults.pii_mode,
+          moderation_level:  cc?.moderation_level  ?? defaults.moderation_level,
         });
       })
       .catch(() => {})
@@ -440,10 +451,12 @@ export default function Behavior() {
         "Content-Type": "application/json",
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       };
-      // Fetch existing widget-config so we only overwrite welcome_message
-      const existingWc = await fetch(`/api/projects/${pid}/widget-config`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      }).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
+      const authHeaders: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+      // Fetch both existing configs to preserve fields owned by other pages
+      const [existingWc, existingCc] = await Promise.all([
+        fetch(`/api/projects/${pid}/widget-config`, { headers: authHeaders }).then((r) => r.ok ? r.json() : {}).catch(() => ({})),
+        fetch(`/api/projects/${pid}/chatbot-config`, { headers: authHeaders }).then((r) => r.ok ? r.json() : {}).catch(() => ({})),
+      ]);
 
       const [wcRes, ccRes] = await Promise.all([
         fetch(`/api/projects/${pid}/widget-config`, {
@@ -453,6 +466,7 @@ export default function Behavior() {
         fetch(`/api/projects/${pid}/chatbot-config`, {
           method: "PUT", headers,
           body: JSON.stringify({
+            ...existingCc,                               // preserve role/role_description from Embed page
             greeting:            config.greeting,
             fallback_answer:     config.fallback_answer,
             personality:         config.personality,
@@ -462,6 +476,9 @@ export default function Behavior() {
             strict_mode:         config.strict_mode,
             custom_instructions: config.custom_instructions,
             topics_to_avoid:     config.topics_to_avoid,
+            enable_actions:      config.enable_actions,
+            pii_mode:            config.pii_mode,
+            moderation_level:    config.moderation_level,
           }),
         }),
       ]);
@@ -503,10 +520,15 @@ export default function Behavior() {
             Control how your chatbot thinks, responds, and communicates.
           </p>
         </div>
-        <Button onClick={handleSave} disabled={saving} className="rounded-full gap-2 px-5">
-          {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-          {saving ? "Saving…" : "Save Changes"}
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button variant="outline" onClick={() => setLocation("/app/templates")} className="rounded-full gap-2 px-4">
+            <LayoutTemplate className="w-4 h-4" />Templates
+          </Button>
+          <Button onClick={handleSave} disabled={saving} className="rounded-full gap-2 px-5">
+            {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+            {saving ? "Saving…" : "Save Changes"}
+          </Button>
+        </div>
       </div>
 
       {/* ── 1. Messages ──────────────────────────────────────────────────────── */}
@@ -703,7 +725,43 @@ export default function Behavior() {
         </div>
       </SectionCard>
 
-      {/* ── 5. Topics to Avoid ───────────────────────────────────────────────── */}
+      {/* ── 5. AI Actions ────────────────────────────────────────────────────── */}
+      <SectionCard
+        title="AI Actions"
+        desc="Let the chatbot take smart actions during conversations using OpenAI function calling."
+      >
+        <div className="space-y-4">
+          <ToggleRow
+            label="Enable AI Actions"
+            desc="When enabled, the bot can collect lead info, escalate to a human agent, and suggest related topics automatically."
+            value={config.enable_actions}
+            onChange={(v) => set("enable_actions", v)}
+          />
+          {config.enable_actions && (
+            <div className="rounded-xl border border-border bg-muted/40 p-4 space-y-3">
+              <div className="flex items-center gap-2 mb-1">
+                <BrainCircuit className="w-4 h-4 text-primary" />
+                <span className="text-sm font-medium">3 built-in tools are active</span>
+              </div>
+              {[
+                { name: "Collect Lead Info", desc: "Captures the visitor's name, email, phone, company and intent. Saved to your Leads page." },
+                { name: "Escalate to Human", desc: "Creates a handoff request when a user asks for a human or the query is too complex." },
+                { name: "Suggest Related Topics", desc: "Proposes 2–4 follow-up questions to keep the conversation helpful." },
+              ].map(({ name, desc }) => (
+                <div key={name} className="flex items-start gap-3">
+                  <span className="w-1.5 h-1.5 rounded-full bg-primary mt-1.5 flex-shrink-0" />
+                  <div>
+                    <p className="text-sm font-medium">{name}</p>
+                    <p className="text-xs text-muted-foreground">{desc}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </SectionCard>
+
+      {/* ── 7. Topics to Avoid ───────────────────────────────────────────────── */}
       <SectionCard title="Topics to Avoid">
         <div className="space-y-2">
           <div className="flex items-center gap-2">
@@ -722,7 +780,7 @@ export default function Behavior() {
         </div>
       </SectionCard>
 
-      {/* ── 6. Custom Instructions ───────────────────────────────────────────── */}
+      {/* ── 8. Custom Instructions ───────────────────────────────────────────── */}
       <SectionCard title="Custom Instructions">
         <div className="space-y-2">
           <div className="flex items-center gap-2">
@@ -741,6 +799,46 @@ export default function Behavior() {
           <p className="text-[11px] text-muted-foreground">
             {config.custom_instructions.length} / 2000 characters
           </p>
+        </div>
+      </SectionCard>
+
+      {/* ── Privacy & Safety ─────────────────────────────────────────────────── */}
+      <SectionCard
+        title="Privacy & Safety"
+        desc="Control how the bot handles personal data and potentially harmful content."
+      >
+        <div className="space-y-5">
+          <div>
+            <label className="text-xs text-muted-foreground uppercase tracking-wide block mb-1">PII Detection Mode</label>
+            <p className="text-xs text-muted-foreground mb-2">
+              How to handle personally identifiable information (emails, phone numbers, SSNs) in user messages.
+            </p>
+            <select
+              value={config.pii_mode}
+              onChange={(e) => set("pii_mode", e.target.value)}
+              className="w-full bg-background border border-input rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary/50"
+            >
+              <option value="off">Off — no PII handling</option>
+              <option value="detect">Detect — log PII occurrences (message unchanged)</option>
+              <option value="mask">Mask — replace PII with [TYPE_REDACTED]</option>
+              <option value="block">Block — reject messages containing PII</option>
+            </select>
+          </div>
+          <div>
+            <label className="text-xs text-muted-foreground uppercase tracking-wide block mb-1">Content Moderation</label>
+            <p className="text-xs text-muted-foreground mb-2">
+              Screen user messages using OpenAI's free Moderation API before sending to the AI.
+            </p>
+            <select
+              value={config.moderation_level}
+              onChange={(e) => set("moderation_level", e.target.value)}
+              className="w-full bg-background border border-input rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary/50"
+            >
+              <option value="off">Off — no moderation</option>
+              <option value="low">Low — block only severe content (violence/graphic, self-harm, etc.)</option>
+              <option value="strict">Strict — block any flagged content</option>
+            </select>
+          </div>
         </div>
       </SectionCard>
 

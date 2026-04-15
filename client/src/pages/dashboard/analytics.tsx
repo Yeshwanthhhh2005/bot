@@ -11,6 +11,7 @@ import {
   FileText, Minus,
 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
+import { useToast } from "@/hooks/use-toast";
 
 type DateRange = "7" | "30" | "90";
 
@@ -83,10 +84,6 @@ function similarityColor(sim: number | null): string {
   if (sim < 0.3) return "bg-orange-400";
   return "bg-yellow-400";
 }
-function similarityWidth(sim: number | null): string {
-  if (sim === null) return "w-0";
-  return `w-[${Math.round(sim * 100)}%]`;
-}
 function satisfactionColor(score: number | null): string {
   if (score === null) return "text-muted-foreground";
   if (score >= 80) return "text-green-500";
@@ -137,8 +134,9 @@ export default function Analytics() {
   const [exportOpen, setExportOpen] = useState(false);
   const { projectId, token } = useAuth();
   const pid = projectId ?? "";
+  const { toast } = useToast();
 
-  const headers = token ? { Authorization: `Bearer ${token}` } : {};
+  const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
 
   const dateRange = useCallback(() => {
     const end = new Date();
@@ -151,17 +149,18 @@ export default function Analytics() {
   useEffect(() => {
     if (!pid) return;
     let cancelled = false;
+    const hdrs: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
     const { startStr, endStr } = dateRange();
 
     setLoading(true);
     setError(null);
 
     Promise.all([
-      fetch(`/api/analytics/queries?start=${startStr}&end=${endStr}&project_id=${pid}`, { headers }).then(r => r.ok ? r.json() : Promise.reject(r.statusText)),
-      fetch(`/api/analytics/summary?project_id=${pid}`, { headers }).then(r => r.ok ? r.json() : null),
-      fetch(`/api/analytics/unanswered?start=${startStr}&end=${endStr}&project_id=${pid}&limit=50`, { headers }).then(r => r.ok ? r.json() : null),
-      fetch(`/api/analytics/top-topics?project_id=${pid}&limit=12`, { headers }).then(r => r.ok ? r.json() : null),
-      fetch(`/api/analytics/satisfaction?start=${startStr}&end=${endStr}&project_id=${pid}`, { headers }).then(r => r.ok ? r.json() : null),
+      fetch(`/api/analytics/queries?start=${startStr}&end=${endStr}&project_id=${pid}`, { headers: hdrs }).then(r => r.ok ? r.json() : Promise.reject(r.statusText)),
+      fetch(`/api/analytics/summary?project_id=${pid}`, { headers: hdrs }).then(r => r.ok ? r.json() : null),
+      fetch(`/api/analytics/unanswered?start=${startStr}&end=${endStr}&project_id=${pid}&limit=50`, { headers: hdrs }).then(r => r.ok ? r.json() : null),
+      fetch(`/api/analytics/top-topics?project_id=${pid}&limit=12`, { headers: hdrs }).then(r => r.ok ? r.json() : null),
+      fetch(`/api/analytics/satisfaction?start=${startStr}&end=${endStr}&project_id=${pid}`, { headers: hdrs }).then(r => r.ok ? r.json() : null),
     ])
       .then(([q, s, u, t, sat]) => {
         if (cancelled) return;
@@ -180,7 +179,7 @@ export default function Analytics() {
       });
 
     return () => { cancelled = true; };
-  }, [range, pid, token]);
+  }, [range, pid, token, dateRange]);
 
   // ── Export handler ───────────────────────────────────────────────────────────
   const handleExport = (fmt: "csv" | "json") => {
@@ -192,12 +191,18 @@ export default function Analytics() {
     a.setAttribute("download", `analytics-export.${fmt}`);
     // Add auth header by fetching and creating blob URL
     fetch(url, { headers })
-      .then(r => r.blob())
+      .then(r => {
+        if (!r.ok) throw new Error(`Export failed (${r.status})`);
+        return r.blob();
+      })
       .then(blob => {
         const blobUrl = URL.createObjectURL(blob);
         a.href = blobUrl;
         a.click();
         URL.revokeObjectURL(blobUrl);
+      })
+      .catch(err => {
+        toast({ title: "Export failed", description: err.message || "Please try again.", variant: "destructive" });
       });
   };
 

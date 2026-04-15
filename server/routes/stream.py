@@ -1,13 +1,10 @@
 """
-Phase B4: SSE streaming endpoints.
+SSE streaming utilities.
 
-POST /api/query/stream          — authenticated streaming query
-POST /api/widget/query/stream   — public widget streaming query
+/api/query/stream        — handled by query.py (includes function calling)
+/api/widget/query/stream — handled by widget_public.py (includes function calling + PII/moderation)
 
-Uses AsyncOpenAI with stream=True, yields SSE data events.
-Event types: {"type": "token", "content": "..."}
-             {"type": "done", "session_id": "..."}
-             {"type": "error", "content": "..."}
+_build_sse_response is kept as a shared utility.
 """
 from __future__ import annotations
 
@@ -17,15 +14,13 @@ import time
 from typing import AsyncGenerator
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
-from server.auth import TokenData, get_current_user
 from server.config import get_settings
 from server.database import get_pool
 from server.embedding import get_embeddings_batch
-from server.routes.widget_public import _build_system_prompt, _LENGTH_TOKENS, _is_conversational
+from server.routes.widget_public import _build_system_prompt, _LENGTH_TOKENS, _is_conversational, _trim_history_to_budget
 
 logger = logging.getLogger(__name__)
 
@@ -168,16 +163,17 @@ async def _build_sse_response(
     sid = await _ensure_session(pool, project_id, session_id, source)
     yield f"data: {json.dumps({'type': 'session_id', 'content': str(sid)})}\n\n"
 
-    # Load conversation history (last 10 messages)
+    # Load conversation history (last 6 messages = 3 turns)
     history_messages: list[dict] = []
     try:
         async with pool.acquire() as conn:
             hist = await conn.fetch(
-                "SELECT role, content FROM messages WHERE session_id = $1 ORDER BY created_at DESC LIMIT 10",
+                "SELECT role, content FROM messages WHERE session_id = $1 ORDER BY created_at DESC LIMIT 6",
                 sid,
             )
         for r in reversed(hist):
             history_messages.append({"role": r["role"] if r["role"] == "user" else "assistant", "content": r["content"]})
+        history_messages = _trim_history_to_budget(history_messages)
     except Exception:
         pass
 
@@ -251,71 +247,6 @@ async def _build_sse_response(
     yield f"data: {json.dumps({'type': 'done', 'session_id': str(sid)})}\n\n"
 
 
-@router.post("/api/query/stream")
-async def stream_query(
-    req: StreamQueryIn,
-    current_user: TokenData = Depends(get_current_user),
-):
-    """Authenticated SSE streaming query."""
-    settings = get_settings()
-    if not settings.openai_api_key:
-        raise HTTPException(503, detail="AI service unavailable")
-    try:
-        pool = await get_pool()
-    except RuntimeError:
-        raise HTTPException(503, detail="Database not available")
-
-    if req.project_id:
-        async with pool.acquire() as conn:
-            row = await conn.fetchrow(
-                "SELECT id FROM projects WHERE id = $1 AND user_id = $2",
-                req.project_id, current_user.user_id,
-            )
-        if not row:
-            raise HTTPException(404, detail="Project not found")
-        project_id = req.project_id
-    else:
-        async with pool.acquire() as conn:
-            row = await conn.fetchrow(
-                "SELECT id FROM projects WHERE user_id = $1 ORDER BY created_at ASC LIMIT 1",
-                current_user.user_id,
-            )
-        if not row:
-            raise HTTPException(404, detail="No project found")
-        project_id = row["id"]
-
-    async def generator():
-        async for chunk in _build_sse_response(project_id, req.question, req.session_id, pool, "dashboard"):
-            yield chunk
-
-    return StreamingResponse(
-        generator(),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
-
-
-@router.post("/api/widget/query/stream")
-async def widget_stream_query(req: WidgetStreamQueryIn):
-    """Public widget SSE streaming query — no auth required."""
-    settings = get_settings()
-    if not settings.openai_api_key:
-        raise HTTPException(503, detail="AI service unavailable")
-    try:
-        pool = await get_pool()
-    except RuntimeError:
-        raise HTTPException(503, detail="Service unavailable")
-
-    async def generator():
-        try:
-            async for chunk in _build_sse_response(req.project_id, req.question, req.session_id, pool, "widget"):
-                yield chunk
-        except Exception as e:
-            logger.exception("widget stream error: %s", e)
-            yield f"data: {json.dumps({'type': 'error', 'content': 'Something went wrong.'})}\n\n"
-
-    return StreamingResponse(
-        generator(),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
+# NOTE: /api/query/stream is handled by query.py (registered first; includes function calling).
+# NOTE: /api/widget/query/stream is handled by widget_public.py (registered first; includes function calling + PII/moderation).
+# _build_sse_response above is kept as a utility for potential future use.

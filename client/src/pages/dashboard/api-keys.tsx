@@ -1,9 +1,10 @@
 import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
-import { Key, Plus, Trash2, Copy, Check, Loader2, AlertCircle } from "lucide-react";
+import { Key, Plus, Trash2, Copy, Check, Loader2, AlertCircle, Clock } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { validate, apiKeySchema } from "@/lib/validation";
 
 interface ApiKey {
   id: string;
@@ -12,6 +13,15 @@ interface ApiKey {
   project_id: string | null;
   created_at: string;
   last_used: string | null;
+}
+
+function timeAgo(iso: string): string {
+  const diff = Math.floor((Date.now() - new Date(iso).getTime()) / 1000);
+  if (diff < 60) return "just now";
+  if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
+  if (diff < 86400 * 30) return `${Math.floor(diff / 86400)}d ago`;
+  return new Date(iso).toLocaleDateString();
 }
 
 export default function ApiKeys() {
@@ -42,7 +52,11 @@ export default function ApiKeys() {
   useEffect(() => { fetchKeys(); }, [token]);
 
   const createKey = async () => {
-    if (!newName.trim()) return;
+    const { success, errors } = validate(apiKeySchema, { name: newName });
+    if (!success) {
+      setError(Object.values(errors!)[0]);
+      return;
+    }
     setCreating(true);
     setError(null);
     try {
@@ -160,13 +174,14 @@ export default function ApiKeys() {
                 <div className="flex items-center gap-4 flex-shrink-0">
                   <div className="text-right hidden sm:block">
                     <p className="text-xs text-muted-foreground">
-                      Created {new Date(k.created_at).toLocaleDateString()}
+                      Created {timeAgo(k.created_at)}
                     </p>
-                    {k.last_used && (
-                      <p className="text-xs text-muted-foreground">
-                        Last used {new Date(k.last_used).toLocaleDateString()}
-                      </p>
-                    )}
+                    <p className="text-xs flex items-center justify-end gap-1 mt-0.5">
+                      <Clock className="w-3 h-3 text-muted-foreground/60" />
+                      <span className={k.last_used ? "text-muted-foreground" : "text-muted-foreground/40"}>
+                        {k.last_used ? `Used ${timeAgo(k.last_used)}` : "Never used"}
+                      </span>
+                    </p>
                   </div>
                   <Button
                     variant="ghost"

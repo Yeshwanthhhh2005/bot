@@ -1,7 +1,7 @@
 import { motion } from "framer-motion";
 import {
   UploadCloud, Code, Brain, Key, HelpCircle, CheckCircle,
-  FileText, AlertTriangle, ChevronDown,
+  FileText, ChevronDown, Terminal,
 } from "lucide-react";
 import { useState } from "react";
 
@@ -178,15 +178,94 @@ export default function Help() {
           </div>
           <div className="grid grid-cols-3 gap-3 mt-2">
             {[
-              { plan: "Free", limit: "500 queries / month" },
-              { plan: "Pro", limit: "5,000 queries / month" },
-              { plan: "Enterprise", limit: "50,000 queries / month" },
+              { plan: "Free", limit: "100 queries / month" },
+              { plan: "Growth", limit: "2,000 queries / month" },
+              { plan: "Pro+", limit: "Unlimited queries" },
             ].map(({ plan, limit }) => (
               <div key={plan} className="bg-muted/40 rounded-lg px-3 py-2.5 text-center">
                 <p className="font-medium text-foreground text-xs">{plan}</p>
                 <p className="text-xs mt-0.5">{limit}</p>
               </div>
             ))}
+          </div>
+        </div>
+      </Section>
+
+      {/* ── SDK & API ── */}
+      <Section icon={Terminal} title="SDK & API">
+        <div className="space-y-6 text-sm text-muted-foreground">
+          <p>
+            Integrate BotGPT programmatically using our official SDKs or the raw HTTP streaming API.
+          </p>
+
+          {/* JavaScript */}
+          <div className="space-y-2">
+            <h3 className="text-foreground font-medium flex items-center gap-2">
+              <span className="w-5 h-5 rounded bg-yellow-100 text-yellow-700 text-xs font-bold flex items-center justify-center">JS</span>
+              JavaScript / TypeScript
+            </h3>
+            <pre className="bg-muted rounded-lg px-4 py-3 text-xs overflow-x-auto leading-relaxed text-foreground/90">
+{`# Install
+npm install @botgpt/sdk
+
+# Basic usage
+import { BotGPT } from "@botgpt/sdk";
+
+const bot = new BotGPT({
+  projectId: "YOUR_PROJECT_ID",
+  baseUrl: "https://your-domain.com",
+});
+
+// One-shot
+const result = await bot.ask("How do I reset my password?");
+console.log(result.answer);
+
+// Streaming
+for await (const token of bot.stream("What's your return policy?")) {
+  process.stdout.write(token);
+}`}
+            </pre>
+          </div>
+
+          {/* Python */}
+          <div className="space-y-2">
+            <h3 className="text-foreground font-medium flex items-center gap-2">
+              <span className="w-5 h-5 rounded bg-blue-100 text-blue-700 text-xs font-bold flex items-center justify-center">Py</span>
+              Python
+            </h3>
+            <pre className="bg-muted rounded-lg px-4 py-3 text-xs overflow-x-auto leading-relaxed text-foreground/90">
+{`# Install
+pip install botgpt
+
+# Sync client
+from botgpt import BotGPT
+
+bot = BotGPT(project_id="YOUR_PROJECT_ID", base_url="https://your-domain.com")
+result = bot.ask("How do I reset my password?")
+print(result.answer)
+
+# Streaming
+for token in bot.stream("What's your return policy?"):
+    print(token, end="", flush=True)
+
+# Async client
+import asyncio
+from botgpt import AsyncBotGPT
+
+async def main():
+    bot = AsyncBotGPT(project_id="YOUR_PROJECT_ID", base_url="https://your-domain.com")
+    async for token in bot.stream("Tell me about shipping"):
+        print(token, end="", flush=True)
+
+asyncio.run(main())`}
+            </pre>
+          </div>
+
+          {/* Session continuity */}
+          <div className="bg-muted/40 rounded-lg px-3 py-2.5 text-xs leading-relaxed">
+            <strong className="text-foreground">Session continuity:</strong> Both SDKs automatically manage the{" "}
+            <code className="bg-muted rounded px-1">session_id</code> across calls so conversations stay in context.
+            Call <code className="bg-muted rounded px-1">bot.reset_session()</code> to start a fresh conversation.
           </div>
         </div>
       </Section>
@@ -224,14 +303,11 @@ export default function Help() {
       <div className="text-center text-xs text-muted-foreground py-4">
         Still stuck?{" "}
         <a
-          href="https://github.com/anthropics/claude-code/issues"
-          target="_blank"
-          rel="noopener noreferrer"
+          href="mailto:support@botgpt.ai"
           className="text-primary hover:underline"
         >
-          Open an issue
-        </a>{" "}
-        or contact support.
+          Contact support
+        </a>.
       </div>
     </motion.div>
   );

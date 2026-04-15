@@ -1,11 +1,13 @@
 import { Link, useLocation } from "wouter";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 import {
   Code, UploadCloud, BarChart, Zap, Palette, Brain,
-  CreditCard, Settings as SettingsIcon, LogOut, Menu,
+  CreditCard, Settings as SettingsIcon, Settings, LogOut, Menu,
   MessageSquare, Key, PhoneForwarded, ChevronDown, Plus, Check,
-  HelpCircle,
+  HelpCircle, BarChart2, User, Users, Webhook, LayoutTemplate, Plug,
+  Lightbulb, TrendingUp,
 } from "lucide-react";
-import { useState } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -18,14 +20,24 @@ import OnboardingWizard from "@/components/OnboardingWizard";
 
 const NAV_ITEMS = [
   { name: "Embedded Widget", href: "/app/widget",        icon: Code },
-  { name: "File Upload",     href: "/app/upload",        icon: UploadCloud },
-  { name: "Query Analytics", href: "/app/analytics",     icon: BarChart },
-  { name: "Conversations",   href: "/app/conversations", icon: MessageSquare },
-  { name: "Handoffs",        href: "/app/handoffs",      icon: PhoneForwarded },
-  { name: "Performance",     href: "/app/performance",   icon: Zap },
   { name: "Customization",   href: "/app/customization", icon: Palette },
+  { name: "Train (File Upload)", href: "/app/upload",    icon: UploadCloud },
   { name: "Behavior",        href: "/app/behavior",      icon: Brain },
+  { name: "Templates",       href: "/app/templates",     icon: LayoutTemplate },
+  { name: "Integrations",   href: "/app/integrations",  icon: Plug },
+  { name: "Query Analytics", href: "/app/analytics",     icon: BarChart },
+  { name: "Business Metrics",href: "/app/business",      icon: TrendingUp },
+  { name: "Performance",     href: "/app/performance",   icon: Zap },
+  { name: "Usage",           href: "/app/usage",         icon: BarChart2 },
+  { name: "Knowledge Gaps",  href: "/app/suggestions",   icon: Lightbulb },
+  { name: "Conversations",   href: "/app/conversations", icon: MessageSquare },
+  { name: "Leads",           href: "/app/leads",         icon: Users },
+  { name: "Contacts",        href: "/app/contacts",      icon: User },
+  { name: "Handoffs",        href: "/app/handoffs",      icon: PhoneForwarded },
+  { name: "Webhooks",        href: "/app/webhooks",      icon: Webhook },
+  { name: "Actions",         href: "/app/actions",       icon: Zap },
   { name: "API Keys",        href: "/app/api-keys",      icon: Key },
+  { name: "Team",            href: "/app/team",          icon: Users },
   { name: "Pricing",         href: "/app/pricing",       icon: CreditCard },
   { name: "Settings",        href: "/app/settings",      icon: SettingsIcon },
 ];
@@ -187,7 +199,31 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const [location] = useLocation();
   const [isMobileOpen, setIsMobileOpen] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [planName, setPlanName] = useState<string | null>(null);
+  const profileRef = useRef<HTMLDivElement>(null);
   const { user, logout, token, isNewUser, onboardingCompleted } = useAuth();
+
+  // Fetch plan name when profile opens
+  useEffect(() => {
+    if (!profileOpen || !token || planName !== null) return;
+    fetch("/api/billing/usage", { headers: { Authorization: `Bearer ${token}` } })
+      .then((r) => r.ok ? r.json() : null)
+      .then((d) => { if (d?.plan_name) setPlanName(d.plan_name); })
+      .catch(() => {});
+  }, [profileOpen, token]);
+
+  // Close dropdown on outside click
+  useEffect(() => {
+    if (!profileOpen) return;
+    function handler(e: MouseEvent) {
+      if (profileRef.current && !profileRef.current.contains(e.target as Node)) {
+        setProfileOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, [profileOpen]);
 
   // Show onboarding wizard for new users who haven't completed it yet
   const shouldShowOnboarding = (isNewUser || !onboardingCompleted) && isNewUser;
@@ -247,22 +283,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           );
         })}
 
-        {user && (
-          <div className="px-3 py-2">
-            <p className="text-xs text-muted-foreground truncate">{user.email}</p>
-          </div>
-        )}
-        <div className="flex items-center justify-between px-3 py-2">
-          <span className="text-xs text-muted-foreground">Theme</span>
-          <ThemeToggle />
-        </div>
-        <div
-          onClick={logout}
-          className="flex items-center gap-3 px-3 py-3 rounded-lg hover:bg-muted cursor-pointer text-muted-foreground hover:text-destructive transition-colors"
-        >
-          <LogOut className="w-5 h-5" />
-          <span className="text-sm font-medium">Log out</span>
-        </div>
       </div>
     </div>
   );
@@ -279,8 +299,78 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         <NavContent />
       </aside>
 
+      {/* Desktop Top Bar */}
+      <div className="hidden lg:flex fixed top-0 left-64 right-0 h-14 border-b border-border bg-background/80 backdrop-blur-md z-10 items-center justify-end px-6 gap-3">
+        <ThemeToggle />
+        {user && (
+          <div className="relative" ref={profileRef}>
+            <button
+              onClick={() => setProfileOpen((v) => !v)}
+              className="flex items-center gap-2.5 px-3 py-1.5 rounded-lg hover:bg-muted transition-colors"
+            >
+              <div className="w-7 h-7 rounded-full bg-primary/20 border border-primary/30 flex items-center justify-center shrink-0">
+                <span className="text-xs font-bold text-primary">{user.name[0]?.toUpperCase()}</span>
+              </div>
+              <span className="text-sm font-medium truncate max-w-[160px]">{user.name}</span>
+            </button>
+            {profileOpen && (
+              <div className="absolute right-0 top-full mt-1.5 w-64 bg-popover border border-border rounded-xl shadow-xl z-50 overflow-hidden">
+                {/* Avatar + name + email */}
+                <div className="px-4 py-4 border-b border-border flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-full bg-primary/20 border border-primary/30 flex items-center justify-center shrink-0">
+                    <span className="text-sm font-bold text-primary">{user.name[0]?.toUpperCase()}</span>
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold truncate">{user.name}</p>
+                    <p className="text-xs text-muted-foreground truncate">{user.email}</p>
+                  </div>
+                </div>
+                {/* Plan tier */}
+                <div className="px-4 py-3 border-b border-border flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                    <CreditCard className="w-3.5 h-3.5 shrink-0" />
+                    Current Plan
+                  </div>
+                  <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20">
+                    {planName ?? "…"}
+                  </span>
+                </div>
+                {/* Links */}
+                <div className="py-1">
+                  <Link href="/app/settings">
+                    <div
+                      onClick={() => setProfileOpen(false)}
+                      className="flex items-center gap-2.5 px-4 py-2.5 text-sm text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer transition-colors"
+                    >
+                      <Settings className="w-4 h-4" /> Account Settings
+                    </div>
+                  </Link>
+                  <Link href="/app/pricing">
+                    <div
+                      onClick={() => setProfileOpen(false)}
+                      className="flex items-center gap-2.5 px-4 py-2.5 text-sm text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer transition-colors"
+                    >
+                      <CreditCard className="w-4 h-4" /> Upgrade Plan
+                    </div>
+                  </Link>
+                </div>
+                {/* Logout */}
+                <div className="border-t border-border">
+                  <div
+                    onClick={() => { setProfileOpen(false); logout(); }}
+                    className="flex items-center gap-2.5 px-4 py-2.5 text-sm text-muted-foreground hover:text-destructive hover:bg-muted cursor-pointer transition-colors"
+                  >
+                    <LogOut className="w-4 h-4" /> Log out
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
       {/* Mobile Header */}
-      <div className="lg:hidden fixed top-0 left-0 right-0 h-16 border-b border-border bg-background/80 backdrop-blur-md z-30 flex items-center justify-between px-4">
+      <div className="lg:hidden fixed top-0 left-0 right-0 h-14 border-b border-border bg-background/80 backdrop-blur-md z-30 flex items-center justify-between px-4">
         <div className="flex items-center gap-2">
           <div className="w-8 h-8 flex items-center justify-center">
             <img src="/favicon.svg" alt="botGPT logo" className="w-8 h-8 rounded-lg" />
@@ -303,9 +393,11 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       </div>
 
       {/* Main Content Area */}
-      <main className="flex-1 lg:pl-64 pt-16 lg:pt-0">
-        <div className="max-w-6xl mx-auto p-6 lg:p-10 min-h-[calc(100vh-4rem)] lg:min-h-screen">
-          {children}
+      <main className="flex-1 lg:pl-64 pt-14">
+        <div className="max-w-6xl mx-auto p-6 lg:p-10 min-h-[calc(100vh-3.5rem)]">
+          <ErrorBoundary>
+            {children}
+          </ErrorBoundary>
         </div>
       </main>
     </div>

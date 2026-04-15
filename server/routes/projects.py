@@ -4,6 +4,7 @@ Projects API: list and manage projects (Phase 1). Phase 5: widget config. Phase 
 from __future__ import annotations
 
 import json
+from typing import Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -11,7 +12,10 @@ from pydantic import BaseModel, Field
 
 from server.auth import TokenData, get_current_user
 from server.cache import query_cache, widget_config_cache
+from server.css_sanitizer import sanitize_css as _sanitize_custom_css
 from server.database import get_pool
+from server.permissions import check_project_permission
+from server.usage import check_project_limit
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
 
@@ -36,6 +40,7 @@ class WidgetConfigOut(BaseModel):
     bot_msg_color: str = ""
     bg_color: str = ""
     text_color: str = ""
+    custom_css: Optional[str] = None
 
 
 class WidgetConfigIn(BaseModel):
@@ -52,6 +57,7 @@ class WidgetConfigIn(BaseModel):
     bot_msg_color: str = Field(default="", max_length=32)
     bg_color: str = Field(default="", max_length=32)
     text_color: str = Field(default="", max_length=32)
+    custom_css: Optional[str] = Field(default=None, max_length=50000)
 
 
 def _widget_from_row(row) -> WidgetConfigOut:
@@ -71,6 +77,7 @@ def _widget_from_row(row) -> WidgetConfigOut:
         bot_msg_color=cfg.get("bot_msg_color", ""),
         bg_color=cfg.get("bg_color", ""),
         text_color=cfg.get("text_color", ""),
+        custom_css=cfg.get("custom_css"),
     )
 
 
@@ -85,7 +92,14 @@ async def list_projects(
         raise HTTPException(503, detail="Database not available")
     async with pool.acquire() as conn:
         rows = await conn.fetch(
-            "SELECT id, name FROM projects WHERE user_id = $1 ORDER BY created_at ASC",
+            """SELECT id, name FROM (
+                   SELECT id, name, created_at FROM projects WHERE user_id = $1
+                   UNION
+                   SELECT p.id, p.name, p.created_at FROM projects p
+                   JOIN team_members tm ON tm.project_id = p.id
+                   WHERE tm.user_id = $1 AND tm.status = 'active'
+               ) sub
+               ORDER BY created_at ASC""",
             current_user.user_id,
         )
     return [ProjectOut(id=r["id"], name=r["name"]) for r in rows]
@@ -105,19 +119,7 @@ async def create_project(
         pool = await get_pool()
     except RuntimeError:
         raise HTTPException(503, detail="Database not available")
-    # Check project limit from plan
-    async with pool.acquire() as conn:
-        sub = await conn.fetchrow(
-            "SELECT p.project_limit FROM subscriptions s JOIN plans p ON p.id = s.plan_id WHERE s.user_id = $1",
-            current_user.user_id,
-        )
-        limit = int(sub["project_limit"]) if sub else 1
-        count_row = await conn.fetchrow(
-            "SELECT count(*) AS n FROM projects WHERE user_id = $1", current_user.user_id
-        )
-        count = int(count_row["n"]) if count_row else 0
-    if count >= limit:
-        raise HTTPException(402, detail=f"Project limit reached ({limit}). Upgrade your plan to create more projects.")
+    await check_project_limit(pool, current_user.user_id)
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
             "INSERT INTO projects (name, user_id) VALUES ($1, $2) RETURNING id, name",
@@ -141,10 +143,11 @@ async def update_project(
         pool = await get_pool()
     except RuntimeError:
         raise HTTPException(503, detail="Database not available")
+    await check_project_permission(pool, current_user.user_id, project_id, "manage_config")
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
-            "UPDATE projects SET name=$1, updated_at=now() WHERE id=$2 AND user_id=$3 RETURNING id, name",
-            body.name, project_id, current_user.user_id,
+            "UPDATE projects SET name=$1, updated_at=now() WHERE id=$2 RETURNING id, name",
+            body.name, project_id,
         )
     if not row:
         raise HTTPException(404, detail="Project not found")
@@ -161,6 +164,7 @@ async def delete_project(
         pool = await get_pool()
     except RuntimeError:
         raise HTTPException(503, detail="Database not available")
+    await check_project_permission(pool, current_user.user_id, project_id, "delete_project")
     # Prevent deleting the last project
     async with pool.acquire() as conn:
         count_row = await conn.fetchrow(
@@ -185,10 +189,11 @@ async def get_widget_config(
         pool = await get_pool()
     except RuntimeError:
         raise HTTPException(503, detail="Database not available")
+    await check_project_permission(pool, current_user.user_id, project_id, "manage_config")
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
-            "SELECT widget_config FROM projects WHERE id = $1 AND user_id = $2",
-            project_id, current_user.user_id,
+            "SELECT widget_config FROM projects WHERE id = $1",
+            project_id,
         )
     if not row:
         raise HTTPException(404, detail="Project not found")
@@ -206,6 +211,7 @@ async def put_widget_config(
         pool = await get_pool()
     except RuntimeError:
         raise HTTPException(503, detail="Database not available")
+    await check_project_permission(pool, current_user.user_id, project_id, "manage_config")
     cfg = {
         "bot_name": body.bot_name,
         "avatar_url": body.avatar_url,
@@ -220,24 +226,27 @@ async def put_widget_config(
         "bot_msg_color": body.bot_msg_color,
         "bg_color": body.bg_color,
         "text_color": body.text_color,
+        "custom_css": _sanitize_custom_css(body.custom_css),
     }
     async with pool.acquire() as conn:
         await conn.execute(
             """
-            UPDATE projects SET widget_config = $1::jsonb, updated_at = now()
-            WHERE id = $2 AND user_id = $3
+            UPDATE projects
+            SET widget_config = COALESCE(widget_config, '{}')::jsonb || $1::jsonb,
+                updated_at = now()
+            WHERE id = $2
             """,
-            json.dumps(cfg), project_id, current_user.user_id,
+            json.dumps(cfg), project_id,
         )
         row = await conn.fetchrow(
-            "SELECT widget_config FROM projects WHERE id = $1 AND user_id = $2",
-            project_id, current_user.user_id,
+            "SELECT widget_config FROM projects WHERE id = $1",
+            project_id,
         )
     if not row:
         raise HTTPException(404, detail="Project not found")
     # Invalidate public widget config and query caches for this project
-    widget_config_cache.delete(str(project_id))
-    query_cache.delete_prefix("q:")
+    await widget_config_cache.adelete(str(project_id))
+    await query_cache.adelete_prefix("q:")
     return _widget_from_row(row)
 
 
@@ -257,6 +266,9 @@ class ChatbotConfigOut(BaseModel):
     role: str = "customer_support"
     custom_role_name: str = ""
     role_description: str = ""
+    enable_actions: bool = False
+    pii_mode: str = "off"
+    moderation_level: str = "off"
 
 
 class ChatbotConfigIn(BaseModel):
@@ -272,6 +284,9 @@ class ChatbotConfigIn(BaseModel):
     role: str = Field(default="customer_support", max_length=64)
     custom_role_name: str = Field(default="", max_length=100)
     role_description: str = Field(default="", max_length=2000)
+    enable_actions: bool = Field(default=False)
+    pii_mode: str = Field(default="off", max_length=16)
+    moderation_level: str = Field(default="off", max_length=16)
 
 
 _DEFAULT_FALLBACK = "I don't have enough information to answer that. Please try rephrasing or ask something covered in the uploaded documents."
@@ -293,6 +308,9 @@ def _chatbot_from_row(row) -> ChatbotConfigOut:
         role=cfg.get("role", "customer_support"),
         custom_role_name=cfg.get("custom_role_name", ""),
         role_description=cfg.get("role_description", ""),
+        enable_actions=bool(cfg.get("enable_actions", False)),
+        pii_mode=cfg.get("pii_mode", "off"),
+        moderation_level=cfg.get("moderation_level", "off"),
     )
 
 
@@ -306,14 +324,65 @@ async def get_chatbot_config(
         pool = await get_pool()
     except RuntimeError:
         raise HTTPException(503, detail="Database not available")
+    await check_project_permission(pool, current_user.user_id, project_id, "manage_config")
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
-            "SELECT chatbot_config FROM projects WHERE id = $1 AND user_id = $2",
-            project_id, current_user.user_id,
+            "SELECT chatbot_config FROM projects WHERE id = $1",
+            project_id,
         )
     if not row:
         raise HTTPException(404, detail="Project not found")
     return _chatbot_from_row(row)
+
+
+class EmbedStatusOut(BaseModel):
+    activated: bool
+
+
+@router.get("/{project_id}/embed-status", response_model=EmbedStatusOut)
+async def get_embed_status(
+    project_id: UUID,
+    current_user: TokenData = Depends(get_current_user),
+) -> EmbedStatusOut:
+    """Returns whether the embed snippet has been used (any chat session exists for the project)."""
+    try:
+        pool = await get_pool()
+    except RuntimeError:
+        raise HTTPException(503, detail="Database not available")
+    await check_project_permission(pool, current_user.user_id, project_id, "view_analytics")
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT widget_config FROM projects WHERE id = $1",
+            project_id,
+        )
+        if not row:
+            raise HTTPException(404, detail="Project not found")
+
+        raw = row["widget_config"]
+        cfg = json.loads(raw) if isinstance(raw, str) else (raw or {})
+
+        # Already flagged in DB — fast path
+        if cfg.get("embed_activated"):
+            return EmbedStatusOut(activated=True)
+
+        # Check if any chat session exists for this project — most reliable signal
+        session_row = await conn.fetchrow(
+            "SELECT 1 FROM chat_sessions WHERE project_id = $1 LIMIT 1",
+            project_id,
+        )
+        activated = session_row is not None
+
+        if activated:
+            # Persist the flag so future calls hit the fast path
+            await conn.execute(
+                "UPDATE projects SET widget_config = "
+                "COALESCE(widget_config, '{}')::jsonb || '{\"embed_activated\": true}'::jsonb "
+                "WHERE id = $1",
+                project_id,
+            )
+            await widget_config_cache.adelete(str(project_id))
+
+        return EmbedStatusOut(activated=activated)
 
 
 @router.put("/{project_id}/chatbot-config", response_model=ChatbotConfigOut)
@@ -327,6 +396,7 @@ async def put_chatbot_config(
         pool = await get_pool()
     except RuntimeError:
         raise HTTPException(503, detail="Database not available")
+    await check_project_permission(pool, current_user.user_id, project_id, "manage_config")
     cfg = {
         "greeting": body.greeting,
         "fallback_answer": body.fallback_answer or _DEFAULT_FALLBACK,
@@ -340,18 +410,21 @@ async def put_chatbot_config(
         "role": body.role,
         "custom_role_name": body.custom_role_name,
         "role_description": body.role_description,
+        "enable_actions": body.enable_actions,
+        "pii_mode": body.pii_mode,
+        "moderation_level": body.moderation_level,
     }
     async with pool.acquire() as conn:
         await conn.execute(
             """
             UPDATE projects SET chatbot_config = $1::jsonb, updated_at = now()
-            WHERE id = $2 AND user_id = $3
+            WHERE id = $2
             """,
-            json.dumps(cfg), project_id, current_user.user_id,
+            json.dumps(cfg), project_id,
         )
         row = await conn.fetchrow(
-            "SELECT chatbot_config FROM projects WHERE id = $1 AND user_id = $2",
-            project_id, current_user.user_id,
+            "SELECT chatbot_config FROM projects WHERE id = $1",
+            project_id,
         )
     if not row:
         raise HTTPException(404, detail="Project not found")

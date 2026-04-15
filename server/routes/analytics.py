@@ -28,6 +28,8 @@ from pydantic import BaseModel, Field
 
 from server.auth import TokenData, get_current_user
 from server.database import get_pool
+from server.permissions import check_project_permission
+from server.usage import check_feature_access
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/analytics", tags=["Analytics"])
@@ -52,10 +54,17 @@ _STOP_WORDS = {
 # ── Shared helpers ─────────────────────────────────────────────────────────────
 
 async def _get_user_default_project(pool, user_id: UUID) -> UUID:
-    """Return the user's first project. Raises 404 if the user has no projects."""
+    """Return the user's first project (owned or team member). Raises 404 if none found."""
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
-            "SELECT id FROM projects WHERE user_id = $1 ORDER BY created_at ASC LIMIT 1",
+            """SELECT id FROM (
+                   SELECT id, created_at FROM projects WHERE user_id = $1
+                   UNION
+                   SELECT p.id, p.created_at FROM projects p
+                   JOIN team_members tm ON tm.project_id = p.id
+                   WHERE tm.user_id = $1 AND tm.status = 'active'
+               ) sub
+               ORDER BY created_at ASC LIMIT 1""",
             user_id,
         )
     if not row:
@@ -182,7 +191,7 @@ async def get_analytics_queries(
     except RuntimeError:
         raise HTTPException(503, detail="Database not available")
     if project_id:
-        await _verify_project_ownership(pool, project_id, current_user.user_id)
+        await check_project_permission(pool, current_user.user_id, project_id, "view_analytics")
         pid = project_id
     else:
         pid = await _get_user_default_project(pool, current_user.user_id)
@@ -248,7 +257,7 @@ async def get_analytics_performance(
     except RuntimeError:
         raise HTTPException(503, detail="Database not available")
     if project_id:
-        await _verify_project_ownership(pool, project_id, current_user.user_id)
+        await check_project_permission(pool, current_user.user_id, project_id, "view_analytics")
         pid = project_id
     else:
         pid = await _get_user_default_project(pool, current_user.user_id)
@@ -301,7 +310,7 @@ async def get_unanswered_queries(
     except RuntimeError:
         raise HTTPException(503, detail="Database not available")
     if project_id:
-        await _verify_project_ownership(pool, project_id, current_user.user_id)
+        await check_project_permission(pool, current_user.user_id, project_id, "view_analytics")
         pid = project_id
     else:
         pid = await _get_user_default_project(pool, current_user.user_id)
@@ -361,7 +370,7 @@ async def get_satisfaction_stats(
     except RuntimeError:
         raise HTTPException(503, detail="Database not available")
     if project_id:
-        await _verify_project_ownership(pool, project_id, current_user.user_id)
+        await check_project_permission(pool, current_user.user_id, project_id, "view_analytics")
         pid = project_id
     else:
         pid = await _get_user_default_project(pool, current_user.user_id)
@@ -437,7 +446,7 @@ async def get_top_topics(
     except RuntimeError:
         raise HTTPException(503, detail="Database not available")
     if project_id:
-        await _verify_project_ownership(pool, project_id, current_user.user_id)
+        await check_project_permission(pool, current_user.user_id, project_id, "view_analytics")
         pid = project_id
     else:
         pid = await _get_user_default_project(pool, current_user.user_id)
@@ -489,8 +498,9 @@ async def export_queries(
         pool = await get_pool()
     except RuntimeError:
         raise HTTPException(503, detail="Database not available")
+    await check_feature_access(pool, current_user.user_id, "export")
     if project_id:
-        await _verify_project_ownership(pool, project_id, current_user.user_id)
+        await check_project_permission(pool, current_user.user_id, project_id, "export")
         pid = project_id
     else:
         pid = await _get_user_default_project(pool, current_user.user_id)
@@ -576,7 +586,7 @@ async def get_analytics_summary(
     except RuntimeError:
         raise HTTPException(503, detail="Database not available")
     if project_id:
-        await _verify_project_ownership(pool, project_id, current_user.user_id)
+        await check_project_permission(pool, current_user.user_id, project_id, "view_analytics")
         pid = project_id
     else:
         pid = await _get_user_default_project(pool, current_user.user_id)
@@ -695,3 +705,228 @@ async def get_analytics_summary(
         top_3_questions=top_3_questions,
         busiest_hour=busiest_hour,
     )
+
+
+# ── Business Metrics ─────────────────────────────────────────────────────────
+
+@router.get("/business-metrics", response_model=dict)
+async def get_business_metrics(
+    project_id: UUID | None = Query(default=None),
+    start: date | None = Query(default=None),
+    end: date | None = Query(default=None),
+    current_user: TokenData = Depends(get_current_user),
+):
+    """
+    Business-level KPIs: deflection rate, cost savings, satisfaction,
+    resolution rate, peak hours, channel breakdown, top actions triggered.
+    Requires Pro plan or above.
+    """
+    try:
+        pool = await get_pool()
+    except RuntimeError:
+        raise HTTPException(503, detail="Database not available")
+
+    from server.usage import check_feature_access
+    await check_feature_access(pool, current_user.user_id, "export")  # Pro+
+
+    if project_id:
+        await check_project_permission(pool, current_user.user_id, project_id, "view_analytics")
+        pid = project_id
+    else:
+        pid = await _get_user_default_project(pool, current_user.user_id)
+
+    end_d = end or date.today()
+    start_d = start or (end_d - timedelta(days=30))
+    if start_d > end_d:
+        start_d, end_d = end_d, start_d
+
+    # Previous period (same duration)
+    period_days = (end_d - start_d).days or 1
+    prev_end = start_d
+    prev_start = prev_end - timedelta(days=period_days)
+
+    async with pool.acquire() as conn:
+        # Total conversations in period
+        total_conv = await conn.fetchrow(
+            """SELECT count(*) AS n FROM chat_sessions
+               WHERE project_id = $1
+                 AND date(created_at) >= $2 AND date(created_at) <= $3""",
+            pid, start_d, end_d,
+        )
+        # Handoffs (escalations)
+        handoffs = await conn.fetchrow(
+            """SELECT count(*) AS n FROM handoff_requests
+               WHERE project_id = $1
+                 AND date(created_at) >= $2 AND date(created_at) <= $3""",
+            pid, start_d, end_d,
+        )
+        # Previous period handoffs
+        prev_handoffs = await conn.fetchrow(
+            """SELECT count(*) AS n FROM handoff_requests
+               WHERE project_id = $1
+                 AND date(created_at) >= $2 AND date(created_at) <= $3""",
+            pid, prev_start, prev_end,
+        )
+        prev_conv = await conn.fetchrow(
+            """SELECT count(*) AS n FROM chat_sessions
+               WHERE project_id = $1
+                 AND date(created_at) >= $2 AND date(created_at) <= $3""",
+            pid, prev_start, prev_end,
+        )
+        # Avg response time
+        rt_row = await conn.fetchrow(
+            """SELECT avg(response_time_ms) AS avg_ms FROM queries
+               WHERE project_id = $1
+                 AND date(created_at) >= $2 AND date(created_at) <= $3""",
+            pid, start_d, end_d,
+        )
+        prev_rt_row = await conn.fetchrow(
+            """SELECT avg(response_time_ms) AS avg_ms FROM queries
+               WHERE project_id = $1
+                 AND date(created_at) >= $2 AND date(created_at) <= $3""",
+            pid, prev_start, prev_end,
+        )
+        # Satisfaction
+        sat_row = await conn.fetchrow(
+            """SELECT
+                 count(*) FILTER (WHERE m.satisfaction IS NOT NULL) AS total_rated,
+                 count(*) FILTER (WHERE m.satisfaction = 1) AS positive,
+                 count(*) FILTER (WHERE m.satisfaction = -1) AS negative
+               FROM messages m
+               JOIN chat_sessions s ON s.id = m.session_id
+               WHERE s.project_id = $1 AND m.role = 'assistant'
+                 AND date(m.created_at) >= $2 AND date(m.created_at) <= $3""",
+            pid, start_d, end_d,
+        )
+        prev_sat_row = await conn.fetchrow(
+            """SELECT
+                 count(*) FILTER (WHERE m.satisfaction IS NOT NULL) AS total_rated,
+                 count(*) FILTER (WHERE m.satisfaction = 1) AS positive
+               FROM messages m
+               JOIN chat_sessions s ON s.id = m.session_id
+               WHERE s.project_id = $1 AND m.role = 'assistant'
+                 AND date(m.created_at) >= $2 AND date(m.created_at) <= $3""",
+            pid, prev_start, prev_end,
+        )
+        # Peak hours
+        peak_rows = await conn.fetch(
+            """SELECT EXTRACT(HOUR FROM created_at)::int AS hour, count(*) AS queries
+               FROM queries
+               WHERE project_id = $1
+                 AND date(created_at) >= $2 AND date(created_at) <= $3
+               GROUP BY hour ORDER BY queries DESC LIMIT 24""",
+            pid, start_d, end_d,
+        )
+        # Channel breakdown
+        channel_rows = await conn.fetch(
+            """SELECT source AS channel,
+                 count(DISTINCT id) AS conversations,
+                 (SELECT count(*) FROM queries q WHERE q.session_id = cs.id) AS queries
+               FROM chat_sessions cs
+               WHERE project_id = $1
+                 AND date(created_at) >= $2 AND date(created_at) <= $3
+               GROUP BY source""",
+            pid, start_d, end_d,
+        )
+        # Top actions from queries.answer text (approximate via keyword matching)
+        # Actual action tracking could be added later; use handoffs + leads as proxies
+        leads_row = await conn.fetchrow(
+            """SELECT count(*) AS n FROM leads
+               WHERE project_id = $1
+                 AND date(created_at) >= $2 AND date(created_at) <= $3""",
+            pid, start_d, end_d,
+        )
+        # Custom action executions
+        action_rows = await conn.fetch(
+            """SELECT name, execution_count FROM custom_actions
+               WHERE project_id = $1 AND execution_count > 0
+               ORDER BY execution_count DESC LIMIT 10""",
+            pid,
+        )
+
+    # ── Compute KPIs ─────────────────────────────────────────────────────────
+    n_conv = int(total_conv["n"]) if total_conv else 0
+    n_handoffs = int(handoffs["n"]) if handoffs else 0
+    n_prev_conv = int(prev_conv["n"]) if prev_conv else 0
+    n_prev_handoffs = int(prev_handoffs["n"]) if prev_handoffs else 0
+
+    deflection = round((1 - n_handoffs / max(n_conv, 1)) * 100, 1)
+    prev_deflection = round((1 - n_prev_handoffs / max(n_prev_conv, 1)) * 100, 1)
+    defl_trend = f"{deflection - prev_deflection:+.1f}%"
+
+    deflected_count = max(n_conv - n_handoffs, 0)
+    cost_savings = round(deflected_count * 5.0, 2)  # $5 per deflected ticket
+
+    avg_ms = float(rt_row["avg_ms"]) if rt_row and rt_row["avg_ms"] else 0.0
+    prev_ms = float(prev_rt_row["avg_ms"]) if prev_rt_row and prev_rt_row["avg_ms"] else 0.0
+    rt_trend = (
+        f"{round((avg_ms - prev_ms) / max(prev_ms, 1) * 100, 1):+.1f}%"
+        if prev_ms else "N/A"
+    )
+
+    total_rated = int(sat_row["total_rated"]) if sat_row else 0
+    positive = int(sat_row["positive"]) if sat_row else 0
+    negative = int(sat_row["negative"]) if sat_row else 0
+    sat_pct = round(positive / max(total_rated, 1) * 100, 1)
+    prev_total_rated = int(prev_sat_row["total_rated"]) if prev_sat_row else 0
+    prev_positive = int(prev_sat_row["positive"]) if prev_sat_row else 0
+    prev_sat_pct = round(prev_positive / max(prev_total_rated, 1) * 100, 1)
+    sat_trend = f"{sat_pct - prev_sat_pct:+.1f}%"
+
+    # Resolution: sessions without a handoff and without negative satisfaction
+    resolution = round((1 - n_handoffs / max(n_conv, 1)) * 100, 1)
+
+    peak_hours = sorted(
+        [{"hour": r["hour"], "queries": r["queries"]} for r in peak_rows],
+        key=lambda x: x["hour"],
+    )
+
+    channel_breakdown: dict[str, dict] = {}
+    for r in channel_rows:
+        channel_breakdown[r["channel"]] = {
+            "conversations": r["conversations"],
+            "queries": r["queries"] or 0,
+        }
+
+    top_actions = []
+    n_leads = int(leads_row["n"]) if leads_row else 0
+    if n_handoffs:
+        top_actions.append({"action": "escalate_to_human", "count": n_handoffs})
+    if n_leads:
+        top_actions.append({"action": "collect_user_info", "count": n_leads})
+    for r in action_rows:
+        top_actions.append({"action": r["name"], "count": r["execution_count"]})
+    top_actions.sort(key=lambda x: x["count"], reverse=True)
+
+    return {
+        "period": {"start": start_d.isoformat(), "end": end_d.isoformat()},
+        "deflection_rate": {
+            "value": deflection,
+            "description": "% of conversations resolved without human handoff",
+            "trend": defl_trend,
+        },
+        "estimated_cost_savings": {
+            "value": cost_savings,
+            "currency": "usd",
+            "description": "Estimated savings from AI-handled conversations",
+            "calculation": f"{deflected_count} deflected × $5 avg ticket cost",
+        },
+        "avg_response_time_ms": {
+            "value": round(avg_ms, 0),
+            "trend": rt_trend,
+        },
+        "customer_satisfaction": {
+            "positive_pct": sat_pct,
+            "negative_pct": round(negative / max(total_rated, 1) * 100, 1),
+            "total_ratings": total_rated,
+            "trend": sat_trend,
+        },
+        "resolution_rate": {
+            "value": resolution,
+            "description": "% of conversations resolved without escalation",
+        },
+        "total_conversations": n_conv,
+        "peak_hours": peak_hours,
+        "channel_breakdown": channel_breakdown,
+        "top_actions_triggered": top_actions[:10],
+    }

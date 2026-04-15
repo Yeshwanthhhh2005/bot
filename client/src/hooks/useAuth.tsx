@@ -9,6 +9,7 @@ const PROJECT_KEY = "botgpt_project_id";
 interface AuthUser {
   id: string;
   email: string;
+  name: string;
 }
 
 interface AuthContextType {
@@ -43,7 +44,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const accessToken = session.access_token;
     localStorage.setItem(TOKEN_KEY, accessToken);
     setToken(accessToken);
-    setUser({ id: session.user.id, email: session.user.email ?? "" });
+    const email = session.user.email ?? "";
+    const name = (session.user.user_metadata?.name as string | undefined)
+      || (session.user.user_metadata?.full_name as string | undefined)
+      || email.split("@")[0];
+    setUser({ id: session.user.id, email, name });
 
     try {
       const res = await fetch("/api/auth/me", {

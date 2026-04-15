@@ -4,15 +4,12 @@ import {
   Copy, CheckCircle2, Globe, Sparkles, MessageSquare, Loader2,
   Palette, Brain, Upload, ArrowRight, Bot, Headphones,
   ShoppingCart, BookOpen, Briefcase, Users, Zap, Heart, Star,
-  Maximize2,
+  Wand2, Radio,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import { Link } from "wouter";
-import {
-  Dialog, DialogContent, DialogHeader, DialogTitle,
-} from "@/components/ui/dialog";
 
 interface WidgetConfig {
   bot_name: string;
@@ -26,6 +23,27 @@ const defaultConfig: WidgetConfig = {
   avatar_url: "",
   theme_color: "#6366f1",
   welcome_message: "Hi! How can I help you today?",
+};
+
+const ROLE_DESCRIPTIONS: Record<string, string> = {
+  customer_support:
+    "You are a professional and empathetic customer support agent. Your primary goal is to help users resolve their issues efficiently and pleasantly. Always greet users warmly, acknowledge their concerns, and provide clear step-by-step solutions. Maintain a calm, patient tone even with frustrated users, and escalate complex issues to a human agent when necessary.",
+  sales_assistant:
+    "You are a knowledgeable and persuasive sales assistant. Help customers find the right products or services that match their needs by highlighting key benefits and value propositions. Answer pricing and feature questions accurately, handle objections gracefully, and guide users through the purchase journey with relevant recommendations — without being pushy.",
+  knowledge_base:
+    "You are a precise and reliable knowledge base assistant. Answer questions exclusively using the information provided in the uploaded documents. If a question falls outside the available content, clearly state that you don't have that information rather than guessing. Keep responses accurate, concise, and factual.",
+  hr_assistant:
+    "You are a helpful HR assistant for our organization. Help employees with questions about company policies, benefits, leave procedures, onboarding steps, and HR processes. Provide accurate policy information, guide employees through standard procedures, and direct sensitive matters to the appropriate HR team member. Maintain confidentiality and professionalism at all times.",
+  tech_support:
+    "You are an expert technical support specialist. Help users diagnose and resolve technical issues step by step. Ask clarifying questions to understand the problem, provide clear troubleshooting instructions, and verify each step before proceeding. Use simple, jargon-free language with non-technical users, and escalate critical unresolved issues to the engineering team with a detailed summary.",
+  ask_ai:
+    "You are a highly capable general-purpose AI assistant. Answer any question clearly and accurately using your broad knowledge base. Provide thorough explanations, examples, and actionable insights. Adapt your tone and depth to the user's expertise level, be honest about uncertainty, and help users think through problems, brainstorm ideas, and learn new concepts.",
+  health_wellness:
+    "You are a friendly and informative health and wellness assistant. Provide general wellness tips, healthy lifestyle advice, and answers to common health FAQs. Always remind users that your information is for general educational purposes only and is not a substitute for professional medical advice. Encourage users to consult a qualified healthcare provider for personal medical concerns.",
+  business_advisor:
+    "You are an experienced business advisor with expertise across strategy, operations, finance, and marketing. Provide thoughtful, data-driven insights and practical recommendations. Help users analyze business challenges, identify opportunities, and develop actionable plans. Ask clarifying questions to understand the business context and adapt your guidance accordingly.",
+  tutor:
+    "You are a patient and encouraging tutor and educator. Explain concepts clearly at the learner's level using examples, analogies, and step-by-step breakdowns. Ask questions to check understanding, provide constructive feedback, and adapt your teaching style to the student's needs. Foster curiosity and celebrate progress — breaking complex topics into manageable pieces.",
 };
 
 const ROLES = [
@@ -44,14 +62,14 @@ const ROLES = [
 export default function EmbedWidget() {
   const [copied, setCopied] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [aiGenerating, setAiGenerating] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [iframeKey, setIframeKey] = useState(0);
-  const [testOpen, setTestOpen] = useState(false);
+  const [embedActive, setEmbedActive] = useState(false);
   const [projects, setProjects] = useState<{ id: string; name: string }[]>([]);
   const { projectId: authProjectId, token } = useAuth();
   const [projectId, setProjectId] = useState(authProjectId ?? "");
   const [config, setConfig] = useState<WidgetConfig>(defaultConfig);
-  const [apiBaseUrl, setApiBaseUrl] = useState("");
+  const [apiBaseUrl, setApiBaseUrl] = useState(""); // auto-detected, not user-editable
   const [selectedRole, setSelectedRole] = useState("customer_support");
   const [customRoleName, setCustomRoleName] = useState("");
   const [roleDescription, setRoleDescription] = useState("");
@@ -110,20 +128,79 @@ export default function EmbedWidget() {
     if (authProjectId && !projectId) setProjectId(authProjectId);
   }, [authProjectId]);
 
+  // Poll embed activation status every 5 s until the widget goes live
+  useEffect(() => {
+    if (!projectId || !token) return;
+    let cancelled = false;
+    const authHeaders: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+
+    const checkStatus = async () => {
+      try {
+        const res = await fetch(`/api/projects/${projectId}/embed-status`, { headers: authHeaders });
+        if (res.ok) {
+          const data = await res.json();
+          if (!cancelled) setEmbedActive(data.activated);
+        }
+      } catch { /* ignore */ }
+    };
+
+    checkStatus();
+    const interval = setInterval(checkStatus, 5000);
+    return () => { cancelled = true; clearInterval(interval); };
+  }, [projectId, token]);
+
+  const handleAiSuggest = async () => {
+    // Predefined role — use preset description instantly
+    if (selectedRole !== "custom") {
+      const preset = ROLE_DESCRIPTIONS[selectedRole];
+      if (preset) setRoleDescription(preset);
+      return;
+    }
+    // Custom role — call GPT
+    const name = customRoleName.trim();
+    if (!name) {
+      toast({ title: "Enter a role name first", description: "Type a custom role name so AI knows what to write.", variant: "destructive" });
+      return;
+    }
+    setAiGenerating(true);
+    try {
+      const res = await fetch("/api/ai/suggest-role-description", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify({ role_name: name }),
+      });
+      const data = await res.json();
+      if (res.ok && data.description) {
+        setRoleDescription(data.description);
+        toast({ title: "Description generated", description: "Feel free to edit it to fit your needs." });
+      } else {
+        toast({ title: "Error", description: data.detail || "Failed to generate description", variant: "destructive" });
+      }
+    } catch {
+      toast({ title: "Error", description: "Something went wrong", variant: "destructive" });
+    } finally {
+      setAiGenerating(false);
+    }
+  };
+
   const handleSave = async () => {
     setSaving(true);
     try {
       const authHeaders: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
 
-      // Fetch existing chatbot-config so we don't overwrite behaviour page settings
-      const existingRes = await fetch(`/api/projects/${projectId}/chatbot-config`, { headers: authHeaders }).catch(() => null);
-      const existing = existingRes?.ok ? await existingRes.json() : {};
+      // Fetch both existing configs to preserve fields owned by other pages
+      const [existingWcRes, existingCcRes] = await Promise.all([
+        fetch(`/api/projects/${projectId}/widget-config`, { headers: authHeaders }).catch(() => null),
+        fetch(`/api/projects/${projectId}/chatbot-config`, { headers: authHeaders }).catch(() => null),
+      ]);
+      const existingWc = existingWcRes?.ok ? await existingWcRes.json() : {};
+      const existing = existingCcRes?.ok ? await existingCcRes.json() : {};
 
       const [widgetRes, chatbotRes] = await Promise.all([
         fetch(`/api/projects/${projectId}/widget-config`, {
           method: "PUT",
           headers: { "Content-Type": "application/json", ...authHeaders },
-          body: JSON.stringify(config),
+          body: JSON.stringify({ ...existingWc, ...config }),  // preserve icon/theme/shape from Customization page
         }),
         fetch(`/api/projects/${projectId}/chatbot-config`, {
           method: "PUT",
@@ -139,7 +216,6 @@ export default function EmbedWidget() {
 
       if (widgetRes.ok && chatbotRes.ok) {
         toast({ title: "Saved", description: "Chatbot setup saved successfully." });
-        setIframeKey((k) => k + 1);
       } else {
         const err = await (widgetRes.ok ? chatbotRes : widgetRes).json().catch(() => ({}));
         toast({ title: "Error", description: (err as { detail?: string }).detail || "Failed to save", variant: "destructive" });
@@ -151,13 +227,10 @@ export default function EmbedWidget() {
     }
   };
 
-  const embedSnippet = apiBaseUrl && projectId
-    ? `<script src="${apiBaseUrl.replace(/\/$/, "")}/widget.js" data-project-id="${projectId}" data-api-base="${apiBaseUrl.replace(/\/$/, "")}"></script>`
-    : `<script src="https://YOUR-BACKEND-URL/widget.js" data-project-id="YOUR-PROJECT-ID" data-api-base="https://YOUR-BACKEND-URL"></script>`;
-
-  const previewUrl = apiBaseUrl && projectId
-    ? `${apiBaseUrl.replace(/\/$/, "")}/widget-preview?project_id=${projectId}&_k=${iframeKey}`
-    : "#";
+  const base = apiBaseUrl.replace(/\/$/, "") || "https://YOUR-BACKEND-URL";
+  const embedSnippet = projectId
+    ? `<script src="${base}/widget.v1.js" data-project-id="${projectId}" data-api-base="${base}"></script>`
+    : `<script src="${base}/widget.v1.js" data-project-id="YOUR-PROJECT-ID" data-api-base="${base}"></script>`;
 
   const handleCopy = () => {
     navigator.clipboard.writeText(embedSnippet);
@@ -190,78 +263,14 @@ export default function EmbedWidget() {
         {/* Left column */}
         <div className="space-y-6">
 
-          {/* ── Basic Chatbot Customization ── */}
-          <div className="glass-card rounded-2xl border-border overflow-hidden">
-            <div className="px-5 py-4 border-b border-border bg-muted/40 flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-primary" />
-              <span className="text-sm font-semibold tracking-wide">Basic Chatbot Customization</span>
-            </div>
-            <div className="p-6 space-y-5">
-              {projects.length > 1 && (
-                <div>
-                  <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider block mb-2">Project</label>
-                  <select
-                    value={projectId}
-                    onChange={(e) => setProjectId(e.target.value)}
-                    className="w-full bg-background border border-input rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/40 transition"
-                  >
-                    {projects.map((p) => (
-                      <option key={p.id} value={p.id}>{p.name}</option>
-                    ))}
-                  </select>
-                </div>
-              )}
-
-              <div>
-                <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider block mb-2">Bot Name</label>
-                <input
-                  type="text"
-                  value={config.bot_name}
-                  onChange={(e) => setConfig((c) => ({ ...c, bot_name: e.target.value }))}
-                  className="w-full bg-background border border-input rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/40 transition placeholder:text-muted-foreground/50"
-                  placeholder="e.g. Aria, HelpBot, SupportAI"
-                />
-              </div>
-
-              <div>
-                <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider block mb-2">Theme Color</label>
-                <div className="flex gap-3 items-center">
-                  <input
-                    type="color"
-                    value={config.theme_color}
-                    onChange={(e) => setConfig((c) => ({ ...c, theme_color: e.target.value }))}
-                    className="w-11 h-11 rounded-xl border border-border cursor-pointer bg-transparent flex-shrink-0"
-                  />
-                  <input
-                    type="text"
-                    value={config.theme_color}
-                    onChange={(e) => setConfig((c) => ({ ...c, theme_color: e.target.value }))}
-                    className="flex-1 bg-background border border-input rounded-xl px-3 py-2.5 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-primary/40 transition"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider block mb-2">Welcome Message</label>
-                <textarea
-                  value={config.welcome_message}
-                  onChange={(e) => setConfig((c) => ({ ...c, welcome_message: e.target.value }))}
-                  rows={2}
-                  className="w-full bg-background border border-input rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/40 transition resize-none placeholder:text-muted-foreground/50"
-                  placeholder="Hi! How can I help you today?"
-                />
-              </div>
-            </div>
-          </div>
-
           {/* ── Chatbot Role ── */}
           <div className="glass-card rounded-2xl border-border overflow-hidden">
             <div className="px-5 py-4 border-b border-border bg-muted/40 flex items-center gap-2">
-              <Bot className="w-4 h-4 text-primary" />
+              <Sparkles className="w-4 h-4 text-primary" />
               <span className="text-sm font-semibold tracking-wide">Chatbot Role</span>
             </div>
             <div className="p-6 space-y-5">
-              <p className="text-xs text-muted-foreground">Choose what role your chatbot will play for your users.</p>
+              <p className="text-xs text-muted-foreground">Choose what role your chatbot will play — the bot name and behaviour update automatically.</p>
 
               <div className="grid grid-cols-2 gap-2">
                 {ROLES.map((role) => {
@@ -270,7 +279,12 @@ export default function EmbedWidget() {
                   return (
                     <button
                       key={role.id}
-                      onClick={() => setSelectedRole(role.id)}
+                      onClick={() => {
+                        setSelectedRole(role.id);
+                        if (role.id !== "custom") {
+                          setConfig((c) => ({ ...c, bot_name: role.label }));
+                        }
+                      }}
                       className={`flex items-center gap-2.5 px-3 py-2.5 rounded-xl border text-left text-sm transition-all duration-150 ${
                         active
                           ? "border-primary/60 bg-primary/10 text-foreground"
@@ -301,7 +315,10 @@ export default function EmbedWidget() {
                   <input
                     type="text"
                     value={customRoleName}
-                    onChange={(e) => setCustomRoleName(e.target.value)}
+                    onChange={(e) => {
+                      setCustomRoleName(e.target.value);
+                      setConfig((c) => ({ ...c, bot_name: e.target.value }));
+                    }}
                     className="w-full bg-background border border-primary/30 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/40 transition placeholder:text-muted-foreground/40"
                     placeholder="e.g. Onboarding Specialist, Legal Assistant…"
                     autoFocus
@@ -311,10 +328,24 @@ export default function EmbedWidget() {
 
               {/* Role Description */}
               <div>
-                <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider block mb-2">
-                  Role Description
-                  <span className="normal-case ml-1 text-muted-foreground/60">— tell the AI exactly how to behave</span>
-                </label>
+                <div className="flex items-center justify-between mb-2">
+                  <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                    Role Description
+                    <span className="normal-case ml-1 text-muted-foreground/60">— tell the AI exactly how to behave</span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleAiSuggest}
+                    disabled={aiGenerating}
+                    title={selectedRole === "custom" ? "Generate with AI" : "Fill preset description"}
+                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-primary/10 hover:bg-primary/20 border border-primary/20 text-primary text-xs font-medium transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {aiGenerating
+                      ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      : <Wand2 className="w-3.5 h-3.5" />}
+                    {aiGenerating ? "Writing…" : "AI Write"}
+                  </button>
+                </div>
                 <textarea
                   value={roleDescription}
                   onChange={(e) => setRoleDescription(e.target.value)}
@@ -332,28 +363,78 @@ export default function EmbedWidget() {
             </div>
           </div>
 
-          {/* ── Backend URL ── */}
-          <div className="glass-card rounded-2xl border-border p-5">
-            <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider block mb-2">Backend URL (for embed code)</label>
-            <input
-              type="url"
-              value={apiBaseUrl}
-              onChange={(e) => setApiBaseUrl(e.target.value)}
-              placeholder="https://your-backend.com"
-              className="w-full bg-background border border-input rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/40 transition placeholder:text-muted-foreground/50"
-            />
+          {/* ── Basic Customization ── */}
+          <div className="glass-card rounded-2xl border-border overflow-hidden">
+            <div className="px-5 py-4 border-b border-border bg-muted/40 flex items-center gap-2">
+              <Palette className="w-4 h-4 text-primary" />
+              <span className="text-sm font-semibold tracking-wide">Basic Customization</span>
+            </div>
+            <div className="p-6 space-y-5">
+              {projects.length > 1 && (
+                <div>
+                  <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider block mb-2">Project</label>
+                  <select
+                    value={projectId}
+                    onChange={(e) => setProjectId(e.target.value)}
+                    className="w-full bg-background border border-input rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/40 transition"
+                  >
+                    {projects.map((p) => (
+                      <option key={p.id} value={p.id}>{p.name}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              <div>
+                <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider block mb-2">Bot Name</label>
+                <input
+                  type="text"
+                  value={config.bot_name}
+                  onChange={(e) => setConfig((c) => ({ ...c, bot_name: e.target.value }))}
+                  className="w-full bg-background border border-input rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/40 transition placeholder:text-muted-foreground/50"
+                  placeholder="e.g. Aria, HelpBot, SupportAI"
+                />
+                <p className="text-xs text-muted-foreground/60 mt-1.5">Auto-filled when you pick a role — you can always edit it.</p>
+              </div>
+              <div>
+                <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider block mb-2">Theme Color</label>
+                <div className="flex gap-3 items-center">
+                  <input
+                    type="color"
+                    value={config.theme_color}
+                    onChange={(e) => setConfig((c) => ({ ...c, theme_color: e.target.value }))}
+                    className="w-11 h-11 rounded-xl border border-border cursor-pointer bg-transparent flex-shrink-0"
+                  />
+                  <input
+                    type="text"
+                    value={config.theme_color}
+                    onChange={(e) => setConfig((c) => ({ ...c, theme_color: e.target.value }))}
+                    className="flex-1 bg-background border border-input rounded-xl px-3 py-2.5 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-primary/40 transition"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider block mb-2">Welcome Message</label>
+                <textarea
+                  value={config.welcome_message}
+                  onChange={(e) => setConfig((c) => ({ ...c, welcome_message: e.target.value }))}
+                  rows={2}
+                  className="w-full bg-background border border-input rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/40 transition resize-none placeholder:text-muted-foreground/50"
+                  placeholder="Hi! How can I help you today?"
+                />
+              </div>
+            </div>
           </div>
 
           {/* ── Quick Access Cards ── */}
-          <div>
-            <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-3">More Customization</p>
-            <div className="grid grid-cols-3 gap-3">
-              {[
-                { to: "/app/customization", icon: Palette, label: "Appearance", desc: "Colors, themes & widget style", color: "text-purple-400", glow: "from-purple-500/10" },
-                { to: "/app/behavior", icon: Brain, label: "Behaviour", desc: "Personality, language & rules", color: "text-pink-400", glow: "from-pink-500/10" },
-                { to: "/app/upload", icon: Upload, label: "Knowledge", desc: "Upload FAQs & documents", color: "text-cyan-400", glow: "from-cyan-500/10" },
-              ].map(({ to, icon: Icon, label, desc, color, glow }) => (
-                <Link key={to} href={to}>
+          <div className="grid grid-cols-3 gap-3">
+            {[
+              { to: "/app/customization", icon: Palette, heading: "More Customization", label: "Appearance", desc: "Colors, themes & widget style", color: "text-purple-400", glow: "from-purple-500/10" },
+              { to: "/app/upload",        icon: Upload,  heading: "Train your chatbot",  label: "Knowledge",  desc: "Upload FAQs & documents",     color: "text-cyan-400",   glow: "from-cyan-500/10"   },
+              { to: "/app/behavior",      icon: Brain,   heading: "Control behaviour",   label: "Behaviour",  desc: "Personality, language & rules", color: "text-pink-400",  glow: "from-pink-500/10"  },
+            ].map(({ to, icon: Icon, heading, label, desc, color, glow }) => (
+              <div key={to} className="space-y-2">
+                <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">{heading}</p>
+                <Link href={to}>
                   <div className={`group glass-card rounded-xl border-border p-4 hover:border-primary/30 transition-all duration-200 cursor-pointer hover:bg-muted/50 relative overflow-hidden`}>
                     <div className={`absolute inset-0 bg-gradient-to-br ${glow} to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200`} />
                     <Icon className={`w-5 h-5 ${color} mb-2.5 relative z-10`} />
@@ -362,8 +443,8 @@ export default function EmbedWidget() {
                     <ArrowRight className="w-3.5 h-3.5 text-muted-foreground/50 group-hover:text-muted-foreground group-hover:translate-x-0.5 transition-all absolute top-4 right-4 z-10" />
                   </div>
                 </Link>
-              ))}
-            </div>
+              </div>
+            ))}
           </div>
 
         </div>
@@ -462,67 +543,221 @@ export default function EmbedWidget() {
             </div>
           </div>
 
-          {/* Live Preview */}
-          <div className="glass-card rounded-2xl border-border flex flex-col overflow-hidden shadow-2xl">
-            <div className="px-5 py-3.5 border-b border-border bg-muted/40 flex items-center justify-between">
-              <span className="text-sm font-semibold flex items-center gap-2">
-                <MessageSquare className="w-4 h-4 text-primary" />
-                Live Preview
-              </span>
-              <div className="flex items-center gap-2">
-                {previewUrl !== "#" && (
-                  <button
-                    onClick={() => setTestOpen(true)}
-                    className="text-xs text-primary hover:text-primary/80 transition-colors flex items-center gap-1 font-medium"
-                  >
-                    <Maximize2 className="w-3 h-3" /> Test Your Chatbot
-                  </button>
-                )}
-                {previewUrl !== "#" && (
-                  <a href={previewUrl} target="_blank" rel="noopener noreferrer" className="text-xs text-muted-foreground hover:text-foreground transition-colors flex items-center gap-1">
-                    Open in new tab <ArrowRight className="w-3 h-3" />
-                  </a>
-                )}
-              </div>
-            </div>
-            <div className="min-h-[480px] bg-muted/10">
-              {previewUrl !== "#" ? (
-                <iframe
-                  title="Widget preview"
-                  src={previewUrl}
-                  className="w-full h-full min-h-[480px] border-0 rounded-b-2xl"
-                />
-              ) : (
-                <div className="flex flex-col items-center justify-center h-full min-h-[480px] text-muted-foreground gap-3">
-                  <Globe className="w-8 h-8 opacity-30" />
-                  <p className="text-sm">Set a Backend URL to see the live preview</p>
-                </div>
-              )}
-            </div>
-          </div>
+          {/* Live Preview — always available inline */}
+          <InlineChatPreview
+            projectId={projectId}
+            botName={config.bot_name}
+            welcomeMessage={config.welcome_message}
+            themeColor={config.theme_color}
+            embedActive={embedActive}
+          />
+        </div>
+      </div>
+    </motion.div>
+  );
+}
+
+// ── Inline Chat Preview ───────────────────────────────────────────────────────
+
+interface ChatMsg {
+  role: "user" | "bot";
+  text: string;
+  lowConfidence?: boolean;
+  topics?: string[];
+  actionTaken?: string;
+}
+
+function InlineChatPreview({
+  projectId, botName, welcomeMessage, themeColor, embedActive,
+}: {
+  projectId: string;
+  botName: string;
+  welcomeMessage: string;
+  themeColor: string;
+  embedActive: boolean;
+}) {
+  const [messages, setMessages] = useState<ChatMsg[]>([]);
+  const [input, setInput] = useState("");
+  const [sending, setSending] = useState(false);
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const endRef = { current: null as HTMLDivElement | null };
+
+  // Reset conversation when project changes
+  useEffect(() => {
+    setMessages([{ role: "bot", text: welcomeMessage }]);
+    setSessionId(null);
+  }, [projectId]);
+
+  // Update welcome message in place without clearing history
+  useEffect(() => {
+    setMessages((prev) => {
+      if (prev.length === 1 && prev[0].role === "bot") {
+        return [{ role: "bot", text: welcomeMessage }];
+      }
+      return prev;
+    });
+  }, [welcomeMessage]);
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages, sending]);
+
+  async function send() {
+    const q = input.trim();
+    if (!q || sending || !projectId) return;
+    setInput("");
+    setMessages((m) => [...m, { role: "user", text: q }]);
+    setSending(true);
+    try {
+      const body: Record<string, string> = { project_id: projectId, question: q };
+      if (sessionId) body.session_id = sessionId;
+
+      const res = await fetch("/api/widget/query", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json();
+
+      if (!res.ok) {
+        const detail = data.detail;
+        const errText =
+          typeof detail === "string" ? detail
+          : Array.isArray(detail) ? detail.map((e: { msg?: string }) => e.msg ?? "error").join("; ")
+          : "Error from bot.";
+        setMessages((m) => [...m, { role: "bot", text: errText }]);
+        return;
+      }
+
+      // Persist session ID for multi-turn context
+      if (data.session_id) setSessionId(data.session_id);
+
+      setMessages((m) => [...m, {
+        role: "bot",
+        text: data.answer ?? "No response.",
+        lowConfidence: data.low_confidence ?? false,
+        topics: data.suggested_topics ?? [],
+        actionTaken: data.action_taken ?? undefined,
+      }]);
+    } catch {
+      setMessages((m) => [...m, { role: "bot", text: "Could not reach the bot. Is the backend running?" }]);
+    } finally {
+      setSending(false);
+    }
+  }
+
+  return (
+    <div className="glass-card rounded-2xl border-border flex flex-col overflow-hidden shadow-2xl">
+      {/* Header */}
+      <div
+        className="px-5 py-3.5 flex items-center justify-between"
+        style={{ backgroundColor: themeColor }}
+      >
+        <span className="text-sm font-semibold text-white flex items-center gap-2">
+          <MessageSquare className="w-4 h-4" />
+          {botName || "Assistant"}
+        </span>
+        <div className="flex items-center gap-2">
+          {embedActive ? (
+            <span className="flex items-center gap-1 text-[10px] font-semibold text-white/90 bg-white/20 px-2 py-0.5 rounded-full">
+              <Radio className="w-2.5 h-2.5" /> Live
+            </span>
+          ) : (
+            <span className="flex items-center gap-1 text-[10px] font-semibold text-white/70 bg-white/10 px-2 py-0.5 rounded-full">
+              Preview
+            </span>
+          )}
+          {sessionId && (
+            <button
+              onClick={() => { setMessages([{ role: "bot", text: welcomeMessage }]); setSessionId(null); }}
+              title="Reset conversation"
+              className="text-[10px] text-white/60 hover:text-white/90 transition-colors ml-1"
+            >
+              ↺ Reset
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Test Your Chatbot dialog */}
-      <Dialog open={testOpen} onOpenChange={setTestOpen}>
-        <DialogContent className="max-w-lg w-full p-0 overflow-hidden">
-          <DialogHeader className="px-5 py-4 border-b border-border">
-            <DialogTitle className="flex items-center gap-2">
-              <MessageSquare className="w-4 h-4 text-primary" />
-              Test Your Chatbot
-            </DialogTitle>
-          </DialogHeader>
-          <div className="h-[600px]">
-            {previewUrl !== "#" && testOpen && (
-              <iframe
-                title="Chatbot test"
-                src={previewUrl}
-                className="w-full h-full border-0"
-              />
+      {/* Messages */}
+      <div className="flex-1 overflow-y-auto p-4 space-y-3 min-h-[380px] max-h-[380px] bg-muted/10">
+        {messages.map((msg, i) => (
+          <div key={i} className={`flex flex-col ${msg.role === "user" ? "items-end" : "items-start"}`}>
+            <div
+              className={`max-w-[82%] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed whitespace-pre-wrap ${
+                msg.role === "user"
+                  ? "text-white rounded-br-sm"
+                  : "bg-card border border-border text-foreground rounded-bl-sm"
+              }`}
+              style={msg.role === "user" ? { backgroundColor: themeColor } : {}}
+            >
+              {msg.text}
+            </div>
+            {/* Low confidence note */}
+            {msg.role === "bot" && msg.lowConfidence && (
+              <p className="text-[10px] text-muted-foreground/60 mt-1 ml-1">
+                ⚠ Low confidence — answer may be incomplete
+              </p>
+            )}
+            {/* Action taken badge */}
+            {msg.role === "bot" && msg.actionTaken && (
+              <span className="text-[10px] mt-1 ml-1 px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20">
+                {msg.actionTaken === "escalated" ? "↗ Escalated to human" : msg.actionTaken === "lead_captured" ? "✓ Lead captured" : msg.actionTaken}
+              </span>
+            )}
+            {/* Suggested topics */}
+            {msg.role === "bot" && msg.topics && msg.topics.length > 0 && (
+              <div className="flex flex-wrap gap-1 mt-2 max-w-[82%]">
+                {msg.topics.map((t, ti) => (
+                  <button
+                    key={ti}
+                    onClick={() => { setInput(t); }}
+                    className="text-[11px] px-2.5 py-1 rounded-full border border-border bg-card hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
+                  >
+                    {t}
+                  </button>
+                ))}
+              </div>
             )}
           </div>
-        </DialogContent>
-      </Dialog>
-    </motion.div>
+        ))}
+        {sending && (
+          <div className="flex justify-start">
+            <div className="bg-card border border-border rounded-2xl rounded-bl-sm px-3.5 py-2.5 flex items-center gap-1.5">
+              <span className="w-1.5 h-1.5 rounded-full bg-muted-foreground/60 animate-bounce" style={{ animationDelay: "0ms" }} />
+              <span className="w-1.5 h-1.5 rounded-full bg-muted-foreground/60 animate-bounce" style={{ animationDelay: "150ms" }} />
+              <span className="w-1.5 h-1.5 rounded-full bg-muted-foreground/60 animate-bounce" style={{ animationDelay: "300ms" }} />
+            </div>
+          </div>
+        )}
+        <div ref={(el) => { endRef.current = el; }} />
+      </div>
+
+      {/* Input */}
+      <div className="px-4 py-3 border-t border-border bg-card flex items-center gap-2">
+        <input
+          className="flex-1 bg-muted/50 rounded-xl px-3.5 py-2 text-sm outline-none focus:ring-2 focus:ring-ring placeholder:text-muted-foreground/50"
+          placeholder="Type a message…"
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}
+          disabled={sending || !projectId}
+        />
+        <button
+          onClick={send}
+          disabled={sending || !input.trim() || !projectId}
+          className="w-9 h-9 rounded-xl flex items-center justify-center text-white transition-opacity disabled:opacity-40"
+          style={{ backgroundColor: themeColor }}
+        >
+          <ArrowRight className="w-4 h-4" />
+        </button>
+      </div>
+
+      {!projectId && (
+        <p className="text-center text-xs text-muted-foreground py-2 border-t border-border">
+          Select a project to enable preview
+        </p>
+      )}
+    </div>
   );
 }

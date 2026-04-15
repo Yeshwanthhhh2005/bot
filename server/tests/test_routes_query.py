@@ -262,12 +262,12 @@ async def test_widget_query_html_stripped(async_client: AsyncClient):
 async def test_widget_query_rate_limit(async_client: AsyncClient):
     """
     Sending > 10 requests rapidly from the same IP should eventually yield 429.
-    We reset the in-module counter before the test to get a clean bucket.
+    We reset the in-memory sliding window before the test to get a clean state.
     """
-    import server.routes.widget_public as wmod
+    from server.middleware.rate_limit import _ip_limiter
 
     # Clear any existing counts so this test starts from 0
-    wmod._widget_ip_counts.clear()
+    _ip_limiter._mem_windows.clear()
 
     pool = _build_widget_pool()
 
@@ -295,4 +295,4 @@ async def test_widget_query_rate_limit(async_client: AsyncClient):
     assert 429 in status_codes, f"Expected 429 in {status_codes}"
 
     # Cleanup
-    wmod._widget_ip_counts.clear()
+    _ip_limiter._mem_windows.clear()

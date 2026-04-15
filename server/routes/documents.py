@@ -1,13 +1,15 @@
 """
 Documents API: upload, list, delete, and background parsing/chunking (Phase 2).
 Phase 7: Async background processing — parse and embed run via FastAPI BackgroundTasks so upload returns immediately; frontend polls for status. For scale, consider Celery/Redis.
+Phase 3 (infra): File I/O abstracted via get_storage() — supports local filesystem or S3-compatible storage.
 """
 from __future__ import annotations
 
+import hashlib
+import io
 import logging
-import os
 import re
-import shutil
+import tempfile
 from pathlib import Path
 from uuid import UUID
 
@@ -17,21 +19,37 @@ from pydantic import BaseModel
 
 from server.auth import TokenData, get_current_user
 from server.cache import query_cache
+from server.permissions import check_project_permission
 from server.chunking import chunk_text
 from server.config import get_settings
 from server.database import get_pool
 from server.embedding import get_embeddings_batch
 from server.parsing import parse_document
+from server.storage import get_storage
+from server.usage import (
+    check_document_limit,
+    check_feature_access,
+    check_file_size_limit,
+    check_scrape_limit,
+    increment_document_usage,
+)
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/documents", tags=["documents"])
 
 async def _get_user_default_project(pool, user_id: UUID) -> UUID:
-    """Return the user's first project. Raises 400 if the user has no projects yet."""
+    """Return the user's first project (owned or team member). Raises 400 if none found."""
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
-            "SELECT id FROM projects WHERE user_id = $1 ORDER BY created_at ASC LIMIT 1",
+            """SELECT id FROM (
+                   SELECT id, created_at FROM projects WHERE user_id = $1
+                   UNION
+                   SELECT p.id, p.created_at FROM projects p
+                   JOIN team_members tm ON tm.project_id = p.id
+                   WHERE tm.user_id = $1 AND tm.status = 'active'
+               ) sub
+               ORDER BY created_at ASC LIMIT 1""",
             user_id,
         )
     if not row:
@@ -117,37 +135,38 @@ async def _process_document_task(doc_id: UUID, _attempt: int = 0) -> None:
     except RuntimeError:
         logger.error("process_document: no database pool")
         return
-    upload_root = _upload_root()
-    doc_dir = upload_root / str(doc_id)
-    if not doc_dir.exists():
-        logger.warning("process_document: file not found doc_id=%s path=%s", doc_id, doc_dir)
+
+    # Fetch stored filename — needed to build the storage key
+    async with pool.acquire() as conn:
+        doc_row = await conn.fetchrow(
+            "SELECT stored_filename FROM documents WHERE id = $1", doc_id
+        )
+    stored_filename = doc_row["stored_filename"] if doc_row else None
+    if not stored_filename:
+        logger.warning("process_document: no stored_filename for doc_id=%s", doc_id)
         await _set_status(pool, doc_id, "error", "File not found")
         return
-    try:
-        upload_root_resolved = upload_root.resolve()
-    except OSError:
-        await _set_status(pool, doc_id, "error", "File access error")
-        return
-    files = [f for f in doc_dir.iterdir() if f.is_file()]
-    if not files:
+
+    storage = get_storage()
+    key = f"{doc_id}/{stored_filename}"
+    if not await storage.exists(key):
+        logger.warning("process_document: file not found doc_id=%s key=%s", doc_id, key)
         await _set_status(pool, doc_id, "error", "File not found")
         return
-    path = files[0]
-    try:
-        path_resolved = path.resolve()
-        if os.path.commonpath([str(path_resolved), str(upload_root_resolved)]) != str(upload_root_resolved):
-            await _set_status(pool, doc_id, "error", "Invalid path")
-            return
-    except (OSError, ValueError):
-        await _set_status(pool, doc_id, "error", "File access error")
-        return
-    suffix = path.suffix.lower()
+
+    suffix = Path(stored_filename).suffix.lower()
     if suffix not in ALLOWED_EXTENSIONS:
         await _set_status(pool, doc_id, "error", "Unsupported format")
         return
+
+    tmp_path: Path | None = None
     try:
-        logger.info("process_document parsing: doc_id=%s path=%s", doc_id, path.name)
-        text = await asyncio.to_thread(parse_document, path, suffix)
+        logger.info("process_document parsing: doc_id=%s key=%s", doc_id, key)
+        file_bytes = await storage.read(key)
+        with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+            tmp.write(file_bytes)
+            tmp_path = Path(tmp.name)
+        text = await asyncio.to_thread(parse_document, tmp_path, suffix)
     except Exception as e:
         logger.exception("parse_document failed doc_id=%s attempt=%s: %s", doc_id, _attempt, e)
         if _attempt < MAX_RETRIES - 1:
@@ -162,6 +181,10 @@ async def _process_document_task(doc_id: UUID, _attempt: int = 0) -> None:
             final_status = "failed" if reprocess_count >= 3 else "error"
             await _set_status(pool, doc_id, final_status, "Parse failed")
         return
+    finally:
+        if tmp_path and tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+
     chunks = await asyncio.to_thread(chunk_text, text)
     logger.info("process_document chunking done: doc_id=%s chunks=%s", doc_id, len(chunks))
     async with pool.acquire() as conn:
@@ -239,7 +262,7 @@ async def _embed_document_task(doc_id: UUID) -> None:
             # Fetch project_id so we can invalidate the query cache for this project
             proj_row = await conn.fetchrow("SELECT project_id FROM documents WHERE id = $1", doc_id)
         if proj_row:
-            query_cache.delete_prefix("q:")
+            await query_cache.adelete_prefix("q:")
         elapsed = time.monotonic() - t0
         logger.info("embed_document done: doc_id=%s chunks=%s elapsed=%.2fs", doc_id, len(rows), elapsed)
     except Exception as e:
@@ -261,6 +284,12 @@ class DocumentOut(BaseModel):
     chunks_total: int = 0
     chunks_embedded: int = 0
     error_message: str | None = None
+    # Auto-sync fields
+    source_url: str | None = None
+    sync_interval_hours: int | None = None
+    last_synced_at: str | None = None
+    next_sync_at: str | None = None
+    sync_status: str = "none"
 
 
 @router.post("/upload", response_model=list[DocumentOut])
@@ -286,19 +315,19 @@ async def upload_documents(
         )
     max_bytes = settings.upload_max_size_mb * 1024 * 1024
     allowed = set(settings.allowed_upload_extensions)
-    upload_root = _upload_root()
-    upload_root.mkdir(parents=True, exist_ok=True)
     try:
         pool = await get_pool()
     except RuntimeError:
         raise HTTPException(503, detail=_db_unavailable_detail())
     if project_id:
-        await _verify_project_ownership(pool, project_id, current_user.user_id)
+        await check_project_permission(pool, current_user.user_id, project_id, "manage_documents")
         pid = project_id
     else:
         pid = await _get_user_default_project(pool, current_user.user_id)
 
-    # Chunk size for streaming write (avoid loading entire file into memory)
+    await check_document_limit(pool, current_user.user_id)
+
+    # Chunk size for streaming read (avoid loading entire file into memory at once)
     STREAM_CHUNK_SIZE = 1024 * 1024  # 1 MiB
 
     result: list[DocumentOut] = []
@@ -318,47 +347,46 @@ async def upload_documents(
             )
         doc_id = row["id"]
         created_at = row["created_at"]
-        doc_dir = upload_root / str(doc_id)
-        doc_dir.mkdir(parents=True, exist_ok=True)
-        out_path = doc_dir / safe_name
-        # A2: Validate path is under upload_root BEFORE writing (defense-in-depth)
+
+        # Stream file into memory, enforcing the size limit during read
+        buf = io.BytesIO()
+        total_read = 0
         try:
-            if os.path.commonpath([str(out_path.resolve()), str(upload_root.resolve())]) != str(upload_root.resolve()):
-                shutil.rmtree(doc_dir, ignore_errors=True)
-                async with pool.acquire() as conn:
-                    await conn.execute("DELETE FROM documents WHERE id = $1", doc_id)
-                raise HTTPException(400, detail="Invalid file path")
-        except HTTPException:
-            raise
-        except OSError:
-            pass
-        try:
-            total_read = 0
-            with open(out_path, "wb") as f:
-                while True:
-                    chunk = await uf.read(STREAM_CHUNK_SIZE)
-                    if not chunk:
-                        break
-                    total_read += len(chunk)
-                    if total_read > max_bytes:
-                        f.close()
-                        shutil.rmtree(doc_dir, ignore_errors=True)
-                        async with pool.acquire() as conn:
-                            await conn.execute("DELETE FROM documents WHERE id = $1", doc_id)
-                        raise HTTPException(
-                            400,
-                            detail=f"File too large: {filename} (max {settings.upload_max_size_mb}MB)",
-                        )
-                    f.write(chunk)
+            while True:
+                chunk = await uf.read(STREAM_CHUNK_SIZE)
+                if not chunk:
+                    break
+                total_read += len(chunk)
+                if total_read > max_bytes:
+                    async with pool.acquire() as conn:
+                        await conn.execute("DELETE FROM documents WHERE id = $1", doc_id)
+                    raise HTTPException(
+                        400,
+                        detail=f"File too large: {filename} (max {settings.upload_max_size_mb}MB)",
+                    )
+                buf.write(chunk)
         except HTTPException:
             raise
         except Exception as e:
-            logger.exception("Upload write failed for doc_id=%s: %s", doc_id, e)
-            shutil.rmtree(doc_dir, ignore_errors=True)
+            logger.exception("Upload read failed for doc_id=%s: %s", doc_id, e)
             async with pool.acquire() as conn:
                 await conn.execute("DELETE FROM documents WHERE id = $1", doc_id)
             raise HTTPException(500, detail="File upload failed. Please try again.")
+
+        await check_file_size_limit(pool, current_user.user_id, total_read)
+
+        # Persist to storage backend (local or S3)
+        # Key format: {doc_id}/{safe_name} — doc_id is a UUID, safe_name is sanitized
+        try:
+            await get_storage().save(f"{doc_id}/{safe_name}", buf.getvalue())
+        except Exception as e:
+            logger.exception("Upload storage save failed for doc_id=%s: %s", doc_id, e)
+            async with pool.acquire() as conn:
+                await conn.execute("DELETE FROM documents WHERE id = $1", doc_id)
+            raise HTTPException(500, detail="File upload failed. Please try again.")
+
         background_tasks.add_task(_process_document_task, doc_id)
+        await increment_document_usage(pool, current_user.user_id)
         result.append(
             DocumentOut(
                 id=doc_id,
@@ -399,7 +427,7 @@ async def list_documents(
     except RuntimeError:
         raise HTTPException(503, detail=_db_unavailable_detail())
     if project_id:
-        await _verify_project_ownership(pool, project_id, current_user.user_id)
+        await check_project_permission(pool, current_user.user_id, project_id, "manage_documents")
         pid = project_id
     else:
         pid = await _get_user_default_project(pool, current_user.user_id)
@@ -413,7 +441,9 @@ async def list_documents(
         )
         total = int(total_row["n"]) if total_row else 0
         rows = await conn.fetch(
-            """SELECT d.id, d.filename, d.status, d.created_at, d.error_message
+            """SELECT d.id, d.filename, d.status, d.created_at, d.error_message,
+                      d.source_url, d.sync_interval_hours, d.last_synced_at,
+                      d.next_sync_at, d.sync_status
                FROM documents d
                JOIN projects p ON p.id = d.project_id
                WHERE d.project_id = $1 AND p.user_id = $2
@@ -436,6 +466,7 @@ async def list_documents(
             )
         count_by_doc = {(r["document_id"]): (r["total"], r["embedded"]) for r in chunk_counts}
         for r in rows:
+            # size_bytes: reads from local filesystem for LocalStorage; returns None for S3
             doc_dir = upload_root / str(r["id"])
             size_bytes = None
             if doc_dir.exists():
@@ -454,9 +485,120 @@ async def list_documents(
                     chunks_total=chunk_total,
                     chunks_embedded=embedded,
                     error_message=r.get("error_message"),
+                    source_url=r.get("source_url"),
+                    sync_interval_hours=r.get("sync_interval_hours"),
+                    last_synced_at=r["last_synced_at"].isoformat() if r.get("last_synced_at") else None,
+                    next_sync_at=r["next_sync_at"].isoformat() if r.get("next_sync_at") else None,
+                    sync_status=r.get("sync_status") or "none",
                 )
             )
     return DocumentListOut(items=out, total=total, limit=limit, offset=offset)
+
+
+_PREVIEW_CHUNKS_PER_PAGE = 50
+_PREVIEW_TEXT_LIMIT = 50_000
+
+
+class ChunkPreview(BaseModel):
+    chunk_index: int
+    text: str
+    has_embedding: bool
+
+
+class ParsingInfo(BaseModel):
+    format: str
+    word_count: int
+    pages: int | None = None
+    rows: int | None = None
+
+
+class DocumentPreviewOut(BaseModel):
+    parsed_text: str          # First 50,000 chars of reconstructed text (chunks joined)
+    chunks: list[ChunkPreview]  # One page of chunks (50 per page)
+    total_chunks: int
+    page: int
+    parsing_info: ParsingInfo
+
+
+@router.get("/{document_id}/preview", response_model=DocumentPreviewOut)
+async def preview_document(
+    document_id: UUID,
+    page: int = 0,
+    current_user: TokenData = Depends(get_current_user),
+) -> DocumentPreviewOut:
+    """
+    Return the parsed text and chunk list for a document.
+
+    - parsed_text: first 50,000 characters reconstructed by joining all chunks in order
+    - chunks: paginated list (50 per page) with embedding status
+    - parsing_info: format, word count, and format-specific metadata
+    """
+    if page < 0:
+        page = 0
+    try:
+        pool = await get_pool()
+    except RuntimeError:
+        raise HTTPException(503, detail=_db_unavailable_detail())
+
+    async with pool.acquire() as conn:
+        doc_row = await conn.fetchrow(
+            """SELECT d.filename
+               FROM documents d
+               JOIN projects p ON p.id = d.project_id
+               WHERE d.id = $1 AND p.user_id = $2""",
+            document_id, current_user.user_id,
+        )
+    if not doc_row:
+        raise HTTPException(404, detail="Document not found")
+
+    async with pool.acquire() as conn:
+        all_rows = await conn.fetch(
+            """SELECT chunk_index, text, (embedding IS NOT NULL) AS has_embedding
+               FROM chunks
+               WHERE document_id = $1
+               ORDER BY chunk_index""",
+            document_id,
+        )
+
+    total_chunks = len(all_rows)
+
+    # Reconstruct full text by joining chunks; truncate for response
+    full_text = "\n\n".join(r["text"] for r in all_rows)
+    parsed_text = full_text[:_PREVIEW_TEXT_LIMIT]
+
+    # Parsing metadata derived from filename + text content
+    filename = doc_row["filename"] or ""
+    ext = Path(filename).suffix.lower().lstrip(".")
+    word_count = len(full_text.split())
+    csv_rows: int | None = None
+    if ext == "csv":
+        csv_rows = max(1, full_text.count("\n"))
+
+    parsing_info = ParsingInfo(
+        format=ext.upper() if ext else "Unknown",
+        word_count=word_count,
+        rows=csv_rows,
+    )
+
+    # Paginate chunks for the chunks tab
+    offset = page * _PREVIEW_CHUNKS_PER_PAGE
+    page_rows = all_rows[offset : offset + _PREVIEW_CHUNKS_PER_PAGE]
+    chunks = [
+        ChunkPreview(
+            chunk_index=r["chunk_index"],
+            text=r["text"],
+            has_embedding=bool(r["has_embedding"]),
+        )
+        for r in page_rows
+    ]
+
+    return DocumentPreviewOut(
+        parsed_text=parsed_text,
+        chunks=chunks,
+        total_chunks=total_chunks,
+        page=page,
+        parsing_info=parsing_info,
+    )
 
 
 @router.delete("/{document_id}", status_code=204, response_class=Response)
@@ -464,7 +606,7 @@ async def delete_document(
     document_id: UUID,
     current_user: TokenData = Depends(get_current_user),
 ) -> Response:
-    """Delete a document, its file(s) on disk, and its chunks (cascade)."""
+    """Delete a document, its stored file, and its chunks (cascade)."""
     try:
         pool = await get_pool()
     except RuntimeError:
@@ -477,9 +619,7 @@ async def delete_document(
         )
     if int(deleted.split()[-1]) == 0:
         raise HTTPException(404, detail="Document not found")
-    doc_dir = _upload_root() / str(document_id)
-    if doc_dir.exists():
-        shutil.rmtree(doc_dir, ignore_errors=True)
+    await get_storage().delete_prefix(f"{document_id}/")
     return Response(status_code=204)
 
 
@@ -494,15 +634,11 @@ async def reprocess_document(
         pool = await get_pool()
     except RuntimeError:
         raise HTTPException(503, detail=_db_unavailable_detail())
-    upload_root = _upload_root()
-    doc_dir = upload_root / str(document_id)
-    if not doc_dir.exists():
-        raise HTTPException(404, detail="Document or file not found")
     async with pool.acquire() as conn:
         # Verify ownership before reprocessing
         row = await conn.fetchrow(
             """SELECT d.id, d.filename, d.status, d.created_at, d.error_message,
-                      d.reprocess_count, d.embedded_chunks
+                      d.reprocess_count, d.embedded_chunks, d.stored_filename
                FROM documents d JOIN projects p ON p.id = d.project_id
                WHERE d.id = $1 AND p.user_id = $2""",
             document_id, current_user.user_id,
@@ -510,6 +646,11 @@ async def reprocess_document(
         if not row:
             raise HTTPException(404, detail="Document not found")
 
+    stored_filename = row.get("stored_filename")
+    if not stored_filename or not await get_storage().exists(f"{document_id}/{stored_filename}"):
+        raise HTTPException(404, detail="Document or file not found")
+
+    async with pool.acquire() as conn:
         new_reprocess_count = (row["reprocess_count"] or 0) + 1
         await conn.execute(
             "UPDATE documents SET status = $1, updated_at = now(), error_message = NULL,"
@@ -546,16 +687,18 @@ class ScrapeIn(BaseModel):
     project_id: UUID
     url: str
     mode: str = "single"  # "single" | "sitemap"
+    sync_interval_hours: int | None = None  # None=no sync; allowed: 6,12,24,48,72,168
 
 
 async def _scrape_and_process(doc_id: UUID, text: str) -> None:
-    """Save scraped text to disk then run the embed pipeline."""
-    import asyncio
-    upload_root = _upload_root()
-    doc_dir = upload_root / str(doc_id)
-    doc_dir.mkdir(parents=True, exist_ok=True)
-    out_path = doc_dir / "scraped.txt"
-    await asyncio.to_thread(out_path.write_text, text, "utf-8")
+    """Save scraped text to storage then run the embed pipeline."""
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        doc_row = await conn.fetchrow(
+            "SELECT stored_filename FROM documents WHERE id = $1", doc_id
+        )
+    stored_filename = (doc_row["stored_filename"] if doc_row else None) or "scraped.txt"
+    await get_storage().save(f"{doc_id}/{stored_filename}", text.encode("utf-8"))
     await _process_document_task(doc_id)
 
 
@@ -577,13 +720,30 @@ async def scrape_url(
     except RuntimeError:
         raise HTTPException(503, detail=_db_unavailable_detail())
 
-    await _verify_project_ownership(pool, body.project_id, current_user.user_id)
+    await check_project_permission(pool, current_user.user_id, body.project_id, "manage_documents")
+    await check_feature_access(pool, current_user.user_id, "url_scraping")
 
     url = (body.url or "").strip()
     if not url or not url.startswith(("http://", "https://")):
         raise HTTPException(400, detail="A valid http/https URL is required")
 
     mode = body.mode if body.mode in ("single", "sitemap") else "single"
+
+    # Validate sync interval against plan limits
+    sync_interval = body.sync_interval_hours
+    if sync_interval is not None:
+        from server.usage import get_plan_for_user
+        plan = await get_plan_for_user(pool, current_user.user_id)
+        plan_id = plan.get("id", "free")
+        # Plan-based minimum sync intervals
+        _min_interval = {"growth": 24, "pro": 12, "business": 6, "scale": 6, "enterprise": 6}
+        min_h = _min_interval.get(plan_id)
+        if min_h is None:
+            raise HTTPException(403, detail="Auto-sync is not available on your current plan. Upgrade to Growth or higher.")
+        if sync_interval not in (6, 12, 24, 48, 72, 168):
+            raise HTTPException(400, detail="sync_interval_hours must be one of: 6, 12, 24, 48, 72, 168")
+        if sync_interval < min_h:
+            raise HTTPException(400, detail=f"Minimum sync interval for your plan is {min_h} hours.")
 
     # Fetch page(s) — do this synchronously so errors surface before returning
     try:
@@ -594,6 +754,8 @@ async def scrape_url(
             pages = await scrape_sitemap(url)
     except Exception as e:
         raise HTTPException(422, detail=f"Failed to fetch URL: {e}")
+
+    await check_scrape_limit(pool, current_user.user_id, len(pages))
 
     if not pages:
         raise HTTPException(422, detail="No content found at the provided URL")
@@ -606,11 +768,23 @@ async def scrape_url(
         if not filename.endswith(".txt"):
             filename += ".txt"
 
+        content_hash = hashlib.sha256(page_text.encode()).hexdigest()
+        sync_status_val = "scheduled" if sync_interval else "none"
+
         async with pool.acquire() as conn:
             row = await conn.fetchrow(
-                "INSERT INTO documents (project_id, filename, status, stored_filename)"
-                " VALUES ($1, $2, $3, $4) RETURNING id, created_at",
+                """INSERT INTO documents
+                   (project_id, filename, status, stored_filename,
+                    source_url, sync_interval_hours, last_synced_at, next_sync_at,
+                    sync_status, content_hash)
+                   VALUES ($1, $2, $3, $4, $5, $6, NOW(),
+                           CASE WHEN $6::int IS NOT NULL
+                                THEN NOW() + ($6::text || ' hours')::interval
+                                ELSE NULL END,
+                           $7, $8)
+                   RETURNING id, created_at, next_sync_at""",
                 body.project_id, page_url, "processing", filename,
+                page_url, sync_interval, sync_status_val, content_hash,
             )
         doc_id = row["id"]
         background_tasks.add_task(_scrape_and_process, doc_id, page_text)
@@ -619,6 +793,137 @@ async def scrape_url(
             name=page_url,
             status="processing",
             created_at=row["created_at"].isoformat() if hasattr(row["created_at"], "isoformat") else str(row["created_at"]),
+            source_url=page_url,
+            sync_interval_hours=sync_interval,
+            last_synced_at=None,
+            next_sync_at=row["next_sync_at"].isoformat() if row.get("next_sync_at") else None,
+            sync_status=sync_status_val,
         ))
 
     return result
+
+
+class SyncSettingsIn(BaseModel):
+    sync_interval_hours: int | None = None  # None clears sync; allowed: 6,12,24,48,72,168
+
+
+@router.put("/{document_id}/sync-settings", response_model=DocumentOut)
+async def update_sync_settings(
+    document_id: UUID,
+    body: SyncSettingsIn,
+    current_user: TokenData = Depends(get_current_user),
+) -> DocumentOut:
+    """Update auto-sync interval for a URL-scraped document."""
+    try:
+        pool = await get_pool()
+    except RuntimeError:
+        raise HTTPException(503, detail=_db_unavailable_detail())
+
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            """SELECT d.id, d.filename, d.status, d.created_at, d.error_message,
+                      d.source_url, d.sync_interval_hours, d.last_synced_at,
+                      d.next_sync_at, d.sync_status
+               FROM documents d JOIN projects p ON p.id = d.project_id
+               WHERE d.id = $1 AND p.user_id = $2""",
+            document_id, current_user.user_id,
+        )
+    if not row:
+        raise HTTPException(404, detail="Document not found")
+    if not row.get("source_url"):
+        raise HTTPException(400, detail="Auto-sync is only available for URL-scraped documents")
+
+    sync_interval = body.sync_interval_hours
+    if sync_interval is not None:
+        from server.usage import get_plan_for_user
+        plan = await get_plan_for_user(pool, current_user.user_id)
+        plan_id = plan.get("id", "free")
+        _min_interval = {"growth": 24, "pro": 12, "business": 6, "scale": 6, "enterprise": 6}
+        min_h = _min_interval.get(plan_id)
+        if min_h is None:
+            raise HTTPException(403, detail="Auto-sync is not available on your current plan.")
+        if sync_interval not in (6, 12, 24, 48, 72, 168):
+            raise HTTPException(400, detail="sync_interval_hours must be one of: 6, 12, 24, 48, 72, 168")
+        if sync_interval < min_h:
+            raise HTTPException(400, detail=f"Minimum sync interval for your plan is {min_h} hours.")
+
+    async with pool.acquire() as conn:
+        updated = await conn.fetchrow(
+            """UPDATE documents SET
+                   sync_interval_hours = $1,
+                   next_sync_at = CASE WHEN $1::int IS NOT NULL
+                                       THEN NOW() + ($1::text || ' hours')::interval
+                                       ELSE NULL END,
+                   sync_status = CASE WHEN $1::int IS NOT NULL THEN 'scheduled' ELSE 'none' END,
+                   updated_at = NOW()
+               WHERE id = $2
+               RETURNING id, filename, status, created_at, error_message,
+                         source_url, sync_interval_hours, last_synced_at,
+                         next_sync_at, sync_status""",
+            sync_interval, document_id,
+        )
+
+    return DocumentOut(
+        id=updated["id"],
+        name=updated["filename"],
+        status=updated["status"],
+        created_at=updated["created_at"].isoformat() if hasattr(updated["created_at"], "isoformat") else str(updated["created_at"]),
+        error_message=updated.get("error_message"),
+        source_url=updated.get("source_url"),
+        sync_interval_hours=updated.get("sync_interval_hours"),
+        last_synced_at=updated["last_synced_at"].isoformat() if updated.get("last_synced_at") else None,
+        next_sync_at=updated["next_sync_at"].isoformat() if updated.get("next_sync_at") else None,
+        sync_status=updated.get("sync_status") or "none",
+    )
+
+
+@router.post("/{document_id}/sync-now", response_model=DocumentOut)
+async def sync_now(
+    document_id: UUID,
+    current_user: TokenData = Depends(get_current_user),
+) -> DocumentOut:
+    """Trigger an immediate re-sync by setting next_sync_at to now. Worker picks it up within 5 minutes."""
+    try:
+        pool = await get_pool()
+    except RuntimeError:
+        raise HTTPException(503, detail=_db_unavailable_detail())
+
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            """SELECT d.id, d.source_url, d.sync_interval_hours
+               FROM documents d JOIN projects p ON p.id = d.project_id
+               WHERE d.id = $1 AND p.user_id = $2""",
+            document_id, current_user.user_id,
+        )
+    if not row:
+        raise HTTPException(404, detail="Document not found")
+    if not row.get("source_url"):
+        raise HTTPException(400, detail="This document does not have auto-sync enabled")
+    if not row.get("sync_interval_hours"):
+        raise HTTPException(400, detail="Auto-sync interval is not set. Update sync settings first.")
+
+    async with pool.acquire() as conn:
+        updated = await conn.fetchrow(
+            """UPDATE documents SET
+                   sync_status = 'scheduled',
+                   next_sync_at = NOW() - interval '1 second',
+                   updated_at = NOW()
+               WHERE id = $1
+               RETURNING id, filename, status, created_at, error_message,
+                         source_url, sync_interval_hours, last_synced_at,
+                         next_sync_at, sync_status""",
+            document_id,
+        )
+
+    return DocumentOut(
+        id=updated["id"],
+        name=updated["filename"],
+        status=updated["status"],
+        created_at=updated["created_at"].isoformat() if hasattr(updated["created_at"], "isoformat") else str(updated["created_at"]),
+        error_message=updated.get("error_message"),
+        source_url=updated.get("source_url"),
+        sync_interval_hours=updated.get("sync_interval_hours"),
+        last_synced_at=updated["last_synced_at"].isoformat() if updated.get("last_synced_at") else None,
+        next_sync_at=updated["next_sync_at"].isoformat() if updated.get("next_sync_at") else None,
+        sync_status=updated.get("sync_status") or "none",
+    )

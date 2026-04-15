@@ -1,0 +1,95 @@
+groups:
+  - name: botgpt_application
+    rules:
+      # ── Error rate ────────────────────────────────────────────────────────────
+      - alert: HighErrorRate
+        expr: |
+          (
+            rate(botgpt_http_errors_total[5m])
+            /
+            rate(botgpt_http_requests_total[5m])
+          ) > 0.05
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "HTTP error rate above 5%"
+          description: >
+            {{ $value | humanizePercentage }} of requests are returning 5xx
+            over the last 5 minutes.
+
+      # ── p95 latency ───────────────────────────────────────────────────────────
+      - alert: HighP95Latency
+        expr: |
+          histogram_quantile(
+            0.95,
+            rate(botgpt_http_request_duration_seconds_bucket[5m])
+          ) > 5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "p95 request latency above 5 s"
+          description: >
+            p95 latency is {{ $value | humanizeDuration }} over the last 5 minutes.
+
+      # ── Document processing errors ────────────────────────────────────────────
+      - alert: DocumentProcessingErrors
+        expr: rate(botgpt_document_processing_errors_total[10m]) > 0.1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Elevated document processing error rate"
+          description: >
+            {{ $value | humanize }} document processing errors/s in the last 10 minutes
+            (stage={{ $labels.stage }}).
+
+      # ── Webhook delivery failures ─────────────────────────────────────────────
+      - alert: WebhookDeliveryFailures
+        expr: rate(botgpt_webhook_delivery_failures_total[10m]) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Webhook delivery failures detected"
+          description: >
+            {{ $value | humanize }} webhook failures/s over the last 10 minutes
+            (channel={{ $labels.channel }}).
+
+  - name: botgpt_infrastructure
+    rules:
+      # ── Disk usage ────────────────────────────────────────────────────────────
+      - alert: DiskSpaceLow
+        expr: |
+          (
+            1 - (
+              node_filesystem_avail_bytes{mountpoint="/", fstype!="tmpfs"}
+              /
+              node_filesystem_size_bytes{mountpoint="/", fstype!="tmpfs"}
+            )
+          ) > 0.80
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Disk usage above 80%"
+          description: >
+            Disk on {{ $labels.instance }} is {{ $value | humanizePercentage }} full.
+
+      - alert: DiskSpaceCritical
+        expr: |
+          (
+            1 - (
+              node_filesystem_avail_bytes{mountpoint="/", fstype!="tmpfs"}
+              /
+              node_filesystem_size_bytes{mountpoint="/", fstype!="tmpfs"}
+            )
+          ) > 0.95
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Disk usage above 95% — act now"
+          description: >
+            Disk on {{ $labels.instance }} is {{ $value | humanizePercentage }} full.

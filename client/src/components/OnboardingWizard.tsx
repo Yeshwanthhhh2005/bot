@@ -1,8 +1,21 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { UploadCloud, Palette, Code, CheckCircle, X, ChevronRight, Loader2, Copy, Check } from "lucide-react";
+import { UploadCloud, Palette, Code, CheckCircle, X, ChevronRight, Loader2, Copy, Check, Sparkles, Headphones, TrendingUp, Map, Users, BookOpen, ShoppingCart, Target, Code2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/useAuth";
+
+const ICON_MAP: Record<string, React.ElementType> = {
+  "headphones":    Headphones,
+  "trending-up":   TrendingUp,
+  "map":           Map,
+  "users":         Users,
+  "book-open":     BookOpen,
+  "shopping-cart": ShoppingCart,
+  "target":        Target,
+  "code":          Code2,
+};
+
+interface WizardTemplate { id: string; name: string; icon: string; category: string; }
 
 interface Step {
   id: number;
@@ -34,8 +47,35 @@ export default function OnboardingWizard({ onDone }: OnboardingWizardProps) {
   const [copied, setCopied] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const headers = token ? { Authorization: `Bearer ${token}` } : {};
+  const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
   const pid = projectId ?? "";
+  const [wizardTemplates, setWizardTemplates] = useState<WizardTemplate[]>([]);
+  const [selectedTemplate, setSelectedTemplate] = useState<string | null>(null);
+  const [applyingTemplate, setApplyingTemplate] = useState(false);
+
+  useEffect(() => {
+    if (!pid) return;
+    fetch("/api/templates", { headers })
+      .then(r => r.ok ? r.json() : [])
+      .then((list: WizardTemplate[]) => setWizardTemplates(list.slice(0, 8)))
+      .catch(() => {});
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pid]);
+
+  const applyTemplate = async (templateId: string) => {
+    if (!pid || applyingTemplate) return;
+    setApplyingTemplate(true);
+    setSelectedTemplate(templateId);
+    try {
+      await fetch(`/api/projects/${pid}/apply-template?template_id=${encodeURIComponent(templateId)}`, {
+        method: "POST", headers,
+      });
+    } catch (_) {
+      // non-fatal — user can adjust in Behavior later
+    } finally {
+      setApplyingTemplate(false);
+    }
+  };
 
   const embedCode = `<script src="${window.location.origin}/widget.js" data-project-id="${pid}"></script>`;
 
@@ -71,7 +111,7 @@ export default function OnboardingWizard({ onDone }: OnboardingWizardProps) {
     try {
       await fetch(`/api/projects/${pid}/widget-config`, {
         method: "PUT",
-        headers: { ...headers, "Content-Type": "application/json" },
+        headers: { ...headers, "Content-Type": "application/json" } as Record<string, string>,
         body: JSON.stringify({ bot_name: botName, welcome_message: welcomeMessage }),
       });
     } catch (_) {
@@ -95,8 +135,6 @@ export default function OnboardingWizard({ onDone }: OnboardingWizardProps) {
     await markOnboardingComplete();
     onDone();
   };
-
-  const canNext = step === 1 || (step === 2) || (step === 3 && botName.trim().length > 0);
 
   const handleNext = async () => {
     if (step === 3) {
@@ -232,6 +270,39 @@ export default function OnboardingWizard({ onDone }: OnboardingWizardProps) {
               {/* Step 3: Customize */}
               {step === 3 && (
                 <div className="space-y-4">
+                  {/* Template picker */}
+                  {wizardTemplates.length > 0 && (
+                    <div>
+                      <p className="text-xs font-medium text-muted-foreground mb-2 flex items-center gap-1.5">
+                        <Sparkles className="w-3 h-3" />Start from a template (optional)
+                      </p>
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {wizardTemplates.map(t => {
+                          const Icon = ICON_MAP[t.icon] ?? Sparkles;
+                          const isSelected = selectedTemplate === t.id;
+                          return (
+                            <button
+                              key={t.id}
+                              onClick={() => applyTemplate(t.id)}
+                              disabled={applyingTemplate}
+                              className={`flex flex-col items-center gap-1 p-2 rounded-xl border text-center transition-all
+                                ${isSelected
+                                  ? "border-primary bg-primary/10 text-primary"
+                                  : "border-border bg-muted/30 text-muted-foreground hover:border-primary/40 hover:text-foreground"}`}
+                            >
+                              <Icon className="w-4 h-4" />
+                              <span className="text-[9px] font-medium leading-tight">{t.name}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {selectedTemplate && (
+                        <p className="text-[10px] text-emerald-400 mt-1.5 flex items-center gap-1">
+                          <CheckCircle className="w-3 h-3" />Template applied — you can still adjust these fields.
+                        </p>
+                      )}
+                    </div>
+                  )}
                   <div>
                     <label className="block text-xs font-medium text-foreground mb-1.5">Bot Name</label>
                     <input

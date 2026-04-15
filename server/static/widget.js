@@ -7,6 +7,8 @@
 (function () {
   "use strict";
 
+  const BOTGPT_WIDGET_VERSION = "1.0.0";
+
   var script = document.currentScript;
   var projectId = script && script.getAttribute("data-project-id");
   var apiBase = (script && script.getAttribute("data-api-base")) || (window.location.origin || "").replace(/\/$/, "");
@@ -105,6 +107,10 @@
     button_size: "md",
     user_msg_color: "",
     bot_msg_color: "",
+    // plan-gated flags (populated from API)
+    allow_streaming: true,
+    show_powered_by: true,
+    themes_available: "limited",
     bg_color: "",
     text_color: "",
     language: "en",
@@ -296,9 +302,17 @@
     return "path('M "+c(TI)+" Q "+c(T)+" "+c(TO)+" L "+c(LI)+" Q "+c(L)+" "+c(LO)+" L "+c(RI)+" Q "+c(R)+" "+c(RO)+" Z')";
   }
 
+  // ── Resolve allowed theme ────────────────────────────────────────────────────
+  var _LIMITED_THEMES = ["default", "dark", "ocean"];
+  function resolveTheme() {
+    var name = config.chat_theme || "default";
+    if (config.themes_available === "limited" && _LIMITED_THEMES.indexOf(name) === -1) name = "default";
+    return (name && name !== "default") ? (THEMES[name] || null) : null;
+  }
+
   // ── Dynamic theme styles ─────────────────────────────────────────────────────
   function injectDynamicStyles() {
-    var th  = (config.chat_theme && config.chat_theme !== "default") ? THEMES[config.chat_theme] : null;
+    var th  = resolveTheme();
     var hdr = config.theme_color || (th ? th.headerBg : "#6366f1");
     var isDark = !!(th && th.dark);
 
@@ -382,7 +396,7 @@
     b.className = "botgpt-btn";
     b.type = "button";
     b.setAttribute("aria-label", "Open chat");
-    var th = (config.chat_theme && config.chat_theme !== "default") ? THEMES[config.chat_theme] : null;
+    var th = resolveTheme();
     var btnColor = config.theme_color || (th ? th.headerBg : "#6366f1");
     b.style.borderRadius = "50%";
     b.style.background = btnColor;
@@ -600,7 +614,8 @@
     var body = { question: question, project_id: projectId };
     if (sessionId) body.session_id = sessionId;
 
-    var useStream = typeof window.ReadableStream !== "undefined" && typeof window.TextDecoder !== "undefined";
+    var useStream = config.allow_streaming &&
+      typeof window.ReadableStream !== "undefined" && typeof window.TextDecoder !== "undefined";
 
     if (useStream) {
       fetch(apiBase + "/api/widget/query/stream", {
@@ -857,21 +872,22 @@
     sendBtnEl.style.background = config.theme_color || (th ? th.userMsgBg : "#6366f1");
     sendBtnEl.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2L11 13"/><path d="M22 2L15 22 11 13 2 9z"/></svg>';
 
-    var footer = document.createElement("div");
-    footer.className = "botgpt-footer";
-    var footerLink = document.createElement("a");
-    footerLink.href = "https://botgpt.ai";
-    footerLink.target = "_blank";
-    footerLink.rel = "noopener noreferrer";
-    footerLink.textContent = t("powered");
-    footer.appendChild(footerLink);
-
     form.appendChild(textarea);
     form.appendChild(sendBtnEl);
     wrap.appendChild(header);
     wrap.appendChild(messagesDiv);
     wrap.appendChild(form);
-    wrap.appendChild(footer);
+    if (config.show_powered_by) {
+      var footer = document.createElement("div");
+      footer.className = "botgpt-footer";
+      var footerLink = document.createElement("a");
+      footerLink.href = "https://botgpt.ai";
+      footerLink.target = "_blank";
+      footerLink.rel = "noopener noreferrer";
+      footerLink.textContent = t("powered");
+      footer.appendChild(footerLink);
+      wrap.appendChild(footer);
+    }
 
     panel = wrap;
     messagesEl = messagesDiv;
@@ -966,6 +982,18 @@
           config.text_color      = data.text_color      || "";
           config.language        = data.language        || "en";
           config.starter_questions = Array.isArray(data.starter_questions) ? data.starter_questions : [];
+          config.allow_streaming   = data.allow_streaming  !== false;
+          config.show_powered_by   = data.show_powered_by  !== false;
+          config.themes_available  = data.themes_available || "limited";
+          config.custom_css        = data.custom_css       || "";
+          if (config.custom_css) {
+            var existingCustomStyle = document.getElementById("botgpt-custom-css");
+            if (existingCustomStyle) existingCustomStyle.parentNode.removeChild(existingCustomStyle);
+            var customStyle = document.createElement("style");
+            customStyle.id = "botgpt-custom-css";
+            customStyle.textContent = config.custom_css;
+            document.head.appendChild(customStyle);
+          }
         }
         if (typeof cb === "function") cb();
       })

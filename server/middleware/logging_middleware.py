@@ -13,7 +13,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
 
-from server.metrics import REQUEST_COUNT, REQUEST_LATENCY, QUERY_COUNT, QUERY_LATENCY, _path_label
+from server.metrics import REQUEST_COUNT, REQUEST_LATENCY, QUERY_COUNT, QUERY_LATENCY, HTTP_ERRORS, _path_label
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +38,8 @@ class LoggingMiddleware(BaseHTTPMiddleware):
 
         REQUEST_COUNT.labels(method=method, path=path_label).inc()
         REQUEST_LATENCY.labels(method=method, path=path_label).observe(duration_s)
+        if status >= 500:
+            HTTP_ERRORS.labels(status_class="5xx").inc()
 
         if path in ("/api/query", "/api/chat"):
             QUERY_COUNT.inc()

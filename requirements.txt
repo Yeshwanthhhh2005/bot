@@ -16,6 +16,21 @@ lxml>=5.0.0
 # Phase 4: URL scraping
 httpx>=0.27.0
 
+# Phase 3 (infra): S3-compatible file storage (AWS S3, Cloudflare R2, MinIO)
+boto3>=1.34.0
+
+# Phase 4: async Redis caching (optional — falls back to in-memory if REDIS_URL not set)
+redis[hiredis]>=5.0.0
+
+# Integrations: Google Sheets service account auth (preferred over PyJWT path)
+google-auth>=2.0.0
+
+# Integrations: Google Sheets JWT fallback (used if google-auth is unavailable)
+PyJWT>=2.8.0
+
+# Integrations: Discord Ed25519 signature verification
+PyNaCl>=1.5.0
+
 # Phase 3: embeddings (OpenAI)
 openai>=1.0.0
 
@@ -33,6 +48,7 @@ sentry-sdk[fastapi]>=1.40.0
 
 # Database migrations
 alembic>=1.13.0
+sqlalchemy>=2.0.0
 
 # Tests
 pytest>=8.0.0

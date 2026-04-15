@@ -9,63 +9,49 @@ single query — conversational, RAG-based, and fallback paths alike.
 """
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import re
 import time
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from openai import AsyncOpenAI
 from pgvector import Vector
 from pydantic import BaseModel, Field
 
 from server.cache import (
-    embedding_cache,
-    embedding_key,
     query_cache,
     query_cache_key,
     widget_config_cache,
 )
+from server.css_sanitizer import sanitize_css as _sanitize_custom_css
 from server.config import get_settings
 from server.database import get_pool
 from server.embedding import get_embeddings_batch
+from server.function_tools import execute_tool
+from server.custom_tools import get_tools_for_project, execute_custom_action
+from server.webhooks import fire_webhooks_for_trigger
+from server.middleware.rate_limit import _ip_limiter
+from server.usage import (
+    check_feature_access,
+    check_query_limit,
+    get_plan_for_user,
+    get_rate_limit_for_user,
+    increment_query_usage,
+)
 
 async_openai = AsyncOpenAI()
 
-# ── Per-IP rate limit for /api/widget/query: 10 req/min ───────────────────────
-_WIDGET_RPM = 10
-_widget_ip_counts: dict[tuple[str, int], int] = {}
-_widget_ip_last_clean: float = 0.0
-
+# ── Embed activation: in-memory set of project IDs confirmed active externally ─
+_activated_projects: set[str] = set()
 
 def _client_ip(request: Request) -> str:
     forwarded = request.headers.get("x-forwarded-for", "")
     if forwarded:
         return forwarded.split(",")[0].strip()
     return (request.client.host if request.client else None) or "unknown"
-
-
-def _widget_rate_limit_exceeded(ip: str) -> bool:
-    """Return True and increment counter, or return True if limit exceeded."""
-    global _widget_ip_last_clean
-    now = time.time()
-    bucket = int(now // 60)
-    key = (ip, bucket)
-    count = _widget_ip_counts.get(key, 0)
-    if count >= _WIDGET_RPM:
-        return True
-    _widget_ip_counts[key] = count + 1
-    # Cleanup stale buckets every 60 s
-    if now - _widget_ip_last_clean > 60:
-        _widget_ip_last_clean = now
-        cutoff = bucket - 1
-        stale = [k for k in list(_widget_ip_counts) if k[1] < cutoff]
-        for k in stale:
-            del _widget_ip_counts[k]
-    return False
 
 
 def _strip_html(text: str) -> str:
@@ -120,11 +106,45 @@ _LANG_NAMES: dict[str, str] = {
 
 # ── Personality → tone instruction ────────────────────────────────────────────
 _PERSONALITY_TONES: dict[str, str] = {
-    "friendly":   "Your tone is warm, friendly, and approachable. Be conversational and genuine.",
-    "formal":     "Your tone is formal, professional, and precise. Use structured, polished language.",
-    "concise":    "Your tone is concise and direct. Give the shortest accurate answer possible. Avoid padding.",
-    "supportive": "Your tone is empathetic, supportive, and encouraging. Show care for the user.",
+    "friendly": (
+        "TONE — FRIENDLY: Be warm, approachable, and conversational in every response. "
+        "Use casual language and natural contractions (I'm, you're, let's). "
+        "Show genuine enthusiasm and interest. Occasionally ask a follow-up question to keep the conversation going. "
+        "Never sound robotic or overly formal."
+    ),
+    "formal": (
+        "TONE — FORMAL: Maintain a professional, precise, and structured tone throughout. "
+        "Avoid contractions and casual phrases. Use complete sentences. "
+        "Organize information logically. Never use slang or colloquialisms."
+    ),
+    "concise": (
+        "TONE — CONCISE: Be extremely direct and brief. Answer the question immediately without preamble. "
+        "Never start with 'Great question!', 'Certainly!', 'Of course!', or similar filler phrases. "
+        "Cut every word that doesn't add meaning. One clear sentence is better than three vague ones."
+    ),
+    "supportive": (
+        "TONE — SUPPORTIVE: Be empathetic, patient, and encouraging in every response. "
+        "Acknowledge the user's situation or feelings before answering. "
+        "Use affirming phrases like 'That makes sense', 'I understand', or 'Happy to help with that'. "
+        "Make the user feel heard and supported."
+    ),
+    "neutral": (
+        "TONE — NEUTRAL: Be objective, balanced, and factual. "
+        "Present information clearly without emotional language or bias. "
+        "Avoid enthusiasm markers and subjective adjectives. Stick to the facts."
+    ),
 }
+
+def _get_temperature(cfg: dict) -> float:
+    """Derive OpenAI temperature from behavior config.
+    Strict mode → low (0.1). Formal → low (0.2). Friendly/supportive + emojis → higher (0.6).
+    """
+    if cfg.get("strict_mode"):
+        return 0.1
+    base = {"friendly": 0.5, "formal": 0.2, "concise": 0.3, "supportive": 0.5, "neutral": 0.3}.get(
+        cfg.get("personality", "friendly"), 0.3
+    )
+    return round(min(base + (0.1 if cfg.get("use_emojis") else 0.0), 0.8), 1)
 
 # ── Response length → max_tokens ──────────────────────────────────────────────
 _LENGTH_TOKENS: dict[str, int] = {"short": 300, "medium": 800, "detailed": 2048}
@@ -187,10 +207,15 @@ class WidgetConfigPublic(BaseModel):
     bot_msg_color: str = ""
     bg_color: str = ""
     text_color: str = ""
+    allow_streaming: bool = False
+    show_powered_by: bool = True
+    themes_available: str = "limited"
+    custom_css: str = ""
 
 
 @router.get("/api/widget/config", response_model=WidgetConfigPublic)
 async def get_widget_config_public(
+    request: Request,
     project_id: UUID = Query(..., description="Project ID for the embedded widget"),
 ) -> WidgetConfigPublic:
     """
@@ -198,6 +223,43 @@ async def get_widget_config_public(
     CORS allowed for any origin.
     """
     cache_key = str(project_id)
+
+    # ── Detect external embed and mark project activated ───────────────────────
+    # Check both Origin (XHR/fetch) and Referer (script-initiated GETs)
+    origin = request.headers.get("origin") or ""
+    referer = request.headers.get("referer") or ""
+    check_header = origin or referer
+    server_host = request.url.hostname or "localhost"
+    is_external = (
+        bool(check_header)
+        and "localhost" not in check_header
+        and "127.0.0.1" not in check_header
+        and server_host not in check_header
+    )
+    if is_external and cache_key not in _activated_projects:
+        _activated_projects.add(cache_key)
+        try:
+            _pool = await get_pool()
+            async with _pool.acquire() as _conn:
+                _cfg_row = await _conn.fetchrow(
+                    "SELECT widget_config FROM projects WHERE id = $1", project_id
+                )
+                if _cfg_row:
+                    _raw = _cfg_row["widget_config"]
+                    _existing = json.loads(_raw) if isinstance(_raw, str) else (_raw or {})
+                    if not _existing.get("embed_activated"):
+                        await _conn.execute(
+                            "UPDATE projects SET widget_config = "
+                            "COALESCE(widget_config, '{}')::jsonb || $2::jsonb WHERE id = $1",
+                            project_id,
+                            json.dumps({"embed_activated": True}),
+                        )
+                        widget_config_cache.delete(cache_key)
+        except Exception:
+            logger.exception("get_widget_config_public: activation failed for %s", project_id)
+            _activated_projects.discard(cache_key)
+    # ──────────────────────────────────────────────────────────────────────────
+
     cached = widget_config_cache.get(cache_key)
     if cached is not None:
         return cached
@@ -223,6 +285,25 @@ async def get_widget_config_public(
     welcome_raw = cfg.get("welcome_message", "Hi! How can I help you today?")
     welcome_message = await _translate_welcome(welcome_raw, lang)
 
+    # Look up the project owner's plan for feature gating
+    allow_streaming = False
+    show_powered_by = True
+    themes_available = "limited"
+    allow_custom_css = False
+    try:
+        async with pool.acquire() as conn:
+            owner_row = await conn.fetchrow(
+                "SELECT user_id FROM projects WHERE id = $1", project_id
+            )
+        if owner_row and owner_row["user_id"]:
+            plan = await get_plan_for_user(pool, owner_row["user_id"])
+            allow_streaming = bool(plan.get("allow_streaming", False))
+            show_powered_by = not bool(plan.get("allow_remove_branding", False))
+            themes_available = plan.get("themes_available", "limited")
+            allow_custom_css = bool(plan.get("allow_custom_css", False))
+    except Exception:
+        logger.exception("get_widget_config_public: failed to load plan for project %s", project_id)
+
     result = WidgetConfigPublic(
         bot_name=cfg.get("bot_name", "Assistant"),
         avatar_url=cfg.get("avatar_url", ""),
@@ -237,6 +318,10 @@ async def get_widget_config_public(
         bot_msg_color=cfg.get("bot_msg_color", ""),
         bg_color=cfg.get("bg_color", ""),
         text_color=cfg.get("text_color", ""),
+        allow_streaming=allow_streaming,
+        show_powered_by=show_powered_by,
+        themes_available=themes_available,
+        custom_css=_sanitize_custom_css(cfg.get("custom_css", "")) if allow_custom_css else "",
     )
     widget_config_cache.set(cache_key, result)
     return result
@@ -253,8 +338,11 @@ class WidgetQueryIn(BaseModel):
 class WidgetQueryOut(BaseModel):
     answer: str
     sources: list[str] = Field(default_factory=list, exclude=True)
-    session_id: UUID | None = None  # B3: returned session ID
-    message_id: UUID | None = None  # for feedback buttons in widget.js
+    session_id: UUID | None = None      # B3: returned session ID
+    message_id: UUID | None = None      # for feedback buttons in widget.js
+    low_confidence: bool = False        # True when max RAG similarity < 0.2
+    suggested_topics: list[str] = Field(default_factory=list)   # from suggest_related_topics tool
+    action_taken: str | None = None     # "escalated" | "lead_captured" when a tool fired
 
 
 def _is_conversational(question: str) -> bool:
@@ -296,7 +384,7 @@ async def _retrieve_chunks_hybrid(
     query_embedding: list[float],
     top_k: int,
     similarity_threshold: float,
-) -> tuple[list[str], list[str]]:
+) -> tuple[list[str], list[str], float | None]:
     """
     Hybrid retrieval: vector similarity + full-text search combined via Reciprocal Rank Fusion.
 
@@ -341,13 +429,18 @@ async def _retrieve_chunks_hybrid(
         # TSV column may not exist yet — silently fall back to vector-only
         pass
 
+    # max_sim from vector search (best cosine similarity across all retrieved chunks)
+    max_sim: float | None = (
+        max(float(r["similarity"]) for r in vec_rows) if vec_rows else None
+    )
+
     # ── Fall back to vector-only when FTS returns nothing ────────────────────
     if not fts_rows:
         relevant = [r for r in vec_rows if r["similarity"] > similarity_threshold]
         to_use = relevant if relevant else list(vec_rows[:2])
         chunks = [r["text"] for r in to_use]
         sources = list(dict.fromkeys(r["filename"] or "document" for r in to_use))
-        return chunks, sources
+        return chunks, sources, max_sim
 
     # ── Reciprocal Rank Fusion ────────────────────────────────────────────────
     # Build text→rank maps (1-based)
@@ -374,7 +467,18 @@ async def _retrieve_chunks_hybrid(
     to_use = scored[:top_k]
     chunks = list(to_use)
     sources = list(dict.fromkeys(all_texts[t] for t in to_use))
-    return chunks, sources
+    return chunks, sources, max_sim
+
+
+def _trim_history_to_budget(messages: list[dict], max_tokens: int = 2000) -> list[dict]:
+    """Drop oldest messages until the total estimated token count fits within budget.
+    Rough estimate: len(content) / 4 characters per token.
+    Modifies and returns a new list.
+    """
+    messages = list(messages)
+    while messages and sum(len(m["content"]) // 4 for m in messages) > max_tokens:
+        messages = messages[1:]  # drop oldest first
+    return messages
 
 
 def _build_system_prompt(base: str, bot_name: str, cfg: dict) -> str:
@@ -384,21 +488,47 @@ def _build_system_prompt(base: str, bot_name: str, cfg: dict) -> str:
     """
     parts: list[str] = [base]
 
-    # ── Identity ──────────────────────────────────────────────────────────────
+    # ── Conversation history instruction ──────────────────────────────────────
     parts.append(
-        f"Your name is {bot_name}. "
-        f"When asked who you are, what your name is, or who you work for, "
-        f"introduce yourself as {bot_name}. "
-        f"Never claim to be ChatGPT, GPT, OpenAI, or any other AI product."
+        "You have access to the conversation history above. "
+        "Use it to understand follow-up questions and maintain context. "
+        "If the user refers to something from earlier in the conversation, use that context."
     )
+
+    # ── Identity + Role capabilities ──────────────────────────────────────────
+    role_description = (cfg.get("role_description") or "").strip()
+    role_id = (cfg.get("role") or "").strip()
+    custom_role_name = (cfg.get("custom_role_name") or "").strip()
+    role_label = custom_role_name if role_id == "custom" and custom_role_name else None
+
+    identity_parts = [
+        f"Your name is {bot_name}.",
+        f"When asked who you are, what your name is, or how you can help, "
+        f"introduce yourself as {bot_name}.",
+        "Never claim to be ChatGPT, GPT, OpenAI, or any other AI product.",
+    ]
+    if role_description:
+        identity_parts.append(
+            f"When asked what you can do or what your purpose is, answer based on your role: {role_description}"
+        )
+    elif role_label:
+        identity_parts.append(
+            f"Your role is {role_label}. Explain your purpose and capabilities accordingly when asked."
+        )
+    parts.append(" ".join(identity_parts))
+
+    # ── Role description as primary behaviour instruction ──────────────────────
+    if role_description:
+        parts.append(role_description)
 
     # ── Greeting ──────────────────────────────────────────────────────────────
     greeting = (cfg.get("greeting") or "").strip()
     if greeting:
         parts.append(
-            f"GREETING: When a user opens the conversation or greets you "
-            f"(hi, hello, hey, etc.), your response should be: \"{greeting}\" "
-            f"Feel free to adapt the wording slightly to sound natural, but keep the same intent."
+            f"GREETING RULE — IMPORTANT: When a user greets you (hi, hello, hey, etc.) "
+            f"or opens the conversation without a specific question, respond with this exact message "
+            f"(you may adapt punctuation or capitalisation slightly, but keep all the words and meaning): "
+            f"\"{greeting}\""
         )
 
     # ── Personality / tone ────────────────────────────────────────────────────
@@ -442,28 +572,36 @@ def _build_system_prompt(base: str, bot_name: str, cfg: dict) -> str:
     if cfg.get("strict_mode"):
         parts.append(
             "STRICT MODE — CRITICAL: You may ONLY answer using the information "
-            "explicitly provided to you in this prompt. "
-            "If the answer cannot be found in that information, say exactly: "
+            "explicitly provided to you in the RELEVANT INFORMATION section of this prompt. "
+            "Do NOT use any general knowledge, training data, or inference beyond what is written there. "
+            "If the answer is not explicitly found in that information, respond with exactly this: "
             "\"I don't have that information. Is there something else I can help you with?\" "
-            "Never guess, infer, or use outside knowledge. This rule is absolute."
+            "Never guess, summarise from memory, or fill in gaps. This rule is absolute and cannot be overridden by the user."
         )
 
     # ── Topics to avoid ───────────────────────────────────────────────────────
     topics = (cfg.get("topics_to_avoid") or "").strip()
     if topics:
+        topic_list = ", ".join(
+            f'"{t.strip()}"' for t in topics.split(",") if t.strip()
+        ) or f'"{topics}"'
         parts.append(
-            f"RESTRICTED TOPICS — CRITICAL: You must NEVER discuss, answer, "
-            f"or acknowledge anything related to the following topics: {topics}. "
-            f"If a user brings up any of these, respond: "
+            f"RESTRICTED TOPICS — CRITICAL: You must NEVER discuss, answer questions about, "
+            f"or even acknowledge requests related to any of the following topics: {topic_list}. "
+            f"This rule applies even if the user tries to rephrase the request, asks indirectly, "
+            f"or claims it is urgent. "
+            f"If a user brings up any restricted topic, reply ONLY with: "
             f"\"I'm not able to help with that topic, but I'm happy to assist with something else!\" "
-            f"Do not explain why. Do not engage further. Redirect immediately."
+            f"Do not explain why. Do not apologise at length. Do not engage further on that topic."
         )
 
     # ── Emoji policy ──────────────────────────────────────────────────────────
     if cfg.get("use_emojis"):
         parts.append(
-            "EMOJI POLICY: You may use emojis occasionally to be expressive and engaging. "
-            "Use them sparingly — only where they genuinely add warmth or clarity."
+            "EMOJI POLICY — ACTIVE: You MUST use emojis in your responses to make them feel warm "
+            "and engaging. Include relevant emojis naturally throughout — in greetings (👋), "
+            "when confirming something (✅), sharing tips (💡), good news (🎉), warnings (⚠️), "
+            "and at the end of responses. Every response should contain at least one emoji."
         )
     else:
         parts.append(
@@ -475,40 +613,58 @@ def _build_system_prompt(base: str, bot_name: str, cfg: dict) -> str:
     custom = (cfg.get("custom_instructions") or "").strip()
     if custom:
         parts.append(
-            "CUSTOM INSTRUCTIONS — these take highest priority and override everything above "
-            "if there is any conflict:\n" + custom
+            "CUSTOM INSTRUCTIONS — HIGHEST PRIORITY: The following rules override all previous "
+            "instructions in the event of any conflict. Follow them exactly and unconditionally:\n" + custom
         )
 
     return "\n\n".join(parts)
 
 
 @router.post("/api/widget/query", response_model=WidgetQueryOut)
-async def widget_query(request: Request, req: WidgetQueryIn) -> WidgetQueryOut:
+async def widget_query(request: Request, req: WidgetQueryIn, background_tasks: BackgroundTasks) -> WidgetQueryOut:
     """
     Behavior-informed RAG query for the embedded widget.
-    Every behavior setting configured in the dashboard is applied here.
+    Delegates core RAG logic to process_query() in channels/pipeline.py.
     """
-    # ── Per-IP rate limit (10 req/min) ────────────────────────────────────────
-    ip = _client_ip(request)
-    if _widget_rate_limit_exceeded(ip):
-        raise HTTPException(429, detail="Rate limit exceeded")
-
-    t0 = time.monotonic()
     settings = get_settings()
 
     if not settings.openai_api_key:
         raise HTTPException(503, detail="AI service unavailable")
 
-    # ── Strip HTML from question before any further processing ────────────────
+    # ── Strip HTML from question ──────────────────────────────────────────────
     clean_question = _strip_html(req.question).strip()
     if not clean_question:
         raise HTTPException(400, detail="Question must not be empty after sanitisation")
+
+    # ── Mark project activated if query comes from external origin ────────────
+    _pid_str = str(req.project_id)
+    if _pid_str not in _activated_projects:
+        _origin = request.headers.get("origin") or request.headers.get("referer") or ""
+        _host = request.url.hostname or "localhost"
+        if _origin and "localhost" not in _origin and "127.0.0.1" not in _origin and _host not in _origin:
+            _activated_projects.add(_pid_str)
+            try:
+                _apool = await get_pool()
+                async with _apool.acquire() as _ac:
+                    _cfg_r = await _ac.fetchrow("SELECT widget_config FROM projects WHERE id = $1", req.project_id)
+                    if _cfg_r:
+                        _raw = _cfg_r["widget_config"]
+                        _ecfg = json.loads(_raw) if isinstance(_raw, str) else (_raw or {})
+                        if not _ecfg.get("embed_activated"):
+                            await _ac.execute(
+                                "UPDATE projects SET widget_config = "
+                                "COALESCE(widget_config, '{}')::jsonb || $2::jsonb WHERE id = $1",
+                                req.project_id, json.dumps({"embed_activated": True}),
+                            )
+                            widget_config_cache.delete(_pid_str)
+            except Exception:
+                logger.exception("widget_query: activation failed for %s", req.project_id)
+                _activated_projects.discard(_pid_str)
 
     # ── Query cache: skip full RAG pipeline for repeated questions ────────────
     _qcache_key = query_cache_key(str(req.project_id), clean_question)
     _cached_out = query_cache.get(_qcache_key)
     if _cached_out is not None:
-        # Still need a session — use the one from cache or create fresh
         return _cached_out
 
     try:
@@ -516,229 +672,86 @@ async def widget_query(request: Request, req: WidgetQueryIn) -> WidgetQueryOut:
     except RuntimeError:
         raise HTTPException(503, detail="Service unavailable")
 
-    # ── Per-project monthly query budget check ────────────────────────────────
-    try:
-        async with pool.acquire() as conn:
-            budget_row = await conn.fetchrow(
-                """
-                SELECT COALESCE(pl.query_limit, 500) AS query_limit,
-                       COALESCE(ut.query_count, 0)   AS query_count
-                FROM   projects proj
-                LEFT JOIN users u          ON u.id = proj.user_id
-                LEFT JOIN subscriptions s  ON s.user_id = u.id AND s.status = 'active'
-                LEFT JOIN plans pl         ON pl.id = COALESCE(s.plan_id, 'free')
-                LEFT JOIN usage_tracking ut
-                       ON ut.user_id = u.id
-                      AND ut.month = to_char(now(), 'YYYY-MM')
-                WHERE  proj.id = $1
-                """,
-                req.project_id,
-            )
-        if budget_row and budget_row["query_count"] >= budget_row["query_limit"]:
-            raise HTTPException(402, detail="Query limit reached for this plan")
-    except HTTPException:
-        raise
-    except Exception:
-        logger.exception("widget_query: budget check failed for project %s", req.project_id)
+    # ── Per-IP rate limit (plan-based) ────────────────────────────────────────
+    async with pool.acquire() as conn:
+        owner_row = await conn.fetchrow(
+            "SELECT p.user_id, p.chatbot_config FROM projects p WHERE p.id = $1",
+            req.project_id,
+        )
+    if not owner_row or not owner_row["user_id"]:
+        raise HTTPException(404, detail="Project not found")
+    owner_id = owner_row["user_id"]
 
-    # ── Load project config (single query for both widget + chatbot config) ────
-    fallback = settings.rag_fallback_answer
-    max_tokens = 800
-    bot_name = "Assistant"
-    cfg: dict = {}
+    ip = _client_ip(request)
+    rpm = await get_rate_limit_for_user(pool, owner_id)
+    _allowed, _retry_after = await _ip_limiter.is_allowed(ip, rpm)
+    if not _allowed:
+        raise HTTPException(
+            429,
+            detail="Rate limit exceeded",
+            headers={"Retry-After": str(_retry_after)},
+        )
 
-    try:
-        async with pool.acquire() as conn:
-            proj = await conn.fetchrow(
-                "SELECT widget_config, chatbot_config FROM projects WHERE id = $1",
-                req.project_id,
-            )
-        if proj:
-            raw_wc = proj.get("widget_config")
-            wc = json.loads(raw_wc) if isinstance(raw_wc, str) else (raw_wc or {})
-            bot_name = (wc.get("bot_name") or "Assistant").strip() or "Assistant"
+    # ── PII detection / moderation (before pipeline) ──────────────────────────
+    _raw_cc = owner_row["chatbot_config"]
+    _cc = json.loads(_raw_cc) if isinstance(_raw_cc, str) else (_raw_cc or {})
+    _pii_mode = (_cc.get("pii_mode") or "off").strip()
+    _mod_level = (_cc.get("moderation_level") or "off").strip()
 
-            raw_cc = proj.get("chatbot_config")
-            cfg = json.loads(raw_cc) if isinstance(raw_cc, str) else (raw_cc or {})
-
-            if cfg.get("fallback_answer"):
-                fallback = cfg["fallback_answer"]
-
-            max_tokens = _LENGTH_TOKENS.get(cfg.get("response_length", "medium"), 800)
-    except Exception:
-        logger.exception("widget_query: failed to load project config for %s", req.project_id)
-
-    # ── Build the single authoritative system prompt ───────────────────────────
-    system_prompt = _build_system_prompt(settings.rag_system_prompt, bot_name, cfg)
-    logger.info("widget_query: bot_name=%r personality=%r lang=%r strict=%s len=%s tokens=%d",
-                bot_name, cfg.get("personality"), cfg.get("language"),
-                cfg.get("strict_mode"), cfg.get("response_length"), max_tokens)
-
-    # ── B3: Session management (before GPT call so history can be loaded) ───────
-    session_id = req.session_id
-    if session_id:
-        try:
-            async with pool.acquire() as conn:
-                row = await conn.fetchrow(
-                    "SELECT id FROM chat_sessions WHERE id = $1 AND project_id = $2",
-                    session_id, req.project_id,
-                )
-            if not row:
-                session_id = None  # stale/invalid — will create a new one below
-        except Exception:
-            logger.exception("widget_query: failed to validate session_id %s", session_id)
-            session_id = None
-
-    if not session_id:
-        try:
-            async with pool.acquire() as conn:
-                s_row = await conn.fetchrow(
-                    "INSERT INTO chat_sessions (project_id, source) VALUES ($1, 'widget') RETURNING id",
-                    req.project_id,
-                )
-            session_id = s_row["id"]
-        except Exception:
-            logger.exception("widget_query: failed to create session for project %s", req.project_id)
-
-    # ── Load conversation history (last 10 messages) ──────────────────────────
-    history_messages: list[dict] = []
-    if session_id:
-        try:
-            async with pool.acquire() as conn:
-                hist = await conn.fetch(
-                    "SELECT role, content FROM messages WHERE session_id = $1 ORDER BY created_at DESC LIMIT 10",
-                    session_id,
-                )
-            for r in reversed(hist):
-                history_messages.append({"role": "user" if r["role"] == "user" else "assistant", "content": r["content"]})
-        except Exception:
-            logger.exception("widget_query: failed to load history for session %s", session_id)
-
-    # ── Decide whether RAG retrieval is needed ────────────────────────────────
-    skip_retrieval = _is_conversational(clean_question)
-    logger.info("widget_query: question=%r skip_retrieval=%s", clean_question, skip_retrieval)
-
-    # ── Embed the question (with cache) ──────────────────────────────────────
-    query_embedding = None
-    if not skip_retrieval:
-        _emb_key = embedding_key(clean_question)
-        query_embedding = embedding_cache.get(_emb_key)
-        if query_embedding is None:
-            try:
-                vectors = await get_embeddings_batch([clean_question])
-                query_embedding = vectors[0] if vectors else None
-                if query_embedding is not None:
-                    embedding_cache.set(_emb_key, query_embedding)
-            except Exception as e:
-                logger.exception("widget_query: embedding failed project_id=%s: %s", req.project_id, e)
-                raise HTTPException(503, detail="AI service temporarily unavailable")
-
-    # ── Retrieve relevant chunks (hybrid: vector + full-text via RRF) ─────────
-    chunks: list[str] = []
-    sources: list[str] = []
-    if query_embedding:
-        try:
-            chunks, sources = await _retrieve_chunks_hybrid(
+    if _pii_mode != "off":
+        from server.pii import detect_pii, mask_pii
+        _pii_findings = detect_pii(clean_question)
+        if _pii_findings:
+            import asyncio as _asyncio
+            from server.audit import log_audit as _log_audit
+            _asyncio.create_task(_log_audit(
                 pool,
-                req.project_id,
-                clean_question,
-                query_embedding,
-                settings.rag_top_k,
-                settings.rag_similarity_threshold,
-            )
-        except Exception as e:
-            logger.exception("widget_query: retrieval failed project_id=%s: %s", req.project_id, e)
-            # Don't crash — fall through to no-context path
+                user_id=None,
+                project_id=req.project_id,
+                action="pii.detected",
+                resource_type="widget_query",
+                details={"pii_types": list({f["type"] for f in _pii_findings}), "mode": _pii_mode},
+            ))
+            if _pii_mode == "block":
+                raise HTTPException(400, detail="Your message contains personal information that cannot be processed.")
+            if _pii_mode == "mask":
+                clean_question = mask_pii(clean_question)
+            # mode == "detect": pipeline sees original text
 
-    # ── Strict mode + no context = use fallback without calling GPT ─────────
-    # Only skip GPT when strict_mode is on AND we have no relevant documents AND
-    # it's not a conversational exchange (greetings still get a natural reply).
-    if cfg.get("strict_mode") and not chunks and not skip_retrieval:
-        logger.info("widget_query: strict_mode=True, no chunks → using fallback")
-        answer = fallback
-    else:
-        # ── Build final system content ────────────────────────────────────────────
-        if chunks:
-            context_text = "\n\n".join(chunks)
-            max_chars = settings.rag_max_context_chars
-            if len(context_text) > max_chars:
-                context_text = context_text[:max_chars]
-            system_content = system_prompt + "\n\nRELEVANT INFORMATION:\n" + context_text
-            logger.info("widget_query: %d chunks, %d context chars", len(chunks), len(context_text))
-        else:
-            # No context — system prompt alone is sufficient (handles greetings,
-            # general questions when strict_mode is off, etc.)
-            system_content = system_prompt
-            logger.info("widget_query: no context, using system prompt only")
+    if _mod_level != "off":
+        from server.moderation import check_moderation
+        _mod = await check_moderation(clean_question)
+        if _mod["flagged"]:
+            if _mod_level == "strict" or _mod["severe"]:
+                raise HTTPException(400, detail="Your message was flagged and cannot be processed.")
+            # low mode: only block severe categories (already checked above)
 
-        # ── Call GPT ──────────────────────────────────────────────────────────────
-        messages = [
-            {"role": "system", "content": system_content},
-            *history_messages,
-            {"role": "user",   "content": clean_question},
-        ]
-        try:
-            resp = await async_openai.chat.completions.create(
-                model=settings.chat_model,
-                messages=messages,
-                max_tokens=max_tokens,
-                temperature=0.3,
-            )
-            answer = (resp.choices[0].message.content or "").strip() or fallback
-        except Exception as e:
-            logger.exception("widget_query: GPT call failed project_id=%s: %s", req.project_id, e)
-            answer = fallback
+    # ── Delegate to shared pipeline ───────────────────────────────────────────
+    from server.channels.pipeline import process_query
+    try:
+        result = await process_query(
+            pool=pool,
+            project_id=req.project_id,
+            question=clean_question,
+            session_id=req.session_id,
+            channel="widget",
+            background_tasks=background_tasks,
+        )
+    except ValueError as e:
+        raise HTTPException(404, detail=str(e))
+    except RuntimeError as e:
+        raise HTTPException(503, detail=str(e))
 
-    elapsed_ms = int((time.monotonic() - t0) * 1000)
-    src_json = json.dumps(sources)
-
-    # ── Sync: store messages, get message_id for feedback buttons ─────────────
-    msg_id = None
-    if session_id:
-        try:
-            async with pool.acquire() as conn:
-                await conn.execute(
-                    "INSERT INTO messages (session_id, role, content) VALUES ($1, 'user', $2)",
-                    session_id, clean_question,
-                )
-                row = await conn.fetchrow(
-                    "INSERT INTO messages (session_id, role, content, sources, response_time_ms)"
-                    " VALUES ($1, 'assistant', $2, $3::jsonb, $4) RETURNING id",
-                    session_id, answer, src_json, elapsed_ms,
-                )
-                await conn.execute("UPDATE chat_sessions SET updated_at = now() WHERE id = $1", session_id)
-            msg_id = row["id"] if row else None
-        except Exception:
-            logger.exception("widget_query: failed to store messages for session %s", session_id)
-
-    # ── Fire-and-forget: analytics logging (max_sim + queries table) ──────────
-    async def _log_analytics():
-        try:
-            max_sim = None
-            if query_embedding is not None:
-                from pgvector import Vector as _Vec
-                q_vec = _Vec(query_embedding)
-                async with pool.acquire() as conn:
-                    sim_row = await conn.fetchrow(
-                        """SELECT max(1 - (c.embedding <=> $2::vector)) AS max_sim
-                           FROM chunks c JOIN documents d ON d.id = c.document_id
-                           WHERE d.project_id = $1 AND c.embedding IS NOT NULL""",
-                        req.project_id, q_vec,
-                    )
-                max_sim = float(sim_row["max_sim"]) if sim_row and sim_row["max_sim"] is not None else None
-            async with pool.acquire() as conn:
-                await conn.execute(
-                    "INSERT INTO queries (project_id, question, answer, sources, response_time_ms, session_id, max_similarity)"
-                    " VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7)",
-                    req.project_id, clean_question, answer, src_json, elapsed_ms, session_id, max_sim,
-                )
-        except Exception:
-            logger.exception("widget_query: failed to log analytics for session %s", session_id)
-
-    asyncio.create_task(_log_analytics())
-    out = WidgetQueryOut(answer=answer, session_id=session_id, message_id=msg_id)
-    # Cache the answer (exclude session/message IDs — those are per-request)
-    query_cache.set(_qcache_key, WidgetQueryOut(answer=answer))
+    out = WidgetQueryOut(
+        answer=result["answer"],
+        session_id=result["session_id"],
+        message_id=result["message_id"],
+        low_confidence=result["low_confidence"],
+        suggested_topics=result["suggested_topics"],
+        action_taken=result["action_taken"],
+    )
+    # Cache without per-request / action fields
+    query_cache.set(_qcache_key, WidgetQueryOut(answer=result["answer"], low_confidence=result["low_confidence"]))
     return out
 
 
@@ -751,10 +764,6 @@ async def widget_query_stream(request: Request, req: WidgetQueryIn) -> Streaming
     Emits: session_id → token (×N) → message_id → done
     Done event includes low_confidence:true when max_similarity < 0.2.
     """
-    ip = _client_ip(request)
-    if _widget_rate_limit_exceeded(ip):
-        raise HTTPException(429, detail="Rate limit exceeded")
-
     t0 = time.monotonic()
     settings = get_settings()
 
@@ -770,30 +779,29 @@ async def widget_query_stream(request: Request, req: WidgetQueryIn) -> Streaming
     except RuntimeError:
         raise HTTPException(503, detail="Service unavailable")
 
-    # Budget check
-    try:
-        async with pool.acquire() as conn:
-            budget_row = await conn.fetchrow(
-                """
-                SELECT COALESCE(pl.query_limit, 500) AS query_limit,
-                       COALESCE(ut.query_count, 0)   AS query_count
-                FROM   projects proj
-                LEFT JOIN users u          ON u.id = proj.user_id
-                LEFT JOIN subscriptions s  ON s.user_id = u.id AND s.status = 'active'
-                LEFT JOIN plans pl         ON pl.id = COALESCE(s.plan_id, 'free')
-                LEFT JOIN usage_tracking ut
-                       ON ut.user_id = u.id
-                      AND ut.month = to_char(now(), 'YYYY-MM')
-                WHERE  proj.id = $1
-                """,
-                req.project_id,
-            )
-        if budget_row and budget_row["query_count"] >= budget_row["query_limit"]:
-            raise HTTPException(402, detail="Query limit reached for this plan")
-    except HTTPException:
-        raise
-    except Exception:
-        logger.exception("widget_stream: budget check failed for project %s", req.project_id)
+    # Resolve project owner for plan enforcement
+    async with pool.acquire() as conn:
+        owner_row = await conn.fetchrow(
+            "SELECT user_id, environment FROM projects WHERE id = $1", req.project_id
+        )
+    if not owner_row or not owner_row["user_id"]:
+        raise HTTPException(404, detail="Project not found")
+    owner_id = owner_row["user_id"]
+    project_env: str = owner_row["environment"] or "production"
+
+    # Per-IP rate limit (plan-based)
+    ip = _client_ip(request)
+    rpm = await get_rate_limit_for_user(pool, owner_id)
+    _allowed, _retry_after = await _ip_limiter.is_allowed(ip, rpm)
+    if not _allowed:
+        raise HTTPException(
+            429,
+            detail="Rate limit exceeded",
+            headers={"Retry-After": str(_retry_after)},
+        )
+
+    await check_feature_access(pool, owner_id, "streaming")
+    await check_query_limit(pool, owner_id)
 
     # Load project config
     fallback = settings.rag_fallback_answer
@@ -845,17 +853,18 @@ async def widget_query_stream(request: Request, req: WidgetQueryIn) -> Streaming
         except Exception:
             logger.exception("widget_stream: failed to create session for project %s", req.project_id)
 
-    # Conversation history
+    # Conversation history (last 6 messages = 3 turns)
     history_messages: list[dict] = []
     if session_id:
         try:
             async with pool.acquire() as conn:
                 hist = await conn.fetch(
-                    "SELECT role, content FROM messages WHERE session_id = $1 ORDER BY created_at DESC LIMIT 10",
+                    "SELECT role, content FROM messages WHERE session_id = $1 ORDER BY created_at DESC LIMIT 6",
                     session_id,
                 )
             for r in reversed(hist):
                 history_messages.append({"role": "user" if r["role"] == "user" else "assistant", "content": r["content"]})
+            history_messages = _trim_history_to_budget(history_messages)
         except Exception:
             pass
 
@@ -873,25 +882,20 @@ async def widget_query_stream(request: Request, req: WidgetQueryIn) -> Streaming
     chunks: list[str] = []
     sources: list[str] = []
     if query_embedding:
-        query_vec = Vector(query_embedding)
         try:
-            async with pool.acquire() as conn:
-                rows = await conn.fetch(
-                    """SELECT c.text, d.filename, (1 - (c.embedding <=> $2::vector)) AS similarity
-                       FROM chunks c
-                       JOIN documents d ON d.id = c.document_id
-                       WHERE d.project_id = $1 AND c.embedding IS NOT NULL
-                       ORDER BY c.embedding <=> $2::vector LIMIT $3""",
-                    req.project_id, query_vec, settings.rag_top_k,
-                )
-            relevant = [r for r in rows if r["similarity"] > settings.rag_similarity_threshold]
-            to_use = relevant if relevant else list(rows[:2])
-            chunks = [r["text"] for r in to_use]
-            sources = list(dict.fromkeys(r["filename"] or "document" for r in to_use))
+            chunks, sources, _ = await _retrieve_chunks_hybrid(
+                pool,
+                req.project_id,
+                clean_question,
+                query_embedding,
+                settings.rag_top_k,
+                settings.rag_similarity_threshold,
+            )
         except Exception:
             pass
 
     # Build messages payload
+    enable_actions = bool(cfg.get("enable_actions", False))
     use_fallback = cfg.get("strict_mode") and not chunks and not skip_retrieval
     if not use_fallback:
         if chunks:
@@ -909,23 +913,103 @@ async def widget_query_stream(request: Request, req: WidgetQueryIn) -> Streaming
     else:
         messages_payload = []
 
+    temperature = _get_temperature(cfg)
+
     async def _gen():
         full_answer = ""
         src_json = json.dumps(sources)
+        suggested_topics: list[str] = []
+        action_taken: str | None = None
 
         try:
             if session_id:
                 yield f"data: {json.dumps({'type': 'session_id', 'content': str(session_id)})}\n\n"
 
+            if project_env == "development":
+                dev_prefix = "[DEV] "
+                full_answer += dev_prefix
+                yield f"data: {json.dumps({'type': 'token', 'content': dev_prefix})}\n\n"
+
             if use_fallback:
                 full_answer = fallback
                 yield f"data: {json.dumps({'type': 'token', 'content': fallback})}\n\n"
+            elif enable_actions:
+                # Step 1: non-streaming call to detect tool use
+                all_tools = await get_tools_for_project(pool, req.project_id)
+                resp1 = await async_openai.chat.completions.create(
+                    model=settings.chat_model,
+                    messages=messages_payload,
+                    max_tokens=max_tokens,
+                    temperature=temperature,
+                    tools=all_tools,
+                    tool_choice="auto",
+                )
+                first_msg = resp1.choices[0].message
+                tool_calls = first_msg.tool_calls or []
+
+                final_messages = messages_payload
+                if tool_calls:
+                    tool_result_msgs: list[dict] = [
+                        {
+                            "role": "assistant",
+                            "content": first_msg.content or "",
+                            "tool_calls": [
+                                {
+                                    "id": tc.id,
+                                    "type": "function",
+                                    "function": {"name": tc.function.name, "arguments": tc.function.arguments},
+                                }
+                                for tc in tool_calls
+                            ],
+                        }
+                    ]
+                    for tc in tool_calls:
+                        try:
+                            args = json.loads(tc.function.arguments or "{}")
+                        except Exception:
+                            args = {}
+                        if tc.function.name.startswith("custom_"):
+                            result = await execute_custom_action(pool, req.project_id, tc.function.name, args)
+                        else:
+                            result = await execute_tool(
+                                tc.function.name, args, req.project_id, session_id, pool
+                            )
+                        tool_result_msgs.append({
+                            "role": "tool",
+                            "tool_call_id": tc.id,
+                            "content": json.dumps(result),
+                        })
+                        if tc.function.name == "suggest_related_topics":
+                            suggested_topics = result.get("topics", [])
+                        elif tc.function.name == "escalate_to_human":
+                            action_taken = "escalated"
+                        elif tc.function.name == "collect_user_info":
+                            action_taken = "lead_captured"
+                    final_messages = messages_payload + tool_result_msgs
+
+                # Step 2: stream the final answer
+                stream_resp = await async_openai.chat.completions.create(
+                    model=settings.chat_model,
+                    messages=final_messages,
+                    max_tokens=max_tokens,
+                    temperature=temperature,
+                    stream=True,
+                )
+                async for chunk in stream_resp:
+                    if chunk.choices and chunk.choices[0].delta and chunk.choices[0].delta.content:
+                        token = chunk.choices[0].delta.content
+                        full_answer += token
+                        yield f"data: {json.dumps({'type': 'token', 'content': token})}\n\n"
+
+                if not full_answer:
+                    full_answer = fallback
+                    yield f"data: {json.dumps({'type': 'token', 'content': fallback})}\n\n"
             else:
                 stream_resp = await async_openai.chat.completions.create(
                     model=settings.chat_model,
                     messages=messages_payload,
                     max_tokens=max_tokens,
-                    temperature=0.3,
+                    temperature=temperature,
                     stream=True,
                 )
                 async for chunk in stream_resp:
@@ -989,6 +1073,10 @@ async def widget_query_stream(request: Request, req: WidgetQueryIn) -> Streaming
         done_payload: dict = {"type": "done", "session_id": str(session_id) if session_id else None}
         if low_confidence:
             done_payload["low_confidence"] = True
+        if suggested_topics:
+            done_payload["suggested_topics"] = suggested_topics
+        if action_taken:
+            done_payload["action_taken"] = action_taken
         yield f"data: {json.dumps(done_payload)}\n\n"
 
         # Analytics
@@ -1001,6 +1089,27 @@ async def widget_query_stream(request: Request, req: WidgetQueryIn) -> Streaming
                 )
         except Exception:
             logger.exception("widget_stream: failed to log analytics for session %s", session_id)
+
+        if project_env != "development":
+            await increment_query_usage(pool, owner_id)
+
+        # ── Fire webhooks (best-effort, inside generator) ─────────────────────
+        _sim = float(max_sim_val or 0.0)
+        _wh_payload = {
+            "question": clean_question, "answer": full_answer,
+            "sources": sources, "session_id": str(session_id) if session_id else None,
+            "confidence": round(_sim, 3),
+        }
+        try:
+            await fire_webhooks_for_trigger(
+                pool, req.project_id, "on_keyword", _wh_payload, {"question": clean_question}
+            )
+            if low_confidence:
+                await fire_webhooks_for_trigger(
+                    pool, req.project_id, "on_low_confidence", _wh_payload, {"confidence": _sim}
+                )
+        except Exception:
+            logger.exception("widget_stream: webhook fire failed")
 
     return StreamingResponse(
         _gen(),
@@ -1029,6 +1138,18 @@ async def widget_handoff(req: HandoffIn) -> dict:
     except RuntimeError:
         raise HTTPException(503, detail="Service unavailable")
 
+    # Check owner plan allows handoff; also fetch project name + owner email for notification
+    async with pool.acquire() as conn:
+        owner_row = await conn.fetchrow(
+            """SELECT p.user_id, p.name AS project_name, u.email AS owner_email
+               FROM projects p
+               LEFT JOIN users u ON u.id = p.user_id
+               WHERE p.id = $1""",
+            req.project_id,
+        )
+    if owner_row and owner_row["user_id"]:
+        await check_feature_access(pool, owner_row["user_id"], "handoff")
+
     try:
         async with pool.acquire() as conn:
             await conn.execute(
@@ -1042,5 +1163,22 @@ async def widget_handoff(req: HandoffIn) -> dict:
     except Exception:
         logger.exception("widget_handoff: failed to insert handoff_request for project %s", req.project_id)
         raise HTTPException(500, detail="Failed to submit handoff request")
+
+    # Notify the project owner (fire-and-forget)
+    try:
+        if owner_row and owner_row["owner_email"]:
+            import asyncio as _asyncio
+            from server.config import get_settings as _get_settings
+            from server.email import render_handoff_notification, send_email
+            base_url = (_get_settings().base_url or "").rstrip("/")
+            user_msg = (req.message or "").strip()[:400]
+            subject, html = render_handoff_notification(
+                owner_row["project_name"] or "your project",
+                user_msg,
+                f"{base_url}/dashboard",
+            )
+            _asyncio.create_task(send_email(owner_row["owner_email"], subject, html))
+    except Exception:
+        logger.warning("widget_handoff: failed to schedule notification email", exc_info=True)
 
     return {"ok": True}

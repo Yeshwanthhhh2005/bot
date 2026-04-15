@@ -17,6 +17,7 @@ from pydantic import BaseModel
 
 from server.auth import TokenData, get_current_user
 from server.database import get_pool
+from server.usage import check_api_key_limit
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +66,8 @@ async def create_key(
         pool = await get_pool()
     except RuntimeError:
         raise HTTPException(503, detail="Database not available")
+
+    await check_api_key_limit(pool, current_user.user_id)
 
     if body.project_id:
         async with pool.acquire() as conn:

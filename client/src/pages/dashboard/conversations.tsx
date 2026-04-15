@@ -33,6 +33,7 @@ export default function Conversations() {
   const [selectedSession, setSelectedSession] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [messagesLoading, setMessagesLoading] = useState(false);
+  const [messagesError, setMessagesError] = useState<string | null>(null);
   const [dateFilter, setDateFilter] = useState("7");
   const [offset, setOffset] = useState(0);
   const LIMIT = 20;
@@ -60,9 +61,18 @@ export default function Conversations() {
     fetchSessions();
   }, [fetchSessions]);
 
+  // Auto-open session from ?session= URL param (deep-link from Handoffs page)
+  useEffect(() => {
+    if (sessions.length === 0 || selectedSession) return;
+    const sid = new URLSearchParams(window.location.search).get("session");
+    if (sid) openSession(sid);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessions.length]);
+
   const openSession = (id: string) => {
     setSelectedSession(id);
     setMessagesLoading(true);
+    setMessagesError(null);
     fetch(`/api/sessions/${id}/messages`, {
       headers: { Authorization: `Bearer ${token}` },
     })
@@ -71,7 +81,7 @@ export default function Conversations() {
         return r.json();
       })
       .then((data) => setMessages(Array.isArray(data) ? data : []))
-      .catch(() => setMessages([]))
+      .catch((e) => { setMessages([]); setMessagesError(e instanceof Error ? e.message : "Failed to load messages"); })
       .finally(() => setMessagesLoading(false));
   };
 
@@ -208,7 +218,12 @@ export default function Conversations() {
                 </Button>
               </div>
               <div className="flex-1 overflow-y-auto p-4 space-y-3">
-                {messages.length === 0 ? (
+                {messagesError ? (
+                  <div className="flex items-center gap-2 text-amber-500 bg-amber-500/10 rounded-lg px-3 py-2.5 text-sm">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{messagesError}</span>
+                  </div>
+                ) : messages.length === 0 ? (
                   <p className="text-sm text-muted-foreground">No messages in this session.</p>
                 ) : (
                   messages.map((m) => (
