@@ -347,13 +347,22 @@ async def test_action(
 
     elif row["action_type"] == "integration":
         from server.custom_tools import _execute_integration
-        result = await _execute_integration(pool, row, body.test_arguments)
-        elapsed_ms = int((time.monotonic() - t0) * 1000)
-        return {
-            "success": result.get("success", False),
-            "response_code": None,
-            "response_body": result,
-            "execution_time_ms": elapsed_ms,
-        }
+        try:
+            result = await _execute_integration(pool, row, body.test_arguments)
+            elapsed_ms = int((time.monotonic() - t0) * 1000)
+            return {
+                "success": result.get("success", False),
+                "response_code": None,
+                "response_body": result,
+                "execution_time_ms": elapsed_ms,
+            }
+        except Exception as e:
+            elapsed_ms = int((time.monotonic() - t0) * 1000)
+            return {
+                "success": False,
+                "response_code": None,
+                "response_body": str(e),
+                "execution_time_ms": elapsed_ms,
+            }
 
     raise HTTPException(400, detail=f"Unknown action_type: {row['action_type']}")

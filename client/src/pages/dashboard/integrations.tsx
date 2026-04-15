@@ -157,7 +157,7 @@ function WebhookRow({ label, url }: { label: string; url: string }) {
 
 // ── Slack ─────────────────────────────────────────────────────────────────────
 
-function SlackCard({ token, projectId }: { token: string | null; projectId: string | null }) {
+function SlackCard({ token, projectId, refreshKey = 0 }: { token: string | null; projectId: string | null; refreshKey?: number }) {
   const { toast } = useToast();
   const [status, setStatus] = useState<SlackStatus | null>(null);
   const [loading, setLoading] = useState(true);
@@ -166,12 +166,13 @@ function SlackCard({ token, projectId }: { token: string | null; projectId: stri
 
   useEffect(() => {
     if (!projectId) return;
+    setLoading(true);
     fetch(`/api/integrations/slack/status?project_id=${projectId}`, { headers: authHeaders(token) })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => setStatus(d ?? { connected: false }))
       .catch(() => setStatus({ connected: false }))
       .finally(() => setLoading(false));
-  }, [projectId, token]);
+  }, [projectId, token, refreshKey]);
 
   async function handleConnect() {
     if (!projectId) return;
@@ -1216,14 +1217,16 @@ function ComingSoonCard({ logo, name, description }: {
 export default function Integrations() {
   const { token, projectId } = useAuth();
   const { toast } = useToast();
+  const [slackRefreshKey, setSlackRefreshKey] = useState(0);
 
-  // Handle return from Slack OAuth
+  // Handle return from Slack OAuth — refetch status so the card updates immediately
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const slack = params.get("slack");
     if (slack === "connected") {
       toast({ title: "Slack connected!", description: "Your workspace is now linked." });
       window.history.replaceState({}, "", "/app/integrations");
+      setSlackRefreshKey((k) => k + 1);
     } else if (slack === "error") {
       toast({ title: "Slack connection failed", description: "Please try again.", variant: "destructive" });
       window.history.replaceState({}, "", "/app/integrations");
@@ -1244,7 +1247,7 @@ export default function Integrations() {
       <div className="space-y-3">
         <h2 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide">Messaging Channels</h2>
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
-          <SlackCard token={token} projectId={projectId} />
+          <SlackCard token={token} projectId={projectId} refreshKey={slackRefreshKey} />
           <WhatsAppCard token={token} projectId={projectId} />
           <TelegramCard token={token} projectId={projectId} />
           <DiscordCard token={token} projectId={projectId} />

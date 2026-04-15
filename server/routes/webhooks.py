@@ -326,7 +326,7 @@ async def test_webhook(
     try:
         validate_outbound_url(row["webhook_url"])
     except Exception as exc:
-        return WebhookTestOut(success=False, response_time_ms=0, error=str(exc))
+        return WebhookTestOut(success=False, status_code=None, response_time_ms=None, error=f"Invalid URL: {exc}")
 
     t0 = time.monotonic()
     try:

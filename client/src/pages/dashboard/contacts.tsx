@@ -99,9 +99,8 @@ function StatsBar({ token, projectId }: { token: string | null; projectId: strin
     queryKey: ["/api/contacts/active", projectId],
     queryFn: async () => {
       const since = new Date(Date.now() - 7 * 86400000).toISOString();
-      // We approximate "active this week" by total; backend could add a filter later
       const res = await fetch(
-        `/api/contacts?project_id=${projectId}&limit=1`,
+        `/api/contacts?project_id=${projectId}&limit=1&since=${encodeURIComponent(since)}`,
         { headers: authHeaders(token) }
       );
       return res.ok ? res.json() : { items: [], total: 0, page: 1, limit: 1 };
@@ -112,7 +111,7 @@ function StatsBar({ token, projectId }: { token: string | null; projectId: strin
   const stats = [
     { label: "Total Contacts", value: data?.total ?? "—", icon: User },
     { label: "Channels Active", value: "—", icon: Globe },
-    { label: "This Week", value: "—", icon: Hash },
+    { label: "This Week", value: activeData?.total ?? "—", icon: Hash },
   ];
 
   return (
@@ -123,7 +122,7 @@ function StatsBar({ token, projectId }: { token: string | null; projectId: strin
             <s.icon className="w-4 h-4 text-primary" />
           </div>
           <div>
-            <p className="text-lg font-bold leading-none">{s.label === "Total Contacts" ? (data?.total ?? "—") : "—"}</p>
+            <p className="text-lg font-bold leading-none">{s.value}</p>
             <p className="text-xs text-muted-foreground mt-0.5">{s.label}</p>
           </div>
         </div>

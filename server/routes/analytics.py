@@ -712,6 +712,7 @@ async def get_analytics_summary(
 @router.get("/business-metrics", response_model=dict)
 async def get_business_metrics(
     project_id: UUID | None = Query(default=None),
+    days: int = Query(default=30, ge=1, le=90),
     start: date | None = Query(default=None),
     end: date | None = Query(default=None),
     current_user: TokenData = Depends(get_current_user),
@@ -736,7 +737,7 @@ async def get_business_metrics(
         pid = await _get_user_default_project(pool, current_user.user_id)
 
     end_d = end or date.today()
-    start_d = start or (end_d - timedelta(days=30))
+    start_d = start or (end_d - timedelta(days=days))
     if start_d > end_d:
         start_d, end_d = end_d, start_d
 
@@ -852,81 +853,61 @@ async def get_business_metrics(
 
     deflection = round((1 - n_handoffs / max(n_conv, 1)) * 100, 1)
     prev_deflection = round((1 - n_prev_handoffs / max(n_prev_conv, 1)) * 100, 1)
-    defl_trend = f"{deflection - prev_deflection:+.1f}%"
+    defl_trend = round(deflection - prev_deflection, 1)
 
     deflected_count = max(n_conv - n_handoffs, 0)
     cost_savings = round(deflected_count * 5.0, 2)  # $5 per deflected ticket
 
     avg_ms = float(rt_row["avg_ms"]) if rt_row and rt_row["avg_ms"] else 0.0
     prev_ms = float(prev_rt_row["avg_ms"]) if prev_rt_row and prev_rt_row["avg_ms"] else 0.0
-    rt_trend = (
-        f"{round((avg_ms - prev_ms) / max(prev_ms, 1) * 100, 1):+.1f}%"
-        if prev_ms else "N/A"
-    )
+    rt_trend = round((avg_ms - prev_ms) / max(prev_ms, 1) * 100, 1) if prev_ms else 0.0
 
     total_rated = int(sat_row["total_rated"]) if sat_row else 0
     positive = int(sat_row["positive"]) if sat_row else 0
-    negative = int(sat_row["negative"]) if sat_row else 0
     sat_pct = round(positive / max(total_rated, 1) * 100, 1)
     prev_total_rated = int(prev_sat_row["total_rated"]) if prev_sat_row else 0
     prev_positive = int(prev_sat_row["positive"]) if prev_sat_row else 0
     prev_sat_pct = round(prev_positive / max(prev_total_rated, 1) * 100, 1)
-    sat_trend = f"{sat_pct - prev_sat_pct:+.1f}%"
+    sat_trend = round(sat_pct - prev_sat_pct, 1)
 
-    # Resolution: sessions without a handoff and without negative satisfaction
+    # Resolution: sessions without a handoff
     resolution = round((1 - n_handoffs / max(n_conv, 1)) * 100, 1)
+    prev_resolution = round((1 - n_prev_handoffs / max(n_prev_conv, 1)) * 100, 1)
+    resolution_trend = round(resolution - prev_resolution, 1)
 
     peak_hours = sorted(
-        [{"hour": r["hour"], "queries": r["queries"]} for r in peak_rows],
+        [{"hour": int(r["hour"]), "queries": int(r["queries"])} for r in peak_rows],
         key=lambda x: x["hour"],
     )
 
-    channel_breakdown: dict[str, dict] = {}
-    for r in channel_rows:
-        channel_breakdown[r["channel"]] = {
-            "conversations": r["conversations"],
-            "queries": r["queries"] or 0,
-        }
+    channel_breakdown_list = [
+        {"source": r["channel"], "count": int(r["conversations"])}
+        for r in channel_rows
+    ]
 
-    top_actions = []
+    top_actions_list: list[dict] = []
     n_leads = int(leads_row["n"]) if leads_row else 0
     if n_handoffs:
-        top_actions.append({"action": "escalate_to_human", "count": n_handoffs})
+        top_actions_list.append({"name": "escalate_to_human", "executions": n_handoffs})
     if n_leads:
-        top_actions.append({"action": "collect_user_info", "count": n_leads})
+        top_actions_list.append({"name": "collect_user_info", "executions": n_leads})
     for r in action_rows:
-        top_actions.append({"action": r["name"], "count": r["execution_count"]})
-    top_actions.sort(key=lambda x: x["count"], reverse=True)
+        top_actions_list.append({"name": r["name"], "executions": int(r["execution_count"])})
+    top_actions_list.sort(key=lambda x: x["executions"], reverse=True)
 
     return {
-        "period": {"start": start_d.isoformat(), "end": end_d.isoformat()},
-        "deflection_rate": {
-            "value": deflection,
-            "description": "% of conversations resolved without human handoff",
-            "trend": defl_trend,
-        },
-        "estimated_cost_savings": {
-            "value": cost_savings,
-            "currency": "usd",
-            "description": "Estimated savings from AI-handled conversations",
-            "calculation": f"{deflected_count} deflected × $5 avg ticket cost",
-        },
-        "avg_response_time_ms": {
-            "value": round(avg_ms, 0),
-            "trend": rt_trend,
-        },
-        "customer_satisfaction": {
-            "positive_pct": sat_pct,
-            "negative_pct": round(negative / max(total_rated, 1) * 100, 1),
-            "total_ratings": total_rated,
-            "trend": sat_trend,
-        },
-        "resolution_rate": {
-            "value": resolution,
-            "description": "% of conversations resolved without escalation",
-        },
+        "period_days": period_days,
         "total_conversations": n_conv,
+        "deflection_rate": deflection,
+        "deflection_rate_trend": defl_trend,
+        "estimated_cost_savings": cost_savings,
+        "avg_response_time_ms": round(avg_ms, 0),
+        "avg_response_time_trend": rt_trend,
+        "customer_satisfaction": round(sat_pct, 1) if total_rated > 0 else None,
+        "satisfaction_trend": sat_trend if total_rated > 0 else None,
+        "resolution_rate": resolution,
+        "resolution_rate_trend": resolution_trend,
         "peak_hours": peak_hours,
-        "channel_breakdown": channel_breakdown,
-        "top_actions_triggered": top_actions[:10],
+        "channel_breakdown": channel_breakdown_list,
+        "top_actions_triggered": top_actions_list[:10],
     }

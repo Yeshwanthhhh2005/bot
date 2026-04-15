@@ -94,12 +94,13 @@ async def list_contacts(
     project_id: Optional[str] = Query(None),
     search: Optional[str] = Query(None),
     channel: Optional[str] = Query(None),
+    since: Optional[str] = Query(None),
     page: int = Query(1, ge=1),
     limit: int = Query(25, ge=1, le=100),
     pool=Depends(get_pool),
     current_user: TokenData = Depends(_auth),
 ):
-    """List contacts with optional search (name/email/phone) and channel filter."""
+    """List contacts with optional search (name/email/phone), channel filter, and since date."""
     pid = await _resolve_project(pool, current_user.user_id, project_id)
     offset = (page - 1) * limit
 
@@ -112,6 +113,15 @@ async def list_contacts(
         conditions.append(
             f"(lower(c.email) LIKE ${idx} OR lower(c.name) LIKE ${idx} OR c.phone LIKE ${idx})"
         )
+
+    if since:
+        try:
+            from datetime import datetime, timezone
+            since_dt = datetime.fromisoformat(since.replace("Z", "+00:00"))
+            params.append(since_dt)
+            conditions.append(f"c.last_seen_at >= ${len(params)}")
+        except ValueError:
+            pass
 
     if channel:
         params.append(channel)

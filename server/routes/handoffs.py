@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from server.auth import TokenData, get_current_user
@@ -29,10 +29,10 @@ class HandoffOut(BaseModel):
 
 @router.get("", response_model=list[HandoffOut])
 async def list_handoffs(
-    project_id: UUID | None = None,
-    status: str | None = None,
-    limit: int = 50,
-    offset: int = 0,
+    project_id: UUID | None = Query(default=None),
+    status: str | None = Query(default=None),
+    limit: int = Query(default=50),
+    offset: int = Query(default=0),
     current_user: TokenData = Depends(get_current_user),
 ) -> list[HandoffOut]:
     """List handoff requests for the authenticated user's projects."""

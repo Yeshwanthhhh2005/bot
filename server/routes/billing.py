@@ -376,7 +376,7 @@ async def stripe_webhook(request: Request) -> dict:
 
 @router.post("/portal")
 async def billing_portal(
-    return_url: str,
+    return_url: str = Query(...),
     current_user: TokenData = Depends(get_current_user),
 ) -> dict:
     """Create a Stripe customer portal session and return the URL."""
