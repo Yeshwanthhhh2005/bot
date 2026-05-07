@@ -69,6 +69,22 @@ async def _verify_project_ownership(pool, project_id: UUID, user_id: UUID) -> No
 
 ALLOWED_EXTENSIONS = {".pdf", ".docx", ".csv", ".txt", ".xlsx", ".md", ".html", ".htm", ".json"}
 
+# Global concurrency cap on parse+embed work so an upload burst can't blow memory
+# or saturate OpenAI.  Each task holds a whole file in RAM while parsing, so this
+# is the most direct knob for peak resource usage.  Tunable via env via
+# Settings.document_processing_concurrency.
+import asyncio as _asyncio_for_sem
+_PROCESS_SEMAPHORE: "_asyncio_for_sem.Semaphore | None" = None
+
+
+def _get_processing_semaphore() -> "_asyncio_for_sem.Semaphore":
+    """Lazy-init the semaphore so it binds to the running event loop."""
+    global _PROCESS_SEMAPHORE
+    if _PROCESS_SEMAPHORE is None:
+        n = getattr(get_settings(), "document_processing_concurrency", 4) or 4
+        _PROCESS_SEMAPHORE = _asyncio_for_sem.Semaphore(n)
+    return _PROCESS_SEMAPHORE
+
 
 def _upload_root() -> Path:
     root = Path(__file__).resolve().parent.parent.parent
@@ -126,6 +142,7 @@ async def _set_status(pool, doc_id: UUID, status: str, error_message: str | None
 async def _process_document_task(doc_id: UUID, _attempt: int = 0) -> None:
     """Background: parse file, chunk, insert chunks, set document status done/error.
     F3: Retries up to 3 times with exponential backoff on failure.
+    Top-level try/except guarantees the document never stays silently stuck.
     """
     import asyncio
     MAX_RETRIES = 3
@@ -135,6 +152,24 @@ async def _process_document_task(doc_id: UUID, _attempt: int = 0) -> None:
     except RuntimeError:
         logger.error("process_document: no database pool")
         return
+    # Bound concurrent parse+embed work so upload bursts can't OOM the host or
+    # saturate the OpenAI rate limit.  Documents waiting here stay in 'processing'
+    # status — the recovery worker will not interfere because they are not stuck,
+    # they are queued.
+    sem = _get_processing_semaphore()
+    async with sem:
+        try:
+            await _process_document_inner(pool, doc_id, _attempt, MAX_RETRIES)
+        except Exception as e:
+            logger.exception("process_document fatal doc_id=%s: %s", doc_id, e)
+            try:
+                await _set_status(pool, doc_id, "error", f"Processing crashed: {type(e).__name__}")
+            except Exception:
+                logger.exception("process_document: failed to record error status doc_id=%s", doc_id)
+
+
+async def _process_document_inner(pool, doc_id: UUID, _attempt: int, MAX_RETRIES: int) -> None:
+    import asyncio
 
     # Fetch stored filename — needed to build the storage key
     async with pool.acquire() as conn:
@@ -187,17 +222,32 @@ async def _process_document_task(doc_id: UUID, _attempt: int = 0) -> None:
 
     chunks = await asyncio.to_thread(chunk_text, text)
     logger.info("process_document chunking done: doc_id=%s chunks=%s", doc_id, len(chunks))
-    async with pool.acquire() as conn:
-        await conn.execute("DELETE FROM chunks WHERE document_id = $1", doc_id)
-        for i, c in enumerate(chunks):
+
+    if not chunks:
+        async with pool.acquire() as conn:
             await conn.execute(
-                "INSERT INTO chunks (document_id, text, chunk_index) VALUES ($1, $2, $3)",
-                doc_id, c, i,
+                "UPDATE documents SET status = $1, error_message = $2, updated_at = now() WHERE id = $3",
+                "error",
+                "No text could be extracted from this document. If it's a scanned PDF, OCR is required.",
+                doc_id,
             )
-        await conn.execute(
-            "UPDATE documents SET status = $1, updated_at = now() WHERE id = $2",
-            "embedding", doc_id,
-        )
+        return
+
+    # Bulk insert: executemany is ~50× faster than one INSERT per chunk for
+    # large documents.  The transaction makes the DELETE + INSERT atomic so a
+    # crash mid-insert leaves the previous successful state, not a half-written one.
+    chunk_rows = [(doc_id, c, i) for i, c in enumerate(chunks)]
+    async with pool.acquire() as conn:
+        async with conn.transaction():
+            await conn.execute("DELETE FROM chunks WHERE document_id = $1", doc_id)
+            await conn.executemany(
+                "INSERT INTO chunks (document_id, text, chunk_index) VALUES ($1, $2, $3)",
+                chunk_rows,
+            )
+            await conn.execute(
+                "UPDATE documents SET status = $1, embedded_chunks = 0, updated_at = now() WHERE id = $2",
+                "embedding", doc_id,
+            )
     logger.info("process_document done: doc_id=%s chunks=%s", doc_id, len(chunks))
     await _embed_document_task(doc_id)
 
@@ -237,20 +287,22 @@ async def _embed_document_task(doc_id: UUID) -> None:
             logger.info("embed_document batch %s/%s: doc_id=%s chunks=%s", batch_num, total_batches, doc_id, len(batch))
             # Run blocking OpenAI API call in a thread to keep event loop free
             vectors = await get_embeddings_batch(texts)
-            # Single transaction per batch for performance and consistency
+            # Bulk UPDATE via executemany — one round trip per batch instead of
+            # one per chunk.  Transaction keeps the batch atomic so a crash
+            # mid-batch can be safely retried (only NULL embeddings get re-fetched).
+            update_rows = [(vec, row["id"]) for row, vec in zip(batch, vectors)]
             async with pool.acquire() as conn:
                 async with conn.transaction():
-                    for row, vec in zip(batch, vectors):
-                        await conn.execute(
-                            "UPDATE chunks SET embedding = $1 WHERE id = $2",
-                            vec,
-                            row["id"],
-                        )
-            # Track progress so a resume can skip already-embedded chunks
+                    await conn.executemany(
+                        "UPDATE chunks SET embedding = $1 WHERE id = $2",
+                        update_rows,
+                    )
+            # Update progress using an exact count to avoid drift on partial failures
             async with pool.acquire() as conn:
                 await conn.execute(
-                    "UPDATE documents SET embedded_chunks = embedded_chunks + $1, updated_at = now() WHERE id = $2",
-                    len(batch),
+                    "UPDATE documents SET embedded_chunks = "
+                    "(SELECT count(*) FROM chunks WHERE document_id = $1 AND embedding IS NOT NULL),"
+                    " updated_at = now() WHERE id = $1",
                     doc_id,
                 )
         async with pool.acquire() as conn:
@@ -654,20 +706,12 @@ async def reprocess_document(
         new_reprocess_count = (row["reprocess_count"] or 0) + 1
         await conn.execute(
             "UPDATE documents SET status = $1, updated_at = now(), error_message = NULL,"
-            " reprocess_count = $2 WHERE id = $3",
+            " reprocess_count = $2, embedded_chunks = 0 WHERE id = $3",
             "processing", new_reprocess_count, document_id,
         )
 
-    # If some chunks are already embedded, skip parse/chunk and resume embedding only
-    already_embedded = row["embedded_chunks"] or 0
-    if already_embedded > 0:
-        logger.info(
-            "reprocess_document: resuming embedding from chunk %d for doc_id=%s",
-            already_embedded, document_id,
-        )
-        background_tasks.add_task(_embed_document_task, document_id)
-    else:
-        background_tasks.add_task(_process_document_task, document_id)
+    # Always re-parse, re-chunk, and re-embed from scratch on reprocess
+    background_tasks.add_task(_process_document_task, document_id)
 
     return DocumentOut(
         id=row["id"],
@@ -676,8 +720,8 @@ async def reprocess_document(
         created_at=row["created_at"].isoformat() if hasattr(row["created_at"], "isoformat") else str(row["created_at"]),
         size_bytes=None,
         chunks_total=0,
-        chunks_embedded=already_embedded,
-        error_message=row.get("error_message"),
+        chunks_embedded=0,
+        error_message=None,
     )
 
 
@@ -688,6 +732,84 @@ class ScrapeIn(BaseModel):
     url: str
     mode: str = "single"  # "single" | "sitemap"
     sync_interval_hours: int | None = None  # None=no sync; allowed: 6,12,24,48,72,168
+
+
+async def _sync_document(doc_id: UUID, source_url: str) -> None:
+    """
+    Re-scrape source_url for an existing document.
+    - If content is unchanged: just update sync timestamps.
+    - If content changed: reprocess the document from scratch, then update sync timestamps.
+    """
+    from server.scraping import scrape_single_url
+
+    try:
+        pool = await get_pool()
+    except RuntimeError:
+        logger.error("_sync_document: no database pool for doc_id=%s", doc_id)
+        return
+
+    try:
+        text = await scrape_single_url(source_url)
+    except Exception as e:
+        logger.exception("_sync_document: scrape failed for %s: %s", source_url, e)
+        async with pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE documents SET sync_status = 'error', updated_at = now() WHERE id = $1",
+                doc_id,
+            )
+        return
+
+    content_hash = hashlib.sha256(text.encode()).hexdigest()
+
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT content_hash, sync_interval_hours FROM documents WHERE id = $1", doc_id
+        )
+    if not row:
+        return
+
+    interval_h = row.get("sync_interval_hours")
+
+    if row["content_hash"] == content_hash:
+        # No change — update sync timestamps only
+        async with pool.acquire() as conn:
+            await conn.execute(
+                """UPDATE documents SET
+                       sync_status = 'synced',
+                       last_synced_at = now(),
+                       next_sync_at = CASE WHEN $2::int IS NOT NULL
+                                           THEN now() + ($2::text || ' hours')::interval
+                                           ELSE NULL END,
+                       updated_at = now()
+                   WHERE id = $1""",
+                doc_id, interval_h,
+            )
+        logger.info("_sync_document: content unchanged for doc_id=%s", doc_id)
+        return
+
+    # Content changed — persist new hash and re-run the full pipeline
+    async with pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE documents SET content_hash = $2, updated_at = now() WHERE id = $1",
+            doc_id, content_hash,
+        )
+
+    await _scrape_and_process(doc_id, text)
+
+    # Mark sync complete now that reprocessing finished
+    async with pool.acquire() as conn:
+        await conn.execute(
+            """UPDATE documents SET
+                   sync_status = 'synced',
+                   last_synced_at = now(),
+                   next_sync_at = CASE WHEN $2::int IS NOT NULL
+                                       THEN now() + ($2::text || ' hours')::interval
+                                       ELSE NULL END,
+                   updated_at = now()
+               WHERE id = $1""",
+            doc_id, interval_h,
+        )
+    logger.info("_sync_document: content changed, reprocessed doc_id=%s", doc_id)
 
 
 async def _scrape_and_process(doc_id: UUID, text: str) -> None:
@@ -877,12 +999,13 @@ async def update_sync_settings(
     )
 
 
-@router.post("/{document_id}/sync-now", response_model=DocumentOut)
+@router.post("/{document_id}/sync-now")
 async def sync_now(
     document_id: UUID,
+    background_tasks: BackgroundTasks,
     current_user: TokenData = Depends(get_current_user),
-) -> DocumentOut:
-    """Trigger an immediate re-sync by setting next_sync_at to now. Worker picks it up within 5 minutes."""
+) -> dict:
+    """Immediately trigger a re-scrape for a URL document by running it in the background."""
     try:
         pool = await get_pool()
     except RuntimeError:
@@ -890,7 +1013,7 @@ async def sync_now(
 
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
-            """SELECT d.id, d.source_url, d.sync_interval_hours
+            """SELECT d.id, d.source_url
                FROM documents d JOIN projects p ON p.id = d.project_id
                WHERE d.id = $1 AND p.user_id = $2""",
             document_id, current_user.user_id,
@@ -898,32 +1021,13 @@ async def sync_now(
     if not row:
         raise HTTPException(404, detail="Document not found")
     if not row.get("source_url"):
-        raise HTTPException(400, detail="This document does not have auto-sync enabled")
-    if not row.get("sync_interval_hours"):
-        raise HTTPException(400, detail="Auto-sync interval is not set. Update sync settings first.")
+        raise HTTPException(400, detail="Document has no source URL to sync")
 
     async with pool.acquire() as conn:
-        updated = await conn.fetchrow(
-            """UPDATE documents SET
-                   sync_status = 'scheduled',
-                   next_sync_at = NOW() - interval '1 second',
-                   updated_at = NOW()
-               WHERE id = $1
-               RETURNING id, filename, status, created_at, error_message,
-                         source_url, sync_interval_hours, last_synced_at,
-                         next_sync_at, sync_status""",
+        await conn.execute(
+            "UPDATE documents SET sync_status = 'syncing', updated_at = now() WHERE id = $1",
             document_id,
         )
 
-    return DocumentOut(
-        id=updated["id"],
-        name=updated["filename"],
-        status=updated["status"],
-        created_at=updated["created_at"].isoformat() if hasattr(updated["created_at"], "isoformat") else str(updated["created_at"]),
-        error_message=updated.get("error_message"),
-        source_url=updated.get("source_url"),
-        sync_interval_hours=updated.get("sync_interval_hours"),
-        last_synced_at=updated["last_synced_at"].isoformat() if updated.get("last_synced_at") else None,
-        next_sync_at=updated["next_sync_at"].isoformat() if updated.get("next_sync_at") else None,
-        sync_status=updated.get("sync_status") or "none",
-    )
+    background_tasks.add_task(_sync_document, document_id, row["source_url"])
+    return {"status": "syncing"}

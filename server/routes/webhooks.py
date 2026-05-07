@@ -161,16 +161,20 @@ async def create_webhook(
     async with pool.acquire() as conn:
         await _assert_project_owner(conn, project_id, current_user.user_id)
 
-        # Plan limit check
-        plan = await get_plan_for_user(pool, current_user.user_id)
-        limit = get_webhook_limit(plan.get("id", "free"))
-        if limit == 0:
-            raise HTTPException(402, detail="Upgrade to Growth plan or higher to use webhooks")
-        count_row = await conn.fetchrow(
-            "SELECT COUNT(*) AS c FROM webhook_actions WHERE project_id = $1", project_id
-        )
-        if int(count_row["c"]) >= limit:
-            raise HTTPException(402, detail=f"Webhook limit reached ({limit}) for your plan")
+        # Plan limit check (bypassed in dev when MOCK_BILLING=true so paid
+        # features can be exercised end-to-end without a real subscription).
+        import os as _os
+        _mock_billing = _os.getenv("MOCK_BILLING", "false").lower() in ("1", "true", "yes")
+        if not _mock_billing:
+            plan = await get_plan_for_user(pool, current_user.user_id)
+            limit = get_webhook_limit(plan.get("id", "free"))
+            if limit == 0:
+                raise HTTPException(402, detail="Upgrade to Growth plan or higher to use webhooks")
+            count_row = await conn.fetchrow(
+                "SELECT COUNT(*) AS c FROM webhook_actions WHERE project_id = $1", project_id
+            )
+            if int(count_row["c"]) >= limit:
+                raise HTTPException(402, detail=f"Webhook limit reached ({limit}) for your plan")
 
         row = await conn.fetchrow(
             """INSERT INTO webhook_actions

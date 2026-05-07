@@ -75,14 +75,9 @@ def upgrade() -> None:
     op.create_index("idx_projects_user_id", "projects", ["user_id"])
     op.create_index("idx_projects_id_user_id", "projects", ["id", "user_id"], unique=True)
 
-    # Default project
-    op.execute(
-        """
-        INSERT INTO projects (id, name)
-        VALUES ('00000000-0000-0000-0000-000000000001'::UUID, 'Default Project')
-        ON CONFLICT (id) DO NOTHING
-        """
-    )
+    # (Removed) Single-tenant MVP seed for project 0000…0001 — its NULL user_id
+    # caused widget endpoints to return 404 "Project not found". Real projects
+    # are now created on first login by /api/auth/me.
 
     # ------------------------------------------------------------------
     # documents

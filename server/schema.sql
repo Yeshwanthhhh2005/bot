@@ -157,10 +157,10 @@ DO $$ BEGIN
 EXCEPTION WHEN others THEN NULL;
 END $$;
 
--- Default project for Neon / single-tenant MVP (required by app and widget)
-INSERT INTO projects (id, name)
-VALUES ('00000000-0000-0000-0000-000000000001'::UUID, 'Default Project')
-ON CONFLICT (id) DO NOTHING;
+-- (Removed) The single-tenant MVP seeded a default project with id 0000…0001
+-- and user_id=NULL. Widget endpoints reject projects with NULL user_id, so the
+-- seed produced "Project not found" 404s whenever its UUID was referenced.
+-- Real projects are now created on first login by /api/auth/me.
 
 -- Phase B: Conversation history — chat sessions and per-message storage
 CREATE TABLE IF NOT EXISTS chat_sessions (
@@ -188,6 +188,11 @@ CREATE TABLE IF NOT EXISTS messages (
 
 CREATE INDEX IF NOT EXISTS idx_messages_session_id ON messages(session_id);
 CREATE INDEX IF NOT EXISTS idx_messages_created_at ON messages(created_at);
+
+-- PII audit flag: TRUE when PII was detected in the original user message.
+-- content always stores the original (unmasked) text so dashboard owners can debug.
+ALTER TABLE messages
+    ADD COLUMN IF NOT EXISTS pii_detected BOOLEAN NOT NULL DEFAULT FALSE;
 
 -- Phase B: Add session_id to queries for linking analytics to conversations
 DO $$ BEGIN
@@ -452,7 +457,7 @@ CREATE INDEX IF NOT EXISTS idx_leads_email      ON leads(email);
 CREATE TABLE IF NOT EXISTS channel_connections (
     id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-    channel    TEXT NOT NULL CHECK (channel IN ('slack', 'whatsapp', 'discord', 'telegram', 'email')),
+    channel    TEXT NOT NULL,
     -- Slack: { "workspace_id": "T123", "workspace_name": "Acme", "bot_token": "xoxb-...",
     --          "channel_ids": ["C123"], "bot_user_id": "U123" }
     config     JSONB NOT NULL DEFAULT '{}',
@@ -463,6 +468,12 @@ CREATE TABLE IF NOT EXISTS channel_connections (
 );
 
 CREATE INDEX IF NOT EXISTS idx_channel_connections_project ON channel_connections(project_id);
+
+-- Drop old channel check so integrations hub can use arbitrary integration IDs
+DO $$ BEGIN
+    ALTER TABLE channel_connections DROP CONSTRAINT IF EXISTS channel_connections_channel_check;
+EXCEPTION WHEN others THEN NULL;
+END $$;
 
 -- Phase 4: Map channel-specific conversation IDs to BotGPT sessions
 CREATE TABLE IF NOT EXISTS channel_session_map (
@@ -614,6 +625,172 @@ CREATE TABLE IF NOT EXISTS knowledge_suggestions (
 
 CREATE INDEX IF NOT EXISTS idx_knowledge_suggestions_project
     ON knowledge_suggestions(project_id, status);
+
+-- =============================================================================
+-- Phase Agentic: bot_type discriminator, workspace tools, secrets, tool log
+-- =============================================================================
+
+-- 1. Discriminator column on projects
+DO $$ BEGIN
+    ALTER TABLE projects
+        ADD COLUMN bot_type TEXT NOT NULL DEFAULT 'rag_faq'
+            CHECK (bot_type IN ('rag_faq', 'agentic'));
+EXCEPTION WHEN duplicate_column THEN NULL;
+END $$;
+
+-- 2. allow_agentic feature flag on plans
+DO $$ BEGIN
+    ALTER TABLE plans ADD COLUMN allow_agentic BOOLEAN NOT NULL DEFAULT FALSE;
+EXCEPTION WHEN duplicate_column THEN NULL;
+END $$;
+
+-- Pro, Business, Scale, Enterprise can create agentic bots
+UPDATE plans SET allow_agentic = TRUE
+    WHERE id IN ('pro', 'business', 'scale', 'enterprise');
+
+-- 3. Workspace tools — LLM-callable tool definitions per project
+CREATE TABLE IF NOT EXISTS workspace_tools (
+    id                    UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    project_id            UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    name                  TEXT NOT NULL,
+    description           TEXT,
+    kind                  TEXT NOT NULL CHECK (kind IN ('http', 'openapi', 'builtin')),
+    spec                  JSONB NOT NULL DEFAULT '{}',
+    input_schema          JSONB NOT NULL DEFAULT '{"type":"object","properties":{}}',
+    requires_confirmation BOOLEAN NOT NULL DEFAULT FALSE,
+    enabled               BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at            TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (project_id, name)
+);
+
+CREATE INDEX IF NOT EXISTS idx_workspace_tools_project
+    ON workspace_tools(project_id) WHERE enabled = TRUE;
+
+-- SSRF allowlist: non-null non-empty array restricts outbound calls to matching domains
+ALTER TABLE workspace_tools
+    ADD COLUMN IF NOT EXISTS allowed_domains TEXT[];
+
+-- Per-tool HTTP timeout (milliseconds); range 1 000–60 000
+ALTER TABLE workspace_tools
+    ADD COLUMN IF NOT EXISTS timeout_ms INTEGER NOT NULL DEFAULT 15000;
+
+-- Idempotency guard: tools that modify external state get an Idempotency-Key header on every HTTP call
+ALTER TABLE workspace_tools
+    ADD COLUMN IF NOT EXISTS is_destructive BOOLEAN NOT NULL DEFAULT FALSE;
+
+-- 4. Workspace secrets — encrypted credentials referenced by tool specs
+CREATE TABLE IF NOT EXISTS workspace_secrets (
+    id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    name       TEXT NOT NULL,
+    ciphertext BYTEA NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (project_id, name)
+);
+
+CREATE INDEX IF NOT EXISTS idx_workspace_secrets_project
+    ON workspace_secrets(project_id);
+
+-- 5. Tool execution log — one row per tool invocation inside an agent turn
+CREATE TABLE IF NOT EXISTS tool_executions (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    project_id      UUID REFERENCES projects(id) ON DELETE CASCADE,
+    conversation_id UUID REFERENCES chat_sessions(id) ON DELETE SET NULL,
+    tool_id         UUID REFERENCES workspace_tools(id) ON DELETE SET NULL,
+    arguments       JSONB,
+    result          JSONB,
+    status          TEXT CHECK (status IN ('ok', 'error', 'denied', 'timeout')),
+    latency_ms      INT,
+    error           TEXT,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_tool_executions_project
+    ON tool_executions(project_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_tool_executions_conversation
+    ON tool_executions(conversation_id) WHERE conversation_id IS NOT NULL;
+
+-- Turn correlation: link every tool_executions row to its parent agentic turn
+ALTER TABLE tool_executions
+    ADD COLUMN IF NOT EXISTS turn_id UUID;
+
+CREATE INDEX IF NOT EXISTS idx_tool_executions_turn
+    ON tool_executions(turn_id) WHERE turn_id IS NOT NULL;
+
+-- Turn correlation: link every message to its parent agentic turn (NULL for FAQ bots)
+ALTER TABLE messages
+    ADD COLUMN IF NOT EXISTS turn_id UUID;
+
+CREATE INDEX IF NOT EXISTS idx_messages_turn
+    ON messages(turn_id) WHERE turn_id IS NOT NULL;
+
+-- 6. Agentic turn summary — one row per run_agentic_turn invocation
+CREATE TABLE IF NOT EXISTS agentic_turns (
+    turn_id     UUID PRIMARY KEY,
+    project_id  UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    customer_id UUID REFERENCES customers(id) ON DELETE SET NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    tokens      JSONB NOT NULL DEFAULT '{}',
+    cost_usd    NUMERIC(12, 8),
+    iterations  INTEGER NOT NULL DEFAULT 0,
+    status      TEXT NOT NULL DEFAULT 'completed',
+    error       TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_agentic_turns_project
+    ON agentic_turns(project_id, created_at DESC);
+
+-- RLS for new tables (same bypass pattern as existing tables)
+ALTER TABLE workspace_tools ENABLE ROW LEVEL SECURITY;
+ALTER TABLE workspace_tools FORCE  ROW LEVEL SECURITY;
+DO $$ BEGIN
+    CREATE POLICY rls_workspace_tools_project_isolation ON workspace_tools
+        USING (
+            current_setting('app.current_project_id', true) IS NULL
+            OR current_setting('app.current_project_id', true) = ''
+            OR project_id::text = current_setting('app.current_project_id', true)
+        )
+        WITH CHECK (
+            current_setting('app.current_project_id', true) IS NULL
+            OR current_setting('app.current_project_id', true) = ''
+            OR project_id::text = current_setting('app.current_project_id', true)
+        );
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+ALTER TABLE workspace_secrets ENABLE ROW LEVEL SECURITY;
+ALTER TABLE workspace_secrets FORCE  ROW LEVEL SECURITY;
+DO $$ BEGIN
+    CREATE POLICY rls_workspace_secrets_project_isolation ON workspace_secrets
+        USING (
+            current_setting('app.current_project_id', true) IS NULL
+            OR current_setting('app.current_project_id', true) = ''
+            OR project_id::text = current_setting('app.current_project_id', true)
+        )
+        WITH CHECK (
+            current_setting('app.current_project_id', true) IS NULL
+            OR current_setting('app.current_project_id', true) = ''
+            OR project_id::text = current_setting('app.current_project_id', true)
+        );
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+ALTER TABLE tool_executions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE tool_executions FORCE  ROW LEVEL SECURITY;
+DO $$ BEGIN
+    CREATE POLICY rls_tool_executions_project_isolation ON tool_executions
+        USING (
+            current_setting('app.current_project_id', true) IS NULL
+            OR current_setting('app.current_project_id', true) = ''
+            OR project_id::text = current_setting('app.current_project_id', true)
+        )
+        WITH CHECK (
+            current_setting('app.current_project_id', true) IS NULL
+            OR current_setting('app.current_project_id', true) = ''
+            OR project_id::text = current_setting('app.current_project_id', true)
+        );
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
 -- ─────────────────────────────────────────────────────────────────────────────
 -- Row-Level Security (RLS) — defense-in-depth for multi-tenant data isolation
@@ -828,4 +1005,219 @@ DO $$ BEGIN
             OR project_id::text = current_setting('app.current_project_id', true)
         );
 EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+-- =============================================================================
+-- Phase Agentic Pipeline: guardrails + pending turns
+-- =============================================================================
+
+-- Workspace guardrails — regex-based content filtering per project
+CREATE TABLE IF NOT EXISTS workspace_guardrails (
+    id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    project_id    UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    pattern       TEXT NOT NULL,
+    action        TEXT NOT NULL CHECK (action IN ('block', 'warn')),
+    response_text TEXT NOT NULL DEFAULT 'I cannot help with that.',
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_workspace_guardrails_project
+    ON workspace_guardrails(project_id);
+
+ALTER TABLE workspace_guardrails ENABLE ROW LEVEL SECURITY;
+ALTER TABLE workspace_guardrails FORCE  ROW LEVEL SECURITY;
+DO $$ BEGIN
+    CREATE POLICY rls_workspace_guardrails_project_isolation ON workspace_guardrails
+        USING (
+            current_setting('app.current_project_id', true) IS NULL
+            OR current_setting('app.current_project_id', true) = ''
+            OR project_id::text = current_setting('app.current_project_id', true)
+        )
+        WITH CHECK (
+            current_setting('app.current_project_id', true) IS NULL
+            OR current_setting('app.current_project_id', true) = ''
+            OR project_id::text = current_setting('app.current_project_id', true)
+        );
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+-- Pending turns — agentic turns paused awaiting user tool-call confirmation
+CREATE TABLE IF NOT EXISTS pending_turns (
+    id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    project_id   UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    session_id   UUID REFERENCES chat_sessions(id) ON DELETE CASCADE,
+    messages     JSONB NOT NULL,
+    tool_call_id TEXT NOT NULL,
+    tool_name    TEXT NOT NULL,
+    arguments    JSONB NOT NULL DEFAULT '{}',
+    expires_at   TIMESTAMPTZ NOT NULL DEFAULT now() + INTERVAL '10 minutes',
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_pending_turns_project_expires
+    ON pending_turns(project_id, expires_at);
+
+-- =============================================================================
+-- Phase Agentic Quota: per-plan call limits and tool limits
+-- =============================================================================
+
+-- max_agentic_tools_per_project: cap on workspace_tools rows per project
+DO $$ BEGIN
+    ALTER TABLE plans ADD COLUMN max_agentic_tools_per_project INT NOT NULL DEFAULT 0;
+EXCEPTION WHEN duplicate_column THEN NULL;
+END $$;
+
+-- max_agentic_calls_per_month: monthly tool-execution budget per subscription
+DO $$ BEGIN
+    ALTER TABLE plans ADD COLUMN max_agentic_calls_per_month INT NOT NULL DEFAULT 0;
+EXCEPTION WHEN duplicate_column THEN NULL;
+END $$;
+
+-- Set quota values per plan tier
+UPDATE plans SET max_agentic_tools_per_project = 0,  max_agentic_calls_per_month = 0
+    WHERE id IN ('free', 'starter');
+UPDATE plans SET max_agentic_tools_per_project = 10, max_agentic_calls_per_month = 5000
+    WHERE id = 'pro';
+UPDATE plans SET max_agentic_tools_per_project = 50, max_agentic_calls_per_month = 50000
+    WHERE id IN ('business', 'scale', 'enterprise');
+
+-- =============================================================================
+-- Phase Customer Identity: customers, customer_memory, identity_secret
+-- =============================================================================
+
+-- Verified customers with persistent memory (populated via BotGPT.identify())
+CREATE TABLE IF NOT EXISTS customers (
+    id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    project_id   UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    external_id  TEXT,
+    email        TEXT,
+    name         TEXT,
+    phone        TEXT,
+    metadata     JSONB NOT NULL DEFAULT '{}',
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_seen_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_customers_project ON customers(project_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_customers_email
+    ON customers(project_id, email) WHERE email IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_customers_external_id
+    ON customers(project_id, external_id) WHERE external_id IS NOT NULL;
+
+-- Persistent key-value memory written by the agent or manually
+CREATE TABLE IF NOT EXISTS customer_memory (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    customer_id UUID NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+    key         TEXT NOT NULL,
+    value       JSONB NOT NULL,
+    source      TEXT NOT NULL DEFAULT 'manual'
+                CHECK (source IN ('tool_call', 'manual', 'summary')),
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (customer_id, key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_customer_memory_customer ON customer_memory(customer_id, key);
+
+-- Link chat sessions to their resolved customer
+DO $$ BEGIN
+    ALTER TABLE chat_sessions ADD COLUMN customer_id UUID REFERENCES customers(id) ON DELETE SET NULL;
+EXCEPTION WHEN duplicate_column THEN NULL;
+END $$;
+
+CREATE INDEX IF NOT EXISTS idx_chat_sessions_customer
+    ON chat_sessions(customer_id) WHERE customer_id IS NOT NULL;
+
+-- Per-project HMAC-SHA256 secret for verifying identity JWTs
+DO $$ BEGIN
+    ALTER TABLE projects ADD COLUMN identity_secret TEXT;
+EXCEPTION WHEN duplicate_column THEN NULL;
+END $$;
+
+-- Per-project agentic model selection (gpt-4o, gpt-4o-mini, gpt-5)
+DO $$ BEGIN
+    ALTER TABLE projects ADD COLUMN agentic_model TEXT NOT NULL DEFAULT 'gpt-4o';
+EXCEPTION WHEN duplicate_column THEN NULL;
+END $$;
+
+-- Per-project per-customer hourly agentic turn rate limit (default 30 turns/hour)
+DO $$ BEGIN
+    ALTER TABLE projects ADD COLUMN per_customer_hourly_limit INTEGER NOT NULL DEFAULT 30;
+EXCEPTION WHEN duplicate_column THEN NULL;
+END $$;
+
+-- Per-project strict safety rules toggle (default true — rules injected into system prompt)
+DO $$ BEGIN
+    ALTER TABLE projects ADD COLUMN strict_rules BOOLEAN NOT NULL DEFAULT TRUE;
+EXCEPTION WHEN duplicate_column THEN NULL;
+END $$;
+
+-- Agent eval cases: reusable (name, message, expected_tool_calls, expected_keywords)
+CREATE TABLE IF NOT EXISTS agent_eval_cases (
+    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    project_id          UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    name                TEXT NOT NULL,
+    user_message        TEXT NOT NULL,
+    expected_tool_calls TEXT[] NOT NULL DEFAULT '{}',
+    expected_keywords   TEXT[] NOT NULL DEFAULT '{}',
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_eval_cases_project ON agent_eval_cases(project_id);
+
+-- Agent eval runs: one row per (run_id, case_id) — run_id groups a single "Run all" execution
+CREATE TABLE IF NOT EXISTS agent_eval_runs (
+    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    run_id              UUID NOT NULL,
+    project_id          UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    system_prompt_hash  TEXT NOT NULL DEFAULT '',
+    case_id             UUID NOT NULL REFERENCES agent_eval_cases(id) ON DELETE CASCADE,
+    passed              BOOLEAN NOT NULL,
+    actual_response     TEXT NOT NULL DEFAULT '',
+    actual_tool_calls   TEXT[] NOT NULL DEFAULT '{}',
+    tokens              INTEGER NOT NULL DEFAULT 0,
+    cost_usd            NUMERIC(10,6) NOT NULL DEFAULT 0,
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_eval_runs_project_run ON agent_eval_runs(project_id, run_id, created_at DESC);
+
+-- Egress log: append-only record of every outbound HTTP call made by the tool executor
+-- url_path only — no query string — so secrets embedded in query params are never stored.
+CREATE TABLE IF NOT EXISTS tool_egress_log (
+    id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    project_id     UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    turn_id        UUID,
+    tool_id        UUID REFERENCES workspace_tools(id) ON DELETE SET NULL,
+    method         TEXT NOT NULL,
+    url_hostname   TEXT NOT NULL,
+    url_path       TEXT NOT NULL,
+    status         TEXT NOT NULL CHECK (status IN ('ok', 'error', 'timeout', 'denied')),
+    bytes_sent     INTEGER NOT NULL DEFAULT 0,
+    bytes_received INTEGER NOT NULL DEFAULT 0,
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_tool_egress_log_project_time
+    ON tool_egress_log(project_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_tool_egress_log_hostname
+    ON tool_egress_log(project_id, url_hostname, created_at DESC);
+
+-- Webhook receiver: inbound events delivered to public per-tool endpoints
+-- Ring buffer — only the last 50 events per tool are kept.
+CREATE TABLE IF NOT EXISTS tool_webhook_events (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    project_id  UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    tool_id     UUID NOT NULL REFERENCES workspace_tools(id) ON DELETE CASCADE,
+    payload     JSONB NOT NULL DEFAULT '{}',
+    headers     JSONB NOT NULL DEFAULT '{}',
+    received_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_tool_webhook_events_tool
+    ON tool_webhook_events(tool_id, received_at DESC);
+
+-- Expand workspace_tools.kind to include webhook_receiver
+DO $$ BEGIN
+    ALTER TABLE workspace_tools
+        DROP CONSTRAINT IF EXISTS workspace_tools_kind_check;
+    ALTER TABLE workspace_tools
+        ADD CONSTRAINT workspace_tools_kind_check
+        CHECK (kind IN ('http', 'openapi', 'builtin', 'webhook_receiver'));
+EXCEPTION WHEN others THEN NULL;
 END $$;

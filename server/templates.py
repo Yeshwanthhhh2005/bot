@@ -18,7 +18,7 @@ TEMPLATES: list[dict[str, Any]] = [
         "behavior": {
             "welcome_message": "Hi! I'm here to help. How can I assist you today?",
             "fallback_message": "I'm sorry, I couldn't find information about that. Would you like me to connect you with a support agent?",
-            "tone": "professional",
+            "tone": "formal",
             "response_length": "medium",
             "language": "en",
             "enable_actions": True,
@@ -49,7 +49,7 @@ TEMPLATES: list[dict[str, Any]] = [
             "welcome_message": "Welcome aboard! I'm here to help you get started. What would you like to set up first?",
             "fallback_message": "I don't have specific documentation on that yet, but I can walk you through the basics or connect you with our team.",
             "tone": "friendly",
-            "response_length": "long",
+            "response_length": "detailed",
             "language": "en",
             "enable_actions": True,
         },
@@ -63,7 +63,7 @@ TEMPLATES: list[dict[str, Any]] = [
         "behavior": {
             "welcome_message": "Hello! I can help with HR policies, benefits, and procedures. What's your question?",
             "fallback_message": "I don't have that specific policy on file. Please contact HR directly at hr@company.com for this question.",
-            "tone": "professional",
+            "tone": "formal",
             "response_length": "medium",
             "language": "en",
             "enable_actions": False,
@@ -123,8 +123,8 @@ TEMPLATES: list[dict[str, Any]] = [
         "behavior": {
             "welcome_message": "Hey! What technical issue can I help you debug today?",
             "fallback_message": "I don't have documentation for that specific issue. Let me escalate this to our engineering team.",
-            "tone": "professional",
-            "response_length": "long",
+            "tone": "formal",
+            "response_length": "detailed",
             "language": "en",
             "enable_actions": True,
         },

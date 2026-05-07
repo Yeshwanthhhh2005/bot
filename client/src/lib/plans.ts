@@ -4,6 +4,7 @@ export interface PlanFeatures {
   export: boolean;
   remove_branding: boolean;
   url_scraping: boolean;
+  agentic: boolean;
   api_keys: number;
   themes: string;
   support: string;

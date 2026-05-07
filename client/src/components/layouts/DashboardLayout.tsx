@@ -5,34 +5,37 @@ import {
   CreditCard, Settings as SettingsIcon, Settings, LogOut, Menu,
   MessageSquare, Key, PhoneForwarded, ChevronDown, Plus, Check,
   HelpCircle, BarChart2, User, Users, Webhook, LayoutTemplate, Plug,
-  Lightbulb, TrendingUp,
+  Lightbulb, TrendingUp, BotIcon, UserCheck,
 } from "lucide-react";
 import { useState, useEffect, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { AgenticToggle } from "@/components/AgenticToggle";
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
 } from "@/components/ui/dialog";
 import { useAuth } from "@/hooks/useAuth";
+import { usePlan } from "@/hooks/usePlan";
 import OnboardingWizard from "@/components/OnboardingWizard";
 
-const NAV_ITEMS = [
+// Items always visible regardless of bot_type
+const BASE_NAV_ITEMS = [
   { name: "Embedded Widget", href: "/app/widget",        icon: Code },
   { name: "Customization",   href: "/app/customization", icon: Palette },
-  { name: "Train (File Upload)", href: "/app/upload",    icon: UploadCloud },
   { name: "Behavior",        href: "/app/behavior",      icon: Brain },
+  { name: "Agentic Bot",     href: "/app/agent",         icon: BotIcon },
   { name: "Templates",       href: "/app/templates",     icon: LayoutTemplate },
-  { name: "Integrations",   href: "/app/integrations",  icon: Plug },
+  { name: "Integrations",    href: "/app/integrations",  icon: Plug },
   { name: "Query Analytics", href: "/app/analytics",     icon: BarChart },
   { name: "Business Metrics",href: "/app/business",      icon: TrendingUp },
   { name: "Performance",     href: "/app/performance",   icon: Zap },
   { name: "Usage",           href: "/app/usage",         icon: BarChart2 },
-  { name: "Knowledge Gaps",  href: "/app/suggestions",   icon: Lightbulb },
   { name: "Conversations",   href: "/app/conversations", icon: MessageSquare },
   { name: "Leads",           href: "/app/leads",         icon: Users },
   { name: "Contacts",        href: "/app/contacts",      icon: User },
+  { name: "Customers",       href: "/app/customers",     icon: UserCheck },
   { name: "Handoffs",        href: "/app/handoffs",      icon: PhoneForwarded },
   { name: "Webhooks",        href: "/app/webhooks",      icon: Webhook },
   { name: "Actions",         href: "/app/actions",       icon: Zap },
@@ -42,18 +45,30 @@ const NAV_ITEMS = [
   { name: "Settings",        href: "/app/settings",      icon: SettingsIcon },
 ];
 
+// Only for rag_faq projects
+const RAG_NAV_ITEMS = [
+  { name: "Train (File Upload)", href: "/app/upload",    icon: UploadCloud },
+  { name: "Knowledge Gaps",      href: "/app/suggestions", icon: Lightbulb },
+];
+
+// Only for agentic projects
+const AGENTIC_NAV_ITEMS: typeof RAG_NAV_ITEMS = [];
+
 const BOTTOM_NAV_ITEMS = [
   { name: "Help & Docs",     href: "/app/help",          icon: HelpCircle },
 ];
 
-interface Project { id: string; name: string; }
+interface Project { id: string; name: string; bot_type: string; }
 
 function ProjectSwitcher({ token }: { token: string | null }) {
   const queryClient = useQueryClient();
   const { projectId, setProjectId } = useAuth();
+  const { features } = usePlan();
   const [open, setOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [newName, setNewName] = useState("");
+  const [botType, setBotType] = useState<"rag_faq" | "agentic">("rag_faq");
+  const canUseAgentic = features?.agentic === true;
 
   const { data: projects = [] } = useQuery<Project[]>({
     queryKey: ["/api/projects"],
@@ -84,7 +99,7 @@ function ProjectSwitcher({ token }: { token: string | null }) {
           "Content-Type": "application/json",
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
-        body: JSON.stringify({ name }),
+        body: JSON.stringify({ name, bot_type: botType }),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
@@ -98,6 +113,7 @@ function ProjectSwitcher({ token }: { token: string | null }) {
       setProjectId(proj.id);
       setCreateOpen(false);
       setNewName("");
+      setBotType("rag_faq");
     },
   });
 
@@ -163,11 +179,12 @@ function ProjectSwitcher({ token }: { token: string | null }) {
         )}
       </div>
 
-      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+      <Dialog open={createOpen} onOpenChange={(v) => { setCreateOpen(v); if (!v) { setNewName(""); setBotType("rag_faq"); } }}>
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
             <DialogTitle>New project</DialogTitle>
           </DialogHeader>
+
           <input
             autoFocus
             type="text"
@@ -177,6 +194,52 @@ function ProjectSwitcher({ token }: { token: string | null }) {
             onKeyDown={(e) => { if (e.key === "Enter" && newName.trim()) createMutation.mutate(newName.trim()); }}
             className="w-full bg-background border border-input rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/40 transition"
           />
+
+          {/* Bot type selector */}
+          <div className="grid grid-cols-2 gap-2 mt-1">
+            {/* FAQ Bot card */}
+            <button
+              type="button"
+              onClick={() => setBotType("rag_faq")}
+              className={`flex flex-col gap-1 rounded-xl border px-3 py-2.5 text-left transition ${
+                botType === "rag_faq"
+                  ? "border-primary bg-primary/5 ring-1 ring-primary/40"
+                  : "border-border hover:bg-muted"
+              }`}
+            >
+              <span className="text-xs font-semibold">FAQ Bot</span>
+              <span className="text-[11px] text-muted-foreground leading-tight">
+                Answers questions from your uploaded docs. Fast, cheap, great for support.
+              </span>
+            </button>
+
+            {/* Agentic Bot card */}
+            <button
+              type="button"
+              onClick={() => canUseAgentic && setBotType("agentic")}
+              disabled={!canUseAgentic}
+              className={`relative flex flex-col gap-1 rounded-xl border px-3 py-2.5 text-left transition ${
+                botType === "agentic"
+                  ? "border-primary bg-primary/5 ring-1 ring-primary/40"
+                  : canUseAgentic
+                    ? "border-border hover:bg-muted"
+                    : "border-border opacity-50 cursor-not-allowed"
+              }`}
+            >
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs font-semibold">Agentic Bot</span>
+                {!canUseAgentic && (
+                  <span className="text-[9px] font-bold uppercase tracking-wide bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-400 rounded px-1 py-0.5">
+                    Upgrade
+                  </span>
+                )}
+              </div>
+              <span className="text-[11px] text-muted-foreground leading-tight">
+                Takes actions on your APIs — book refunds, look up orders, automate workflows. Pro plan required.
+              </span>
+            </button>
+          </div>
+
           {createMutation.isError && (
             <p className="text-xs text-destructive">{(createMutation.error as Error).message}</p>
           )}
@@ -195,6 +258,82 @@ function ProjectSwitcher({ token }: { token: string | null }) {
   );
 }
 
+// Hoisted out of DashboardLayout so React preserves the same component
+// identity across route changes — otherwise the <nav> scroll container is
+// unmounted/remounted on every navigation and the scrollbar jumps to the top.
+type NavItem = { name: string; href: string; icon: typeof Code };
+
+function NavContent({
+  token,
+  location,
+  navItems,
+  bottomNavItems,
+  onSelect,
+}: {
+  token: string | null;
+  location: string;
+  navItems: NavItem[];
+  bottomNavItems: NavItem[];
+  onSelect: () => void;
+}) {
+  return (
+    <div className="flex flex-col h-full">
+      <div className="p-6 pb-4 flex items-center gap-3">
+        <div className="w-8 h-8 flex items-center justify-center">
+          <img src="/favicon.svg" alt="botGPT logo" className="w-8 h-8 rounded-lg" />
+        </div>
+        <span className="font-semibold tracking-tight text-lg">botGPT</span>
+      </div>
+
+      <ProjectSwitcher token={token} />
+
+      <nav className="flex-1 px-3 space-y-1 overflow-y-auto">
+        {navItems.map((item) => {
+          const isActive =
+            location === item.href ||
+            (item.href === "/app/widget" && (location === "/app" || location === "/app/"));
+          return (
+            <Link key={item.name} href={item.href}>
+              <div
+                className={`flex items-center gap-3 px-3 py-2.5 rounded-lg cursor-pointer transition-all duration-200 ${
+                  isActive
+                    ? "bg-primary/10 text-primary font-medium"
+                    : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                }`}
+                onClick={onSelect}
+              >
+                <item.icon className={`w-5 h-5 ${isActive ? "text-primary" : "opacity-70"}`} />
+                <span className="text-sm">{item.name}</span>
+              </div>
+            </Link>
+          );
+        })}
+      </nav>
+
+      <div className="p-4 mt-auto border-t border-border space-y-1">
+        {bottomNavItems.map((item) => {
+          const isActive = location === item.href;
+          return (
+            <Link key={item.name} href={item.href}>
+              <div
+                className={`flex items-center gap-3 px-3 py-2.5 rounded-lg cursor-pointer transition-all duration-200 ${
+                  isActive
+                    ? "bg-primary/10 text-primary font-medium"
+                    : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                }`}
+                onClick={onSelect}
+              >
+                <item.icon className={`w-5 h-5 ${isActive ? "text-primary" : "opacity-70"}`} />
+                <span className="text-sm">{item.name}</span>
+              </div>
+            </Link>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const [location] = useLocation();
   const [isMobileOpen, setIsMobileOpen] = useState(false);
@@ -202,7 +341,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const [profileOpen, setProfileOpen] = useState(false);
   const [planName, setPlanName] = useState<string | null>(null);
   const profileRef = useRef<HTMLDivElement>(null);
-  const { user, logout, token, isNewUser, onboardingCompleted } = useAuth();
+  const { user, logout, token, projectId, isNewUser, onboardingCompleted } = useAuth();
 
   // Fetch plan name when profile opens
   useEffect(() => {
@@ -228,64 +367,28 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   // Show onboarding wizard for new users who haven't completed it yet
   const shouldShowOnboarding = (isNewUser || !onboardingCompleted) && isNewUser;
 
-  const NavContent = () => (
-    <div className="flex flex-col h-full">
-      <div className="p-6 pb-4 flex items-center gap-3">
-        <div className="w-8 h-8 flex items-center justify-center">
-          <img src="/favicon.svg" alt="botGPT logo" className="w-8 h-8 rounded-lg" />
-        </div>
-        <span className="font-semibold tracking-tight text-lg">botGPT</span>
-      </div>
+  const { data: projects = [] } = useQuery<Project[]>({
+    queryKey: ["/api/projects"],
+    queryFn: async () => {
+      const res = await fetch("/api/projects", {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      return res.ok ? res.json() : [];
+    },
+    staleTime: 30_000,
+  });
+  const currentProject = projects.find((p) => p.id === projectId);
+  const botType = currentProject?.bot_type ?? "rag_faq";
 
-      <ProjectSwitcher token={token} />
+  const typeNavItems = botType === "agentic" ? AGENTIC_NAV_ITEMS : RAG_NAV_ITEMS;
+  // Insert type-specific items after Behavior (index 2 in BASE_NAV_ITEMS)
+  const NAV_ITEMS = [
+    ...BASE_NAV_ITEMS.slice(0, 3),
+    ...typeNavItems,
+    ...BASE_NAV_ITEMS.slice(3),
+  ];
 
-      <nav className="flex-1 px-3 space-y-1 overflow-y-auto">
-        {NAV_ITEMS.map((item) => {
-          const isActive =
-            location === item.href ||
-            (item.href === "/app/widget" && (location === "/app" || location === "/app/"));
-          return (
-            <Link key={item.name} href={item.href}>
-              <div
-                className={`flex items-center gap-3 px-3 py-2.5 rounded-lg cursor-pointer transition-all duration-200 ${
-                  isActive
-                    ? "bg-primary/10 text-primary font-medium"
-                    : "text-muted-foreground hover:bg-muted hover:text-foreground"
-                }`}
-                onClick={() => setIsMobileOpen(false)}
-              >
-                <item.icon className={`w-5 h-5 ${isActive ? "text-primary" : "opacity-70"}`} />
-                <span className="text-sm">{item.name}</span>
-              </div>
-            </Link>
-          );
-        })}
-      </nav>
-
-      <div className="p-4 mt-auto border-t border-border space-y-1">
-        {/* Bottom nav items (Help) */}
-        {BOTTOM_NAV_ITEMS.map((item) => {
-          const isActive = location === item.href;
-          return (
-            <Link key={item.name} href={item.href}>
-              <div
-                className={`flex items-center gap-3 px-3 py-2.5 rounded-lg cursor-pointer transition-all duration-200 ${
-                  isActive
-                    ? "bg-primary/10 text-primary font-medium"
-                    : "text-muted-foreground hover:bg-muted hover:text-foreground"
-                }`}
-                onClick={() => setIsMobileOpen(false)}
-              >
-                <item.icon className={`w-5 h-5 ${isActive ? "text-primary" : "opacity-70"}`} />
-                <span className="text-sm">{item.name}</span>
-              </div>
-            </Link>
-          );
-        })}
-
-      </div>
-    </div>
-  );
+  const closeMobile = () => setIsMobileOpen(false);
 
   return (
     <div className="min-h-screen bg-background flex selection:bg-primary/20">
@@ -296,11 +399,18 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex w-64 flex-col fixed inset-y-0 border-r border-border bg-card/30 backdrop-blur-xl z-20">
-        <NavContent />
+        <NavContent
+          token={token}
+          location={location}
+          navItems={NAV_ITEMS}
+          bottomNavItems={BOTTOM_NAV_ITEMS}
+          onSelect={closeMobile}
+        />
       </aside>
 
       {/* Desktop Top Bar */}
       <div className="hidden lg:flex fixed top-0 left-64 right-0 h-14 border-b border-border bg-background/80 backdrop-blur-md z-10 items-center justify-end px-6 gap-3">
+        <AgenticToggle token={token} projectId={projectId} />
         <ThemeToggle />
         {user && (
           <div className="relative" ref={profileRef}>
@@ -378,6 +488,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           <span className="font-semibold tracking-tight text-lg">botGPT</span>
         </div>
         <div className="flex items-center gap-2">
+          <AgenticToggle token={token} projectId={projectId} />
           <ThemeToggle />
           <Sheet open={isMobileOpen} onOpenChange={setIsMobileOpen}>
             <SheetTrigger asChild>
@@ -386,7 +497,13 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               </Button>
             </SheetTrigger>
             <SheetContent side="left" className="p-0 w-64 bg-card border-r-white/10">
-              <NavContent />
+              <NavContent
+                token={token}
+                location={location}
+                navItems={NAV_ITEMS}
+                bottomNavItems={BOTTOM_NAV_ITEMS}
+                onSelect={closeMobile}
+              />
             </SheetContent>
           </Sheet>
         </div>

@@ -66,7 +66,7 @@ export default function EmbedWidget() {
   const [loading, setLoading] = useState(true);
   const [embedActive, setEmbedActive] = useState(false);
   const [projects, setProjects] = useState<{ id: string; name: string }[]>([]);
-  const { projectId: authProjectId, token } = useAuth();
+  const { projectId: authProjectId, token, setProjectId: setAuthProjectId } = useAuth();
   const [projectId, setProjectId] = useState(authProjectId ?? "");
   const [config, setConfig] = useState<WidgetConfig>(defaultConfig);
   const [apiBaseUrl, setApiBaseUrl] = useState(""); // auto-detected, not user-editable
@@ -97,6 +97,7 @@ export default function EmbedWidget() {
           setProjects(Array.isArray(list) ? list : []);
           if (list?.length && !list.some((p: { id: string }) => p.id === projectId)) {
             setProjectId(list[0].id);
+            setAuthProjectId(list[0].id);
           }
         }
         if (configRes?.ok) {
@@ -200,7 +201,13 @@ export default function EmbedWidget() {
         fetch(`/api/projects/${projectId}/widget-config`, {
           method: "PUT",
           headers: { "Content-Type": "application/json", ...authHeaders },
-          body: JSON.stringify({ ...existingWc, ...config }),  // preserve icon/theme/shape from Customization page
+          body: JSON.stringify({
+            ...existingWc,
+            bot_name: config.bot_name,
+            avatar_url: config.avatar_url,
+            theme_color: config.theme_color,
+            welcome_message: config.welcome_message,
+          }),
         }),
         fetch(`/api/projects/${projectId}/chatbot-config`, {
           method: "PUT",

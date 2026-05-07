@@ -16,22 +16,31 @@ from typing import Any, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from server.auth import get_current_user, TokenData
+import os as _os
+
+from server.audit import log_audit
+from server.auth import TokenData, require_dashboard_session
 from server.custom_tools import _PLAN_ACTION_LIMITS, _render_template
 from server.database import get_pool
 from server.permissions import check_project_permission
+from server.url_validation import validate_outbound_url
 from server.usage import get_plan_for_user
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/projects/{project_id}/actions", tags=["Custom Actions"])
 
+_MOCK_BILLING = _os.getenv("MOCK_BILLING", "false").lower() in ("1", "true", "yes")
+
 
 # ── Auth helper ───────────────────────────────────────────────────────────────
+# Bug 4 fix: management endpoints reject sk-bg- API-key auth so a leaked key
+# cannot mint malicious actions that the bot will then execute.
 
-def _auth(token: TokenData = Depends(get_current_user)) -> TokenData:
+def _auth(token: TokenData = Depends(require_dashboard_session)) -> TokenData:
     return token
 
 
@@ -39,9 +48,25 @@ async def _check(pool, user_id: UUID, project_id: UUID) -> None:
     await check_project_permission(pool, user_id, project_id, "manage_config")
 
 
+# ── Webhook URL validator (shared by create / update / test) ──────────────────
+# Bug 1 + Bug 5 fix: enforce https + block private/reserved/loopback addresses
+# before any HTTP call. Mirrors what the Webhooks page already does.
+
+def _validate_action_webhook_url(url: str | None) -> None:
+    if not url:
+        return
+    u = url.strip()
+    if not u.startswith("https://"):
+        raise HTTPException(400, detail="webhook_url must use https://")
+    validate_outbound_url(u)
+
+
 # ── Plan gate ─────────────────────────────────────────────────────────────────
 
 async def _check_action_limit(pool, user_id: UUID, project_id: UUID) -> None:
+    # Bug 6 fix: dev bypass mirrors the same check used in api_keys/webhooks.
+    if _MOCK_BILLING:
+        return
     plan = await get_plan_for_user(pool, user_id)
     plan_id = plan.get("id", "free") if plan else "free"
     max_actions = _PLAN_ACTION_LIMITS.get(plan_id, 0)
@@ -151,40 +176,65 @@ async def create_action(
     current_user: TokenData = Depends(_auth),
 ):
     await _check(pool, current_user.user_id, project_id)
-    await _check_action_limit(pool, current_user.user_id, project_id)
 
     if body.action_type not in ("webhook", "integration"):
         raise HTTPException(400, detail="action_type must be 'webhook' or 'integration'")
-    if body.action_type == "webhook" and not (body.webhook_url or "").strip():
-        raise HTTPException(400, detail="webhook_url is required for action_type='webhook'")
+    if body.action_type == "webhook":
+        if not (body.webhook_url or "").strip():
+            raise HTTPException(400, detail="webhook_url is required for action_type='webhook'")
+        # Bug 1 + Bug 5 fix: SSRF + scheme guard
+        _validate_action_webhook_url(body.webhook_url)
     if body.action_type == "integration" and not body.integration_id:
         raise HTTPException(400, detail="integration_id is required for action_type='integration'")
 
+    # Bug 7 fix: limit check + INSERT in a single transaction with FOR UPDATE
+    # on the project row, so two concurrent POSTs can't both pass the cap check.
     async with pool.acquire() as conn:
-        row = await conn.fetchrow(
-            """INSERT INTO custom_actions (
-                   project_id, name, description, parameters_schema,
-                   action_type, webhook_url, webhook_method, webhook_headers,
-                   webhook_body_template, integration_id, integration_action,
-                   integration_config, require_confirmation, success_message, error_message
-               ) VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7,$8::jsonb,$9,$10,$11,$12::jsonb,$13,$14,$15)
-               RETURNING *""",
-            project_id,
-            body.name,
-            body.description,
-            json.dumps(body.parameters_schema),
-            body.action_type,
-            body.webhook_url,
-            body.webhook_method,
-            json.dumps(body.webhook_headers),
-            body.webhook_body_template,
-            body.integration_id,
-            body.integration_action,
-            json.dumps(body.integration_config),
-            body.require_confirmation,
-            body.success_message,
-            body.error_message,
-        )
+        async with conn.transaction():
+            await conn.execute("SELECT 1 FROM projects WHERE id = $1 FOR UPDATE", project_id)
+            await _check_action_limit(pool, current_user.user_id, project_id)
+            row = await conn.fetchrow(
+                """INSERT INTO custom_actions (
+                       project_id, name, description, parameters_schema,
+                       action_type, webhook_url, webhook_method, webhook_headers,
+                       webhook_body_template, integration_id, integration_action,
+                       integration_config, require_confirmation, success_message, error_message
+                   ) VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7,$8::jsonb,$9,$10,$11,$12::jsonb,$13,$14,$15)
+                   RETURNING *""",
+                project_id,
+                body.name,
+                body.description,
+                json.dumps(body.parameters_schema),
+                body.action_type,
+                body.webhook_url,
+                body.webhook_method,
+                json.dumps(body.webhook_headers),
+                body.webhook_body_template,
+                body.integration_id,
+                body.integration_action,
+                json.dumps(body.integration_config),
+                body.require_confirmation,
+                body.success_message,
+                body.error_message,
+            )
+
+    # Bug 8 fix: audit-log creation
+    import asyncio as _asyncio_a
+    _asyncio_a.create_task(log_audit(
+        pool,
+        user_id=current_user.user_id,
+        project_id=project_id,
+        action="custom_action.created",
+        resource_type="custom_action",
+        resource_id=str(row["id"]),
+        details={
+            "name": body.name,
+            "action_type": body.action_type,
+            "webhook_url": body.webhook_url,
+            "integration_id": body.integration_id,
+            "require_confirmation": body.require_confirmation,
+        },
+    ))
     return _row_to_dict(row)
 
 
@@ -216,6 +266,10 @@ async def update_action(
     current_user: TokenData = Depends(_auth),
 ):
     await _check(pool, current_user.user_id, project_id)
+
+    # Bug 1 + Bug 5 fix: validate any new URL before persisting
+    if body.webhook_url is not None:
+        _validate_action_webhook_url(body.webhook_url)
 
     async with pool.acquire() as conn:
         existing = await conn.fetchrow(
@@ -261,13 +315,13 @@ async def update_action(
 
 # ── Delete ────────────────────────────────────────────────────────────────────
 
-@router.delete("/{action_id}", status_code=204)
+@router.delete("/{action_id}", status_code=204, response_class=Response)
 async def delete_action(
     project_id: UUID,
     action_id: UUID,
     pool=Depends(get_pool),
     current_user: TokenData = Depends(_auth),
-):
+) -> Response:
     await _check(pool, current_user.user_id, project_id)
     async with pool.acquire() as conn:
         result = await conn.execute(
@@ -276,6 +330,19 @@ async def delete_action(
         )
     if result == "DELETE 0":
         raise HTTPException(404, detail="Action not found")
+
+    # Bug 8 fix: audit-log deletion
+    import asyncio as _asyncio_d
+    _asyncio_d.create_task(log_audit(
+        pool,
+        user_id=current_user.user_id,
+        project_id=project_id,
+        action="custom_action.deleted",
+        resource_type="custom_action",
+        resource_id=str(action_id),
+        details={},
+    ))
+    return Response(status_code=204)
 
 
 # ── Test ──────────────────────────────────────────────────────────────────────
@@ -301,11 +368,35 @@ async def test_action(
 
     t0 = time.monotonic()
 
+    # Bug 8 fix: audit-log every test invocation
+    import asyncio as _asyncio_t
+    _asyncio_t.create_task(log_audit(
+        pool,
+        user_id=current_user.user_id,
+        project_id=project_id,
+        action="custom_action.tested",
+        resource_type="custom_action",
+        resource_id=str(action_id),
+        details={"test_arguments_keys": list(body.test_arguments.keys())},
+    ))
+
     if row["action_type"] == "webhook":
         import httpx
         url = (row["webhook_url"] or "").strip()
         if not url:
             raise HTTPException(400, detail="Webhook URL is not configured")
+        # Bug 1 + Bug 5 fix: validate the URL again at execution time —
+        # the row may predate the validator or have been UPDATEd directly.
+        try:
+            _validate_action_webhook_url(url)
+        except HTTPException as exc:
+            elapsed_ms = int((time.monotonic() - t0) * 1000)
+            return {
+                "success": False,
+                "response_code": None,
+                "response_body": exc.detail,
+                "execution_time_ms": elapsed_ms,
+            }
 
         method = (row["webhook_method"] or "POST").upper()
         raw_headers = row["webhook_headers"]

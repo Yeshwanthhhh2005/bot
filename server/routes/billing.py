@@ -39,10 +39,14 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
+import os
+
 from server.auth import TokenData, get_current_user
 from server.config import get_settings
 from server.database import get_pool
 from server.usage import get_plan_for_user, invalidate_plan_cache
+
+_MOCK_BILLING = os.getenv("MOCK_BILLING", "false").lower() in ("1", "true", "yes")
 
 logger = logging.getLogger(__name__)
 
@@ -108,7 +112,7 @@ async def list_plans(
             """SELECT id, name, query_limit, document_limit, project_limit,
                       max_file_size_mb, max_api_keys, max_scrape_pages, rate_limit_per_min,
                       allow_streaming, allow_handoff, allow_export, allow_remove_branding,
-                      allow_custom_css, allow_url_scraping, analytics_level,
+                      allow_custom_css, allow_url_scraping, allow_agentic, analytics_level,
                       themes_available, support_level, price_usd_cents, price_inr_paise,
                       sort_order
                FROM plans WHERE active = TRUE ORDER BY sort_order""",
@@ -148,6 +152,7 @@ async def list_plans(
                 "support": r["support_level"],
                 "rate_limit_per_min": r["rate_limit_per_min"],
                 "max_scrape_pages": r["max_scrape_pages"],
+                "agentic": r["allow_agentic"],
             },
         })
 
@@ -539,6 +544,10 @@ async def get_usage(current_user: TokenData = Depends(get_current_user)) -> dict
     plan = await get_plan_for_user(pool, current_user.user_id)
     month = _current_month()
 
+    month_start = datetime.now(timezone.utc).replace(
+        day=1, hour=0, minute=0, second=0, microsecond=0
+    )
+
     async with pool.acquire() as conn:
         usage_row = await conn.fetchrow(
             "SELECT query_count, document_count FROM usage_tracking WHERE user_id=$1 AND month=$2",
@@ -558,11 +567,19 @@ async def get_usage(current_user: TokenData = Depends(get_current_user)) -> dict
             "SELECT count(*) AS n FROM api_keys WHERE user_id = $1",
             current_user.user_id,
         )
+        agentic_row = await conn.fetchrow(
+            """SELECT count(*) AS n
+               FROM tool_executions te
+               JOIN projects p ON p.id = te.project_id
+               WHERE p.user_id = $1 AND te.created_at >= $2""",
+            current_user.user_id, month_start,
+        )
 
     queries_used = int(usage_row["query_count"]) if usage_row else 0
     docs_used = int(doc_row["n"]) if doc_row else 0
     proj_used = int(proj_row["n"]) if proj_row else 0
     keys_used = int(key_row["n"]) if key_row else 0
+    agentic_used = int(agentic_row["n"]) if agentic_row else 0
 
     def pct(used: int, limit: int) -> float:
         if limit <= 0:
@@ -573,6 +590,36 @@ async def get_usage(current_user: TokenData = Depends(get_current_user)) -> dict
     dl = plan["document_limit"]
     pl = plan["project_limit"]
     kl = plan["max_api_keys"]
+    al = int(plan.get("max_agentic_calls_per_month") or 0)
+
+    if _MOCK_BILLING:
+        return {
+            "plan": "enterprise",
+            "plan_name": "Enterprise (Mock)",
+            "region": "global",
+            "currency": "usd",
+            "status": "active",
+            "current_period_end": None,
+            "usage": {
+                "queries": {"used": queries_used, "limit": 999999, "percent": 0.0},
+                "documents": {"used": docs_used, "limit": 999999, "percent": 0.0},
+                "projects": {"used": proj_used, "limit": 999999, "percent": 0.0},
+                "api_keys": {"used": keys_used, "limit": 999999, "percent": 0.0},
+                "agentic_calls": {"used": agentic_used, "limit": 999999, "percent": 0.0},
+            },
+            "features": {
+                "streaming": True, "handoff": True, "export": True,
+                "remove_branding": True, "url_scraping": True, "custom_css": True,
+                "allow_agentic": True, "agentic": True,
+                "max_agentic_tools_per_project": 999,
+                "max_agentic_calls_per_month": 999999,
+                "max_file_size_mb": 500,
+                "max_scrape_pages": 9999,
+                "rate_limit_per_min": 9999,
+                "themes": "all",
+                "support": "priority",
+            },
+        }
 
     return {
         "plan": plan.get("id", "free"),
@@ -589,6 +636,7 @@ async def get_usage(current_user: TokenData = Depends(get_current_user)) -> dict
             "documents": {"used": docs_used, "limit": dl, "percent": pct(docs_used, dl)},
             "projects": {"used": proj_used, "limit": pl, "percent": pct(proj_used, pl)},
             "api_keys": {"used": keys_used, "limit": kl, "percent": pct(keys_used, kl) if kl > 0 else 0.0},
+            "agentic_calls": {"used": agentic_used, "limit": al, "percent": pct(agentic_used, al)},
         },
         "features": {
             "streaming": plan["allow_streaming"],
@@ -596,6 +644,10 @@ async def get_usage(current_user: TokenData = Depends(get_current_user)) -> dict
             "export": plan["allow_export"],
             "remove_branding": plan["allow_remove_branding"],
             "url_scraping": plan["allow_url_scraping"],
+            "allow_agentic": plan.get("allow_agentic", False),
+            "agentic": plan.get("allow_agentic", False),
+            "max_agentic_tools_per_project": int(plan.get("max_agentic_tools_per_project") or 0),
+            "max_agentic_calls_per_month": al,
             "max_file_size_mb": plan["max_file_size_mb"],
             "max_scrape_pages": plan["max_scrape_pages"],
             "rate_limit_per_min": plan["rate_limit_per_min"],

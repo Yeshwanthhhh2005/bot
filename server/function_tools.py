@@ -184,11 +184,34 @@ async def _handle_collect_info(
 
     try:
         async with pool.acquire() as conn:
-            await conn.execute(
-                """INSERT INTO leads (project_id, session_id, name, email, phone, company, intent)
-                   VALUES ($1, $2, $3, $4, $5, $6, $7)""",
-                project_id, session_id, name, email, phone, company, intent,
-            )
+            # Dedupe by session: if the bot calls collect_user_info twice in the
+            # same session (user corrects their company, etc.), update the
+            # existing lead instead of creating a duplicate. New non-null values
+            # win; existing values are preserved when the new call omits a field.
+            existing_id = None
+            if session_id:
+                existing = await conn.fetchrow(
+                    "SELECT id FROM leads WHERE project_id = $1 AND session_id = $2 ORDER BY created_at DESC LIMIT 1",
+                    project_id, session_id,
+                )
+                existing_id = existing["id"] if existing else None
+            if existing_id:
+                await conn.execute(
+                    """UPDATE leads SET
+                           name    = COALESCE($1, name),
+                           email   = COALESCE($2, email),
+                           phone   = COALESCE($3, phone),
+                           company = COALESCE($4, company),
+                           intent  = COALESCE($5, intent)
+                       WHERE id = $6""",
+                    name, email, phone, company, intent, existing_id,
+                )
+            else:
+                await conn.execute(
+                    """INSERT INTO leads (project_id, session_id, name, email, phone, company, intent)
+                       VALUES ($1, $2, $3, $4, $5, $6, $7)""",
+                    project_id, session_id, name, email, phone, company, intent,
+                )
             if session_id:
                 meta: dict = {}
                 if name:    meta["name"]    = name

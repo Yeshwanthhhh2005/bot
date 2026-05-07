@@ -60,10 +60,10 @@ function fmt(n: number, decimals = 1): string {
 }
 
 function Trend({ value, inverse = false }: { value: number | null; inverse?: boolean }) {
-  if (value === null || value === 0) return <Minus size={14} className="text-gray-400" />;
+  if (value === null || value === 0) return <Minus size={14} className="text-muted-foreground" />;
   const positive = inverse ? value < 0 : value > 0;
   return (
-    <span className={`inline-flex items-center gap-0.5 text-xs font-medium ${positive ? "text-green-600" : "text-red-600"}`}>
+    <span className={`inline-flex items-center gap-0.5 text-xs font-medium ${positive ? "text-green-600 dark:text-green-400" : "text-red-600 dark:text-red-400"}`}>
       {positive ? <TrendingUp size={12} /> : <TrendingDown size={12} />}
       {Math.abs(value).toFixed(1)}%
     </span>
@@ -88,20 +88,20 @@ function KpiCard({
   subtitle?: string;
 }) {
   return (
-    <div className="bg-white border border-gray-200 rounded-xl p-5 flex flex-col gap-3">
+    <div className="bg-card border border-border rounded-xl p-5 flex flex-col gap-3">
       <div className="flex items-center justify-between">
-        <div className="p-2 bg-blue-50 rounded-lg">
-          <Icon size={18} className="text-blue-600" />
+        <div className="p-2 bg-blue-50 dark:bg-blue-950/40 rounded-lg">
+          <Icon size={18} className="text-blue-600 dark:text-blue-400" />
         </div>
         {trend !== undefined && <Trend value={trend ?? null} inverse={inverseTrend} />}
       </div>
       <div>
-        <p className="text-2xl font-bold text-gray-900">
+        <p className="text-2xl font-bold text-foreground">
           {value}
-          {unit && <span className="text-base font-normal text-gray-500 ml-1">{unit}</span>}
+          {unit && <span className="text-base font-normal text-muted-foreground ml-1">{unit}</span>}
         </p>
-        <p className="text-xs text-gray-500 mt-0.5">{label}</p>
-        {subtitle && <p className="text-xs text-gray-400 mt-0.5">{subtitle}</p>}
+        <p className="text-xs text-muted-foreground mt-0.5">{label}</p>
+        {subtitle && <p className="text-xs text-muted-foreground/70 mt-0.5">{subtitle}</p>}
       </div>
     </div>
   );
@@ -113,11 +113,11 @@ function HorizontalBar({ label, value, max, color = "bg-blue-500" }: { label: st
   const pct = max > 0 ? (value / max) * 100 : 0;
   return (
     <div className="flex items-center gap-3">
-      <span className="text-xs text-gray-500 w-20 flex-shrink-0 text-right">{label}</span>
-      <div className="flex-1 bg-gray-100 rounded-full h-2">
+      <span className="text-xs text-muted-foreground w-20 flex-shrink-0 text-right">{label}</span>
+      <div className="flex-1 bg-muted rounded-full h-2">
         <div className={`${color} h-2 rounded-full`} style={{ width: `${pct}%` }} />
       </div>
-      <span className="text-xs text-gray-700 w-8 text-right">{value}</span>
+      <span className="text-xs text-foreground/80 w-8 text-right">{value}</span>
     </div>
   );
 }
@@ -125,7 +125,7 @@ function HorizontalBar({ label, value, max, color = "bg-blue-500" }: { label: st
 // ── Peak hours mini-chart ─────────────────────────────────────────────────────
 
 function PeakHoursChart({ hours }: { hours: PeakHour[] }) {
-  if (!hours.length) return <p className="text-sm text-gray-400 text-center py-4">No data</p>;
+  if (!hours.length) return <p className="text-sm text-muted-foreground text-center py-4">No data</p>;
   const max = Math.max(...hours.map((h) => h.queries), 1);
   const all24 = Array.from({ length: 24 }, (_, i) => {
     const found = hours.find((h) => h.hour === i);
@@ -140,14 +140,14 @@ function PeakHoursChart({ hours }: { hours: PeakHour[] }) {
         return (
           <div key={hour} className="flex-1 flex flex-col items-center gap-0.5 group relative">
             <div
-              className="w-full bg-blue-200 hover:bg-blue-400 rounded-sm transition-colors"
+              className="w-full bg-blue-200 dark:bg-blue-900/60 hover:bg-blue-400 dark:hover:bg-blue-500 rounded-sm transition-colors"
               style={{ height: `${Math.max(pct, 2)}%` }}
             />
             {hour % 6 === 0 && (
-              <span className="absolute -bottom-4 text-[9px] text-gray-400">{label}</span>
+              <span className="absolute -bottom-4 text-[9px] text-muted-foreground">{label}</span>
             )}
             {queries > 0 && (
-              <span className="absolute -top-5 hidden group-hover:block text-[10px] bg-gray-800 text-white rounded px-1 whitespace-nowrap">
+              <span className="absolute -top-5 hidden group-hover:block text-[10px] bg-popover text-popover-foreground border border-border rounded px-1 whitespace-nowrap">
                 {label}: {queries}
               </span>
             )}
@@ -195,18 +195,18 @@ export default function BusinessMetricsPage() {
       <div className="flex items-center justify-between">
         <div>
           <div className="flex items-center gap-2">
-            <BarChart2 className="text-blue-600" size={20} />
-            <h1 className="text-xl font-semibold text-gray-900">Business Metrics</h1>
+            <BarChart2 className="text-blue-600 dark:text-blue-400" size={20} />
+            <h1 className="text-xl font-semibold text-foreground">Business Metrics</h1>
           </div>
-          <p className="mt-1 text-sm text-gray-500">ROI, deflection, and performance insights for your AI agent.</p>
+          <p className="mt-1 text-sm text-muted-foreground">ROI, deflection, and performance insights for your AI agent.</p>
         </div>
-        <div className="flex rounded-lg border border-gray-200 overflow-hidden">
+        <div className="flex rounded-lg border border-border overflow-hidden">
           {PERIODS.map((p) => (
             <button
               key={p.value}
               onClick={() => setPeriod(p.value)}
               className={`px-3 py-1.5 text-xs font-medium transition-colors ${
-                period === p.value ? "bg-blue-600 text-white" : "text-gray-600 hover:bg-gray-50"
+                period === p.value ? "bg-blue-600 text-white" : "text-muted-foreground hover:bg-muted"
               }`}
             >
               {p.label}
@@ -216,7 +216,7 @@ export default function BusinessMetricsPage() {
       </div>
 
       {error && (
-        <div className="bg-red-50 border border-red-200 rounded-lg px-4 py-3 text-sm text-red-700">
+        <div className="bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 rounded-lg px-4 py-3 text-sm text-red-700 dark:text-red-300">
           Failed to load metrics. Please try again.
         </div>
       )}
@@ -224,7 +224,7 @@ export default function BusinessMetricsPage() {
       {isLoading ? (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           {Array.from({ length: 8 }).map((_, i) => (
-            <div key={i} className="h-28 bg-gray-100 rounded-xl animate-pulse" />
+            <div key={i} className="h-28 bg-muted rounded-xl animate-pulse" />
           ))}
         </div>
       ) : data ? (
@@ -295,19 +295,19 @@ export default function BusinessMetricsPage() {
           {/* Charts row */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* Peak hours */}
-            <div className="bg-white border border-gray-200 rounded-xl p-5">
-              <h2 className="text-sm font-semibold text-gray-900 mb-4">Peak Hours</h2>
+            <div className="bg-card border border-border rounded-xl p-5">
+              <h2 className="text-sm font-semibold text-foreground mb-4">Peak Hours</h2>
               <div className="pb-5">
                 <PeakHoursChart hours={data.peak_hours} />
               </div>
-              <p className="text-xs text-gray-400 mt-2">Query volume by hour of day (all time zones combined)</p>
+              <p className="text-xs text-muted-foreground mt-2">Query volume by hour of day (all time zones combined)</p>
             </div>
 
             {/* Channel breakdown */}
-            <div className="bg-white border border-gray-200 rounded-xl p-5">
-              <h2 className="text-sm font-semibold text-gray-900 mb-4">Channel Breakdown</h2>
+            <div className="bg-card border border-border rounded-xl p-5">
+              <h2 className="text-sm font-semibold text-foreground mb-4">Channel Breakdown</h2>
               {data.channel_breakdown.length === 0 ? (
-                <p className="text-sm text-gray-400 text-center py-4">No data</p>
+                <p className="text-sm text-muted-foreground text-center py-4">No data</p>
               ) : (
                 <div className="space-y-3">
                   {(() => {
@@ -329,8 +329,8 @@ export default function BusinessMetricsPage() {
 
           {/* Top actions */}
           {data.top_actions_triggered.length > 0 && (
-            <div className="bg-white border border-gray-200 rounded-xl p-5">
-              <h2 className="text-sm font-semibold text-gray-900 mb-4">Top Actions Triggered</h2>
+            <div className="bg-card border border-border rounded-xl p-5">
+              <h2 className="text-sm font-semibold text-foreground mb-4">Top Actions Triggered</h2>
               <div className="space-y-2">
                 {(() => {
                   const maxEx = Math.max(...data.top_actions_triggered.map((a) => a.executions), 1);

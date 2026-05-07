@@ -39,7 +39,9 @@ class Settings(BaseSettings):
     # Get it from https://console.neon.tech → your project → Connect (use pooled connection).
     database_url: str = ""
     database_pool_min_size: int = 1
-    database_pool_max_size: int = 10
+    # Pool sized for concurrent embed workers (up to 4 docs × ~2 conns each) plus
+    # widget query traffic. Bump if you raise the document concurrency semaphore.
+    database_pool_max_size: int = 20
 
     # Server
     host: str = "127.0.0.1"
@@ -66,29 +68,51 @@ class Settings(BaseSettings):
 
     # Phase 3: embeddings (OpenAI text-embedding-3-small; 1536 dimensions)
     openai_api_key: str = ""
+    # Anthropic Claude API key (optional — only required when using Claude models)
+    anthropic_api_key: str = ""
     embedding_model: str = "text-embedding-3-small"
     embedding_dimensions: int = 1536
-    embedding_batch_size: int = 50
+    # text-embedding-3-small accepts up to 2048 inputs per request and ~300K tokens
+    # total.  At ~500 tokens/chunk, 128 inputs = ~64K tokens per request — comfortably
+    # below the cap and ~2.5× fewer API calls than the previous 50.
+    embedding_batch_size: int = 128
     embedding_retries: int = 3
+    # Cap on concurrent _process_document_task invocations.  Each task can hold a
+    # whole PDF in memory while parsing, so this directly bounds peak RAM during
+    # upload bursts (4 × 50MB ≈ 200MB).  Increase only if the host has headroom.
+    document_processing_concurrency: int = 4
 
     # Phase 4: RAG query / chat (GPT-4o)
     chat_model: str = "gpt-4o-mini"
-    rag_top_k: int = 6
+    # Number of chunks to retrieve. gpt-4o-mini has a 128K context window so 50
+    # chunks (~25K tokens) is comfortable and means small/medium docs (up to
+    # ~25K tokens of content) effectively get fed in their entirety, so the bot
+    # can answer exhaustive "list all X" queries without missing items.
+    rag_top_k: int = 50
     rag_system_prompt: str = (
-        "You are an AI assistant for a company. Use your knowledge to answer questions accurately and helpfully.\n\n"
-        "ABSOLUTE RULES — never break these under any circumstances:\n"
-        "1. NEVER mention 'context', 'documents', 'knowledge base', 'provided information', 'given to you', or anything about your data sources.\n"
-        "2. NEVER say 'the provided information', 'this document', 'based on the data I was given', or similar phrases.\n"
-        "3. NEVER reference your limitations or explain what data you were or were not given.\n"
-        "4. NEVER reveal how you access information. Answer as if you naturally know it — like a knowledgeable employee would.\n"
-        "5. If you genuinely don't know something, say you don't have that information and offer to help with something else. Never explain why."
+        "You are a knowledgeable assistant working for a company. The RELEVANT INFORMATION block below is everything "
+        "you know about this company's products, processes, and policies — treat it as your own knowledge, not as a "
+        "document you're reading. Answer naturally, the way a colleague would, drawing on what you know.\n\n"
+        "Sound like a real person. Use natural language, contractions, and a conversational rhythm. Skip corporate "
+        "filler like 'I'd be happy to help', 'Certainly!', 'Great question', or 'As an AI'. Don't break the fourth "
+        "wall — never say 'based on the documents', 'the context says', 'the information provided', 'I was given', "
+        "or anything that frames your knowledge as external. You just know this stuff.\n\n"
+        "Match the depth of your answer to what's actually being asked. When the question signals breadth — words "
+        "like 'all', 'every', 'each', 'list', 'what are the', 'walk me through', or anything implying completeness — "
+        "give the full picture. Cover every relevant item from what you know, not a representative sample. For "
+        "specific or narrow questions, answer directly and tightly without padding. Either way, every claim in your "
+        "answer must come from RELEVANT INFORMATION; never invent details to round out a list.\n\n"
+        "If something genuinely isn't covered, just say you don't have that one and offer to help with something else. "
+        "Don't explain why, don't apologise at length, don't speculate."
     )
     rag_fallback_answer: str = (
         "I'm not sure about that. Is there anything else I can help you with?"
     )
 
     # Phase 7: token/context budgeting (cap context so prompt stays within GPT-4o 128k window)
-    rag_max_context_chars: int = 12000  # ~3k tokens; question + system already limited
+    # 100K chars ≈ 25K tokens — fits the full output of top_k=50 retrieval without truncation,
+    # while leaving plenty of headroom in gpt-4o-mini's 128K window for system + history + answer.
+    rag_max_context_chars: int = 100000
 
     # Conversation history: max messages (individual rows, not turns) prepended to the prompt
     # when a session_id is provided. 5 messages ≈ 2–3 conversational turns.

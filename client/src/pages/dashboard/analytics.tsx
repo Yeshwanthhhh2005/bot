@@ -11,6 +11,8 @@ import {
   FileText, Minus,
 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
+import { usePlan } from "@/hooks/usePlan";
+import { parseApiError } from "@/lib/api-error";
 import { useToast } from "@/hooks/use-toast";
 
 type DateRange = "7" | "30" | "90";
@@ -49,6 +51,10 @@ interface UnansweredItem {
   question: string;
   answer: string;
   max_similarity: number | null;
+  avg_similarity?: number | null;
+  times_asked?: number;
+  fallback_used?: boolean;
+  last_asked?: string;
   created_at: string;
 }
 interface UnansweredData {
@@ -133,6 +139,7 @@ export default function Analytics() {
   const [error, setError] = useState<string | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
   const { projectId, token } = useAuth();
+  const { canUse } = usePlan();
   const pid = projectId ?? "";
   const { toast } = useToast();
 
@@ -191,8 +198,8 @@ export default function Analytics() {
     a.setAttribute("download", `analytics-export.${fmt}`);
     // Add auth header by fetching and creating blob URL
     fetch(url, { headers })
-      .then(r => {
-        if (!r.ok) throw new Error(`Export failed (${r.status})`);
+      .then(async r => {
+        if (!r.ok) throw new Error(await parseApiError(r));
         return r.blob();
       })
       .then(blob => {
@@ -298,8 +305,10 @@ export default function Analytics() {
           {/* Export dropdown */}
           <div className="relative">
             <button
-              onClick={() => setExportOpen(v => !v)}
-              className="flex items-center gap-1.5 bg-background border border-input rounded-lg px-3 py-2 text-sm text-foreground hover:bg-muted transition-colors"
+              onClick={() => canUse("export") && setExportOpen(v => !v)}
+              disabled={!canUse("export")}
+              title={!canUse("export") ? "Upgrade to export analytics data" : undefined}
+              className="flex items-center gap-1.5 bg-background border border-input rounded-lg px-3 py-2 text-sm text-foreground hover:bg-muted transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <Download className="w-3.5 h-3.5" />
               Export
@@ -444,23 +453,44 @@ export default function Analytics() {
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-border text-muted-foreground text-xs">
-                  <th className="text-left py-2 pr-4 font-medium w-[55%]">Question</th>
-                  <th className="text-left py-2 pr-4 font-medium w-[25%]">Similarity Score</th>
-                  <th className="text-left py-2 font-medium w-[20%]">Date</th>
+                  <th className="text-left py-2 pr-4 font-medium w-[42%]">Question &amp; bot reply</th>
+                  <th className="text-left py-2 pr-4 font-medium w-[12%]">Times asked</th>
+                  <th className="text-left py-2 pr-4 font-medium w-[16%]">Signal</th>
+                  <th className="text-left py-2 pr-4 font-medium w-[16%]">Best similarity</th>
+                  <th className="text-left py-2 font-medium w-[14%]">Last asked</th>
                 </tr>
               </thead>
               <tbody>
                 {unanswered.items.map((item, i) => (
-                  <tr key={i} className="border-b border-border/50 hover:bg-muted/30 transition-colors group">
+                  <tr key={i} className="border-b border-border/50 hover:bg-muted/30 transition-colors align-top">
                     <td className="py-3 pr-4">
-                      <p className="line-clamp-2 text-foreground/90">{item.question}</p>
-                      <p className="text-xs text-muted-foreground mt-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
-                        This question needs better documentation
-                      </p>
+                      <p className="line-clamp-2 text-foreground/90 font-medium">{item.question}</p>
+                      {item.answer && (
+                        <p className="text-xs text-muted-foreground mt-1 line-clamp-2 italic">
+                          &ldquo;{item.answer}&rdquo;
+                        </p>
+                      )}
+                    </td>
+                    <td className="py-3 pr-4 text-foreground/80">
+                      {item.times_asked ?? 1}
+                      {(item.times_asked ?? 1) >= 3 && (
+                        <span className="ml-1 text-xs text-amber-500">↑</span>
+                      )}
+                    </td>
+                    <td className="py-3 pr-4">
+                      {item.fallback_used ? (
+                        <span className="inline-flex items-center text-xs bg-red-500/10 text-red-500 px-2 py-1 rounded font-medium">
+                          Fallback used
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center text-xs bg-orange-500/10 text-orange-500 px-2 py-1 rounded font-medium">
+                          Weak match
+                        </span>
+                      )}
                     </td>
                     <td className="py-3 pr-4">
                       <div className="flex items-center gap-2">
-                        <div className="w-24 h-1.5 bg-muted rounded-full overflow-hidden">
+                        <div className="w-20 h-1.5 bg-muted rounded-full overflow-hidden">
                           <div
                             className={`h-full rounded-full transition-all ${similarityColor(item.max_similarity)}`}
                             style={{ width: item.max_similarity != null ? `${Math.round(item.max_similarity * 100)}%` : "0%" }}
@@ -472,7 +502,7 @@ export default function Analytics() {
                       </div>
                     </td>
                     <td className="py-3 text-xs text-muted-foreground">
-                      {new Date(item.created_at).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
+                      {new Date(item.last_asked ?? item.created_at).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
                     </td>
                   </tr>
                 ))}

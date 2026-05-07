@@ -127,11 +127,16 @@ async def process_query(
     from server.embedding import get_embeddings_batch
     from server.function_tools import execute_tool
     from server.custom_tools import get_tools_for_project, execute_custom_action
-    from server.usage import check_query_limit, increment_query_usage
+    from server.usage import (
+        check_query_limit,
+        get_plan_for_user,
+        get_rag_profile,
+        increment_query_usage,
+        max_tokens_for,
+    )
     from server.webhooks import fire_webhooks_for_trigger
     from server.cache import embedding_cache, embedding_key
     from server.routes.widget_public import (
-        _LENGTH_TOKENS,
         _build_system_prompt,
         _get_temperature,
         _retrieve_chunks_hybrid,
@@ -153,16 +158,24 @@ async def process_query(
     # ── Plan enforcement ──────────────────────────────────────────────────────
     await check_query_limit(pool, owner_id)
 
+    # ── Tier-aware RAG breadth ────────────────────────────────────────────────
+    # Higher tiers get top_k=50 + 100K context for comprehensive answers; lower
+    # tiers fall back to conservative top_k=10 + 15K context to control cost.
+    _plan = await get_plan_for_user(pool, owner_id)
+    rag_profile = get_rag_profile(_plan.get("id"))
+
     # ── Load project config ──────────────────────────────────────────────────
     fallback = settings.rag_fallback_answer
     max_tokens = 800
     bot_name = "Assistant"
     cfg: dict = {}
+    bot_type = "rag_faq"
+    agentic_model = "gpt-4o"
 
     try:
         async with pool.acquire() as conn:
             proj = await conn.fetchrow(
-                "SELECT widget_config, chatbot_config FROM projects WHERE id = $1",
+                "SELECT widget_config, chatbot_config, bot_type, agentic_model FROM projects WHERE id = $1",
                 project_id,
             )
         if proj:
@@ -176,7 +189,9 @@ async def process_query(
             if cfg.get("fallback_answer"):
                 fallback = cfg["fallback_answer"]
 
-            max_tokens = _LENGTH_TOKENS.get(cfg.get("response_length", "medium"), 800)
+            max_tokens = max_tokens_for(rag_profile, cfg.get("response_length", "medium"))
+            bot_type = (proj.get("bot_type") or "rag_faq")
+            agentic_model = (proj.get("agentic_model") or "gpt-4o")
     except Exception:
         logger.exception("process_query: failed to load project config for %s", project_id)
 
@@ -213,6 +228,15 @@ async def process_query(
                     project_id, channel, json.dumps(meta),
                 )
             session_id = s_row["id"]
+            # Fire on_new_conversation webhook (best-effort)
+            try:
+                await fire_webhooks_for_trigger(
+                    pool, project_id, "on_new_conversation",
+                    {"session_id": str(session_id), "channel": channel,
+                     "user_email": user_email, "user_name": user_name},
+                )
+            except Exception:
+                logger.exception("process_query: on_new_conversation fire failed")
         except Exception:
             logger.exception("process_query: failed to create session for project %s", project_id)
 
@@ -248,6 +272,106 @@ async def process_query(
         except Exception:
             logger.exception("process_query: failed to load history for session %s", session_id)
 
+    # ── Branch: agentic vs RAG ────────────────────────────────────────────────
+    if bot_type == "agentic":
+        from server.channels.agentic_loop import run_agentic_turn
+
+        async def _noop_emit(event_type: str, data: dict) -> None:  # noqa: RUF029
+            pass
+
+        suggested_topics: list[str] = []
+        action_taken: str | None = None
+        sources: list[str] = []
+        max_sim: float | None = None
+        _skip_cache = False
+
+        try:
+            final = await run_agentic_turn(
+                project_id=project_id,
+                conversation_id=session_id,
+                user_message=question,
+                history=history_messages,
+                emit=_noop_emit,
+                pool=pool,
+                system_prompt=system_prompt,
+                model=agentic_model,
+            )
+            answer = final.text or fallback
+        except Exception as exc:
+            logger.exception(
+                "process_query: agentic loop failed project=%s: %s", project_id, exc
+            )
+            answer = fallback
+
+        # ── Store messages, analytics, webhooks (same as RAG path) ──────────
+        elapsed_ms = int((time.monotonic() - t0) * 1000)
+        src_json = json.dumps(sources)
+        msg_id = None
+        if session_id:
+            try:
+                async with pool.acquire() as conn:
+                    await conn.execute(
+                        "INSERT INTO messages (session_id, role, content) VALUES ($1, 'user', $2)",
+                        session_id, question,
+                    )
+                    _row = await conn.fetchrow(
+                        "INSERT INTO messages (session_id, role, content, sources, response_time_ms)"
+                        " VALUES ($1, 'assistant', $2, $3::jsonb, $4) RETURNING id",
+                        session_id, answer, src_json, elapsed_ms,
+                    )
+                    await conn.execute(
+                        "UPDATE chat_sessions SET updated_at = now() WHERE id = $1", session_id
+                    )
+                msg_id = _row["id"] if _row else None
+            except Exception:
+                logger.exception(
+                    "process_query: failed to store messages for session %s", session_id
+                )
+
+        async def _log_agentic_analytics():
+            try:
+                async with pool.acquire() as conn:
+                    await conn.execute(
+                        "INSERT INTO queries "
+                        "(project_id, question, answer, sources, response_time_ms, session_id, max_similarity)"
+                        " VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7)",
+                        project_id, question, answer, src_json, elapsed_ms, session_id, None,
+                    )
+            except Exception:
+                logger.exception(
+                    "process_query: agentic analytics failed session=%s", session_id
+                )
+
+        asyncio.create_task(_log_agentic_analytics())
+        await increment_query_usage(pool, owner_id)
+
+        _wh_payload = {
+            "question": question, "answer": answer, "sources": [],
+            "session_id": str(session_id) if session_id else None, "confidence": 0.0,
+        }
+        if background_tasks is not None:
+            background_tasks.add_task(
+                fire_webhooks_for_trigger, pool, project_id, "on_keyword",
+                _wh_payload, {"question": question},
+            )
+        else:
+            asyncio.create_task(
+                fire_webhooks_for_trigger(pool, project_id, "on_keyword",
+                                          _wh_payload, {"question": question})
+            )
+
+        return {
+            "answer": answer,
+            "sources": sources,
+            "confidence": 0.0,
+            "low_confidence": False,
+            "session_id": session_id,
+            "message_id": msg_id,
+            "suggested_topics": suggested_topics,
+            "action_taken": action_taken,
+            "_skip_cache": _skip_cache,
+        }
+
     # ── Decide whether RAG retrieval is needed ────────────────────────────────
     skip_retrieval = _is_conversational(question)
     logger.info("process_query: channel=%s question=%r skip_retrieval=%s", channel, question, skip_retrieval)
@@ -278,23 +402,25 @@ async def process_query(
                 project_id,
                 question,
                 query_embedding,
-                settings.rag_top_k,
+                rag_profile["top_k"],
                 settings.rag_similarity_threshold,
             )
         except Exception as e:
             logger.exception("process_query: retrieval failed project_id=%s: %s", project_id, e)
 
     # ── Strict mode + no context → fallback without GPT ─────────────────────
+    _skip_cache = False
     if cfg.get("strict_mode") and not chunks and not skip_retrieval:
         logger.info("process_query: strict_mode=True, no chunks → using fallback")
         answer = fallback
         suggested_topics: list[str] = []
         action_taken: str | None = None
+        _skip_cache = True  # don't cache: new docs may answer this question later
     else:
         # ── Build final system content ─────────────────────────────────────
         if chunks:
             context_text = "\n\n".join(chunks)
-            max_chars = settings.rag_max_context_chars
+            max_chars = rag_profile["max_context_chars"]
             if len(context_text) > max_chars:
                 context_text = context_text[:max_chars]
             system_content = system_prompt + "\n\nRELEVANT INFORMATION:\n" + context_text
@@ -482,4 +608,5 @@ async def process_query(
         "message_id": msg_id,
         "suggested_topics": suggested_topics,
         "action_taken": action_taken,
+        "_skip_cache": _skip_cache,
     }

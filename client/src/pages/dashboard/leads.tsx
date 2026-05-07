@@ -5,6 +5,8 @@ import {
   Tag, Loader2, AlertCircle, ChevronLeft, ChevronRight,
 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
+import { usePlan } from "@/hooks/usePlan";
+import { parseApiError } from "@/lib/api-error";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
@@ -32,6 +34,7 @@ const PAGE_SIZE = 20;
 
 export default function Leads() {
   const { token, projectId } = useAuth();
+  const { canUse } = usePlan();
   const [leads, setLeads] = useState<Lead[]>([]);
   const [total, setTotal] = useState(0);
   const [withEmail, setWithEmail] = useState(0);
@@ -81,7 +84,10 @@ export default function Leads() {
     setExporting(true);
     try {
       const res = await fetch(`/api/projects/${projectId}/leads/export`, { headers });
-      if (!res.ok) throw new Error("Export failed");
+      if (!res.ok) {
+        const msg = await parseApiError(res);
+        throw new Error(msg);
+      }
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -89,8 +95,8 @@ export default function Leads() {
       a.download = `leads-${projectId}.csv`;
       a.click();
       URL.revokeObjectURL(url);
-    } catch {
-      setError("Export failed");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Export failed");
     } finally {
       setExporting(false);
     }
@@ -108,7 +114,13 @@ export default function Leads() {
             Contact information captured by your chatbot via AI Actions.
           </p>
         </div>
-        <Button onClick={exportCsv} disabled={exporting || total === 0} variant="outline" className="gap-2">
+        <Button
+          onClick={exportCsv}
+          disabled={exporting || total === 0 || !canUse("export")}
+          variant="outline"
+          className="gap-2"
+          title={!canUse("export") ? "Upgrade to Pro to export leads" : undefined}
+        >
           {exporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
           Export CSV
         </Button>

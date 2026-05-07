@@ -23,7 +23,8 @@ from server.database import get_pool
 from server.embedding import get_embeddings_batch
 from server.function_tools import execute_tool
 from server.custom_tools import get_tools_for_project, execute_custom_action
-from server.routes.widget_public import _build_system_prompt, _get_temperature, _LENGTH_TOKENS, _trim_history_to_budget
+from server.routes.widget_public import _build_system_prompt, _get_temperature, _trim_history_to_budget
+from server.usage import get_rag_profile_for_project, max_tokens_for
 from server.usage import check_query_limit, check_feature_access, increment_query_usage
 
 async_openai = AsyncOpenAI()
@@ -256,6 +257,10 @@ async def query(
         pool = await get_pool()
     except RuntimeError:
         raise HTTPException(503, detail="Database not available")
+    # If the caller authenticated with a project-bound API key, that binding is
+    # an upper bound on what the key can touch — refuse cross-project requests.
+    if current_user.bound_project_id and req.project_id and req.project_id != current_user.bound_project_id:
+        raise HTTPException(403, detail="API key is bound to a different project")
     if req.project_id:
         await _verify_project_ownership(pool, req.project_id, current_user.user_id)
         project_id = req.project_id
@@ -293,7 +298,6 @@ async def query(
 
 async def _query_impl(_request: Request, req: QueryIn, t0: float, request_id: str, project_id: UUID) -> QueryOut:
     settings = get_settings()
-    top_k = getattr(settings, "rag_top_k", 5) or 5
     system_prompt = getattr(settings, "rag_system_prompt", "") or ""
     fallback = getattr(settings, "rag_fallback_answer", "") or ""
     chat_model = getattr(settings, "chat_model", "gpt-4o") or "gpt-4o"
@@ -314,6 +318,10 @@ async def _query_impl(_request: Request, req: QueryIn, t0: float, request_id: st
             else "Database not available. Add DATABASE_URL to .env (Neon or Postgres connection string) and restart the server."
         )
         raise HTTPException(503, detail=_detail)
+
+    # Tier-aware breadth: higher tiers retrieve more chunks and pack more context.
+    rag_profile = await get_rag_profile_for_project(pool, project_id)
+    top_k = rag_profile["top_k"]
 
     # Load project config: chatbot_config (behavior) + widget_config (bot name)
     cfg: dict = {}
@@ -343,7 +351,7 @@ async def _query_impl(_request: Request, req: QueryIn, t0: float, request_id: st
         if cfg.get("fallback_answer"):
             fallback = cfg["fallback_answer"]
 
-    max_tokens = _LENGTH_TOKENS.get(cfg.get("response_length", "medium"), 800)
+    max_tokens = max_tokens_for(rag_profile, cfg.get("response_length", "medium"))
     system_prompt = _build_system_prompt(system_prompt, bot_name, cfg)
     temperature = _get_temperature(cfg)
 
@@ -435,7 +443,7 @@ async def _query_impl(_request: Request, req: QueryIn, t0: float, request_id: st
     context_text = "\n\n".join(context_parts)
     sources = list(dict.fromkeys(fn for _, fn in chunks))
 
-    max_context_chars = getattr(settings, "rag_max_context_chars", 12000) or 12000
+    max_context_chars = rag_profile["max_context_chars"]
     if len(context_text) > max_context_chars:
         context_text = context_text[:max_context_chars] + "\n\n[Context truncated.]"
 
@@ -568,6 +576,8 @@ async def query_stream(
     except RuntimeError:
         raise HTTPException(503, detail="Database not available")
 
+    if current_user.bound_project_id and req.project_id and req.project_id != current_user.bound_project_id:
+        raise HTTPException(403, detail="API key is bound to a different project")
     if req.project_id:
         await _verify_project_ownership(pool, req.project_id, current_user.user_id)
         project_id = req.project_id
@@ -583,6 +593,9 @@ async def query_stream(
 
     await check_feature_access(pool, current_user.user_id, "streaming")
     await check_query_limit(pool, current_user.user_id)
+
+    # Tier-aware breadth (top_k, context cap, output cap).
+    rag_profile = await get_rag_profile_for_project(pool, project_id)
 
     # Load project config
     cfg: dict = {}
@@ -604,7 +617,7 @@ async def query_stream(
     except Exception:
         pass
 
-    max_tokens = _LENGTH_TOKENS.get(cfg.get("response_length", "medium"), 800)
+    max_tokens = max_tokens_for(rag_profile, cfg.get("response_length", "medium"))
     system_prompt = _build_system_prompt(settings.rag_system_prompt, bot_name, cfg)
     temperature = _get_temperature(cfg)
 
@@ -663,7 +676,7 @@ async def query_stream(
                                  headers={"Cache-Control": "no-cache"})
 
     chunks, max_sim, _ = await _retrieve_chunks_async(
-        project_id, query_embedding, retrieval_query, settings.rag_top_k
+        project_id, query_embedding, retrieval_query, rag_profile["top_k"]
     )
 
     if not chunks:
@@ -677,8 +690,8 @@ async def query_stream(
 
     context_parts = [f"[From {fn}]\n{text}" for text, fn in chunks]
     context_text = "\n\n".join(context_parts)
-    if len(context_text) > settings.rag_max_context_chars:
-        context_text = context_text[:settings.rag_max_context_chars] + "\n\n[Context truncated.]"
+    if len(context_text) > rag_profile["max_context_chars"]:
+        context_text = context_text[:rag_profile["max_context_chars"]] + "\n\n[Context truncated.]"
     sources = list(dict.fromkeys(fn for _, fn in chunks))
 
     all_messages = _build_messages_with_history(context_text, bare_question, system_prompt, history_messages)

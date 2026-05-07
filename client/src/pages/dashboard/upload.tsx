@@ -16,6 +16,8 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useAuth } from "@/hooks/useAuth";
+import { usePlan } from "@/hooks/usePlan";
+import { parseApiError } from "@/lib/api-error";
 
 const API = "/api/documents";
 const UPLOAD_URL = "/api/documents/upload";
@@ -335,6 +337,7 @@ function FormatBadge({ label, color }: { label: string; color: string }) {
 export default function FileUpload() {
   const queryClient = useQueryClient();
   const { projectId, token } = useAuth();
+  const { canUse } = usePlan();
   const pid = projectId ?? "";
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -382,22 +385,6 @@ export default function FileUpload() {
   const documents = data?.items ?? [];
   const total = data?.total ?? 0;
   const totalPages = Math.ceil(total / limit) || 1;
-
-  const parseApiError = async (res: Response): Promise<string> => {
-    if (res.status === 429) {
-      const retryAfter = res.headers.get("Retry-After");
-      return retryAfter ? `Too many requests. Please try again in ${retryAfter} seconds.` : "Too many requests. Please try again in a minute.";
-    }
-    try {
-      const err = await res.json();
-      const detail = err?.detail;
-      if (typeof detail === "string") return detail;
-      if (Array.isArray(detail)) return detail.map((e: { msg?: string }) => e?.msg ?? "").filter(Boolean).join(". ") || res.statusText;
-      return err?.message || res.statusText || "Request failed";
-    } catch {
-      return res.statusText || "Request failed";
-    }
-  };
 
   const uploadMutation = useMutation({
     mutationFn: async (files: File[]) => {
@@ -511,7 +498,29 @@ export default function FileUpload() {
       </div>
 
       {/* ── URL import panel ─────────────────────────────────────────────────── */}
-      {activeTab === "url" && (
+      {activeTab === "url" && !canUse("url_scraping") && (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="glass-card rounded-2xl border-border p-8 flex flex-col items-center justify-center text-center gap-4"
+        >
+          <div className="w-12 h-12 rounded-2xl bg-primary/10 flex items-center justify-center">
+            <Globe className="w-6 h-6 text-primary" />
+          </div>
+          <div className="space-y-1">
+            <p className="font-medium text-foreground">URL scraping requires a Growth plan or higher</p>
+            <p className="text-sm text-muted-foreground">Upgrade to import content directly from URLs and sitemaps.</p>
+          </div>
+          <a
+            href="/app/pricing"
+            className="inline-flex items-center gap-1.5 px-4 py-2 bg-primary text-primary-foreground rounded-lg text-sm font-medium hover:bg-primary/90 transition-colors"
+          >
+            View Plans
+          </a>
+        </motion.div>
+      )}
+
+      {activeTab === "url" && canUse("url_scraping") && (
         <motion.div
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}

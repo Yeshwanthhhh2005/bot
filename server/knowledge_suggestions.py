@@ -18,9 +18,28 @@ from uuid import UUID
 
 logger = logging.getLogger(__name__)
 
-_LOW_CONFIDENCE_THRESHOLD = 0.3
+# Signals here mirror /api/analytics/unanswered — see analytics.py for rationale.
+# 0.15 is the realistic floor for text-embedding-3-small; the recurring-weak
+# branch handles the case where similarity hovers around 0.20 but the bot
+# clearly isn't doing well across many attempts.
+_LOW_CONFIDENCE_THRESHOLD = 0.15
+_RECURRING_WEAK_THRESHOLD = 0.30
+_RECURRING_MIN_OCCURRENCES = 3
 _MIN_CLUSTER_SIZE = 3
 _MAX_INPUT_QUESTIONS = 200
+
+# Soft-fallback regex: catches both the configured fallback and the paraphrases
+# the LLM tends to produce ("I'm not sure about that", "I don't have specific
+# information…", etc.). A definite-gap signal — singleton drafts are allowed
+# when this fires, since one explicit "I don't know" is enough to warrant a FAQ.
+_SOFT_FALLBACK_REGEX = (
+    r"(i (don'?t|do not) (have|know)|"
+    r"i'?m (not sure|unsure)|"
+    r"i (cannot|can'?t) (find|locate|answer)|"
+    r"(don'?t|do not) have (enough )?information|"
+    r"no information (on|about|available)|"
+    r"not (covered|available|something i (know|can)))"
+)
 
 _STOP_WORDS = {
     "the", "a", "an", "is", "are", "was", "how", "what", "when", "where", "why",
@@ -40,24 +59,94 @@ async def generate_suggestions(pool, project_id: UUID) -> list[dict]:
     Main entry point.  Returns a list of newly-created suggestion dicts.
     Idempotent: if a suggestion for the same topic already exists and is
     still pending/approved, it is skipped.
+
+    Gap definition (must satisfy at least one):
+      • The bot returned the project's configured fallback message.
+      • Best similarity for that question fell below _LOW_CONFIDENCE_THRESHOLD.
+      • The question recurred ≥3× with avg similarity < _RECURRING_WEAK_THRESHOLD.
+
+    Questions are deduplicated by normalized text so a single recurring gap
+    feeds the clusterer once (with weight from `times_asked`) instead of
+    flooding it with N copies.
     """
+    # Resolve project's fallback string so we can detect when the bot fell back.
+    from server.config import get_settings
+    settings = get_settings()
+    fallback_text: str = settings.rag_fallback_answer
+    try:
+        async with pool.acquire() as conn:
+            cfg_row = await conn.fetchrow(
+                "SELECT chatbot_config FROM projects WHERE id = $1", project_id
+            )
+        if cfg_row and cfg_row["chatbot_config"]:
+            raw = cfg_row["chatbot_config"]
+            cfg = json.loads(raw) if isinstance(raw, str) else raw
+            if isinstance(cfg, dict) and cfg.get("fallback_answer"):
+                fallback_text = str(cfg["fallback_answer"])
+    except Exception:
+        logger.exception("generate_suggestions: failed to load fallback_answer for %s", project_id)
+
+    fallback_like = f"%{fallback_text[:60].strip().rstrip('.!?')}%"
+
     async with pool.acquire() as conn:
         rows = await conn.fetch(
-            """SELECT question FROM queries
-               WHERE project_id = $1
-                 AND (max_similarity IS NULL OR max_similarity < $2)
-                 AND created_at > now() - INTERVAL '30 days'
-               ORDER BY created_at DESC
-               LIMIT $3""",
-            project_id, _LOW_CONFIDENCE_THRESHOLD, _MAX_INPUT_QUESTIONS,
+            """
+            SELECT
+                (array_agg(question ORDER BY created_at DESC))[1] AS question,
+                count(*) AS times_asked,
+                (
+                    bool_or(answer = $4 OR answer ILIKE $5)
+                    OR bool_or(answer ~* $8)
+                ) AS fallback_used
+            FROM queries
+            WHERE project_id = $1
+              AND created_at > now() - INTERVAL '30 days'
+              AND question IS NOT NULL
+              AND btrim(question) <> ''
+            GROUP BY lower(btrim(question))
+            HAVING
+                bool_or(answer = $4 OR answer ILIKE $5)
+                OR bool_or(answer ~* $8)
+                OR min(max_similarity) < $2
+                OR (count(*) >= $6 AND avg(max_similarity) < $3)
+            ORDER BY fallback_used DESC, times_asked DESC
+            LIMIT $7
+            """,
+            project_id,
+            _LOW_CONFIDENCE_THRESHOLD,
+            _RECURRING_WEAK_THRESHOLD,
+            fallback_text,
+            fallback_like,
+            _RECURRING_MIN_OCCURRENCES,
+            _MAX_INPUT_QUESTIONS,
+            _SOFT_FALLBACK_REGEX,
         )
 
-    if len(rows) < _MIN_CLUSTER_SIZE:
-        logger.info("generate_suggestions: not enough low-confidence queries for %s (%d)", project_id, len(rows))
+    if not rows:
+        logger.info("generate_suggestions: no gap questions for %s", project_id)
         return []
 
-    questions = [r["question"] for r in rows]
-    clusters = _cluster_by_keywords(questions)
+    # Split into definite-gap singletons (fallback was used) and clustering candidates.
+    # Definite gaps always get a draft — one explicit "I don't know" is reason
+    # enough to warrant a FAQ entry, even without volume.
+    fallback_questions = [r["question"] for r in rows if r["fallback_used"]]
+    cluster_candidates: list[str] = []
+    for r in rows:
+        if r["fallback_used"]:
+            continue
+        cluster_candidates.extend([r["question"]] * min(int(r["times_asked"]), 5))
+
+    clusters: dict[str, list[str]] = {}
+    # 1. Each definite-gap question becomes its own singleton cluster.
+    for q in fallback_questions:
+        clusters[q[:80]] = [q]
+    # 2. Remaining candidates go through keyword clustering as before.
+    if cluster_candidates:
+        for label, qs in _cluster_by_keywords(cluster_candidates).items():
+            if label in clusters:  # extremely unlikely collision
+                clusters[label].extend(qs)
+            else:
+                clusters[label] = qs
 
     # Fetch existing pending/approved topics so we don't duplicate
     async with pool.acquire() as conn:
@@ -67,10 +156,14 @@ async def generate_suggestions(pool, project_id: UUID) -> list[dict]:
             project_id,
         )
     existing_topics = {r["topic"].lower() for r in existing}
+    fallback_topic_set = {q[:80].lower() for q in fallback_questions}
 
     created: list[dict] = []
     for topic, cluster_qs in clusters.items():
-        if len(cluster_qs) < _MIN_CLUSTER_SIZE:
+        # Definite-gap singletons (the fallback path) bypass the volume threshold —
+        # one explicit fallback is signal enough to draft an FAQ.
+        is_definite_gap = topic.lower() in fallback_topic_set
+        if not is_definite_gap and len(cluster_qs) < _MIN_CLUSTER_SIZE:
             continue
         if topic.lower() in existing_topics:
             continue

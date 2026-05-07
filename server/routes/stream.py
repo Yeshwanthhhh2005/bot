@@ -20,7 +20,8 @@ from pydantic import BaseModel, Field
 from server.config import get_settings
 from server.database import get_pool
 from server.embedding import get_embeddings_batch
-from server.routes.widget_public import _build_system_prompt, _LENGTH_TOKENS, _is_conversational, _trim_history_to_budget
+from server.routes.widget_public import _build_system_prompt, _is_conversational, _trim_history_to_budget
+from server.usage import get_rag_profile_for_project, max_tokens_for
 
 logger = logging.getLogger(__name__)
 
@@ -133,6 +134,9 @@ async def _build_sse_response(
     settings = get_settings()
     t0 = time.monotonic()
 
+    # Tier-aware breadth (top_k, context cap, output cap).
+    rag_profile = await get_rag_profile_for_project(pool, project_id)
+
     # Load project config
     cfg: dict = {}
     bot_name = "Assistant"
@@ -157,7 +161,7 @@ async def _build_sse_response(
         logger.exception("stream: failed to load project config %s", project_id)
 
     system_prompt = _build_system_prompt(settings.rag_system_prompt, bot_name, cfg)
-    max_tokens = _LENGTH_TOKENS.get(cfg.get("response_length", "medium"), 800)
+    max_tokens = max_tokens_for(rag_profile, cfg.get("response_length", "medium"))
 
     # Ensure session
     sid = await _ensure_session(pool, project_id, session_id, source)
@@ -186,14 +190,14 @@ async def _build_sse_response(
         try:
             vecs = await get_embeddings_batch([question.strip()])
             if vecs:
-                chunks, sources, max_sim = await _retrieve_chunks(project_id, vecs[0], settings.rag_top_k)
+                chunks, sources, max_sim = await _retrieve_chunks(project_id, vecs[0], rag_profile["top_k"])
         except Exception as e:
             logger.exception("stream: embedding/retrieval failed: %s", e)
 
     # Build context
     if chunks:
         context_text = "\n\n".join(chunks)
-        max_chars = settings.rag_max_context_chars
+        max_chars = rag_profile["max_context_chars"]
         if len(context_text) > max_chars:
             context_text = context_text[:max_chars]
         system_content = system_prompt + "\n\nRELEVANT INFORMATION:\n" + context_text

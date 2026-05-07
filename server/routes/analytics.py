@@ -114,9 +114,14 @@ class PerformanceOut(BaseModel):
 
 class UnansweredItem(BaseModel):
     question: str = Field(..., description="The question the bot couldn't answer well", example="What is your refund policy for digital goods?")
-    answer: str = Field(..., description="The bot's answer (likely generic or fallback)")
-    max_similarity: Optional[float] = Field(None, description="Similarity score (lower = worse match)", example=0.18)
-    created_at: str = Field(..., description="When the query was made (ISO 8601)", example="2024-01-15T09:23:00")
+    answer: str = Field(..., description="The bot's most recent answer for this question", example="I don't have that information.")
+    max_similarity: Optional[float] = Field(None, description="Best (lowest) similarity score across occurrences; lower = worse match", example=0.18)
+    avg_similarity: Optional[float] = Field(None, description="Average similarity across occurrences", example=0.21)
+    times_asked: int = Field(..., description="How many times this question (or a near-identical phrasing) was asked in the period", example=4)
+    fallback_used: bool = Field(..., description="True if the bot returned the configured fallback message at least once", example=True)
+    last_asked: str = Field(..., description="Most recent occurrence (ISO 8601)", example="2024-01-15T09:23:00")
+    # Kept for backwards compatibility with older clients reading 'created_at'
+    created_at: str = Field(..., description="Alias for last_asked", example="2024-01-15T09:23:00")
 
 
 class UnansweredOut(BaseModel):
@@ -203,13 +208,25 @@ async def get_analytics_queries(
         start_d, end_d = end_d, start_d
 
     async with pool.acquire() as conn:
+        # Zero-fill missing days via generate_series so the chart spans the full
+        # range instead of just connecting non-zero days (which made a 2-busy-days
+        # period look like a sparse line across 30 mostly-empty days).
         rows_day = await conn.fetch(
             """
-            SELECT date(created_at) AS d, count(*) AS c
-            FROM queries
-            WHERE project_id = $1 AND date(created_at) >= $2 AND date(created_at) <= $3
-            GROUP BY date(created_at)
-            ORDER BY d
+            WITH days AS (
+                SELECT generate_series($2::date, $3::date, '1 day')::date AS d
+            ),
+            counts AS (
+                SELECT date(created_at) AS d, count(*) AS c
+                FROM queries
+                WHERE project_id = $1
+                  AND date(created_at) >= $2 AND date(created_at) <= $3
+                GROUP BY date(created_at)
+            )
+            SELECT days.d AS d, COALESCE(counts.c, 0) AS c
+            FROM days
+            LEFT JOIN counts ON counts.d = days.d
+            ORDER BY days.d
             """,
             pid, start_d, end_d,
         )
@@ -295,15 +312,21 @@ async def get_unanswered_queries(
     project_id: UUID | None = Query(default=None, description="Project UUID; defaults to your first project"),
     start: date | None = Query(default=None, description="Start date (YYYY-MM-DD)"),
     end: date | None = Query(default=None, description="End date (YYYY-MM-DD)"),
-    threshold: float = Query(default=0.3, ge=0.0, le=1.0, description="Similarity threshold; queries below this are considered unanswered"),
+    threshold: float = Query(default=0.15, ge=0.0, le=1.0, description="Similarity threshold; questions whose best occurrence falls below this count as a gap. text-embedding-3-small scores naturally low — 0.15 is a realistic floor."),
     limit: int = Query(default=50, ge=1, le=100, description="Max results to return"),
     offset: int = Query(default=0, ge=0, description="Pagination offset"),
     current_user: TokenData = Depends(get_current_user),
 ) -> UnansweredOut:
     """
-    Knowledge gaps — queries where max_similarity is below the threshold.
-    Sorted by similarity ascending (worst matches first).
-    Use these to identify topics missing from your uploaded documents.
+    Knowledge gaps — questions the bot couldn't answer well, identified by
+    stacked signals (any of):
+
+      • The bot returned the configured fallback message.
+      • The question's best similarity stayed below the (low) threshold.
+      • The question was asked repeatedly (≥3×) with persistently weak retrieval.
+
+    Results are aggregated by normalized question text so a single recurring
+    gap shows up as one row with a `times_asked` count, not N copies.
     """
     try:
         pool = await get_pool()
@@ -319,32 +342,87 @@ async def get_unanswered_queries(
     if start_d > end_d:
         start_d, end_d = end_d, start_d
 
+    # Resolve this project's configured fallback string so we can detect when the
+    # bot fell back ("I don't have that information…") — the strongest gap signal.
+    # Falls back to settings.rag_fallback_answer if the project hasn't customized it.
+    from server.config import get_settings
+    settings = get_settings()
+    fallback_text: str = settings.rag_fallback_answer
+    try:
+        async with pool.acquire() as conn:
+            cfg_row = await conn.fetchrow(
+                "SELECT chatbot_config FROM projects WHERE id = $1", pid
+            )
+        if cfg_row and cfg_row["chatbot_config"]:
+            raw = cfg_row["chatbot_config"]
+            cfg = json.loads(raw) if isinstance(raw, str) else raw
+            if isinstance(cfg, dict) and cfg.get("fallback_answer"):
+                fallback_text = str(cfg["fallback_answer"])
+    except Exception:
+        logger.exception("get_unanswered_queries: failed to load fallback_answer for %s", pid)
+
+    # Aggregate by normalized question. The HAVING clause encodes the gap
+    # signals at the SQL level so we can paginate consistently.
+    # The soft-fallback regex catches LLM paraphrases of the configured fallback
+    # ("I don't have…", "I'm not sure…", etc.) — see knowledge_suggestions.py.
+    from server.knowledge_suggestions import _SOFT_FALLBACK_REGEX
+    base_sql = """
+        WITH agg AS (
+            SELECT
+                lower(btrim(question)) AS norm_q,
+                count(*) AS times_asked,
+                min(max_similarity) AS min_similarity,
+                avg(max_similarity) AS avg_similarity,
+                max(created_at) AS last_asked,
+                (
+                    bool_or(answer = $5 OR answer ILIKE $6)
+                    OR bool_or(answer ~* $7)
+                ) AS fallback_used,
+                (array_agg(question ORDER BY created_at DESC))[1] AS latest_question,
+                (array_agg(answer ORDER BY created_at DESC))[1] AS latest_answer
+            FROM queries
+            WHERE project_id = $1
+              AND date(created_at) >= $3
+              AND date(created_at) <= $4
+              AND question IS NOT NULL
+              AND btrim(question) <> ''
+            GROUP BY lower(btrim(question))
+            HAVING
+                bool_or(answer = $5 OR answer ILIKE $6)              -- exact / fuzzy fallback
+                OR bool_or(answer ~* $7)                              -- paraphrased fallback
+                OR min(max_similarity) < $2                          -- best occurrence still weak
+                OR (count(*) >= 3 AND avg(max_similarity) < 0.30)    -- recurring + persistently weak
+        )
+        SELECT * FROM agg
+    """
+    fallback_like = f"%{fallback_text[:60].strip().rstrip('.!?')}%"
+
     async with pool.acquire() as conn:
         total_row = await conn.fetchrow(
-            """SELECT count(*) AS n FROM queries
-               WHERE project_id=$1
-                 AND (max_similarity IS NULL OR max_similarity < $2)
-                 AND date(created_at) >= $3 AND date(created_at) <= $4""",
-            pid, threshold, start_d, end_d,
+            f"SELECT count(*) AS n FROM ({base_sql}) sub",
+            pid, threshold, start_d, end_d, fallback_text, fallback_like, _SOFT_FALLBACK_REGEX,
         )
         rows = await conn.fetch(
-            """SELECT question, answer, max_similarity, created_at
-               FROM queries
-               WHERE project_id=$1
-                 AND (max_similarity IS NULL OR max_similarity < $2)
-                 AND date(created_at) >= $3 AND date(created_at) <= $4
-               ORDER BY max_similarity ASC NULLS FIRST
-               LIMIT $5 OFFSET $6""",
-            pid, threshold, start_d, end_d, limit, offset,
+            f"""{base_sql}
+                ORDER BY
+                    fallback_used DESC,
+                    times_asked DESC,
+                    min_similarity ASC NULLS LAST
+                LIMIT $8 OFFSET $9""",
+            pid, threshold, start_d, end_d, fallback_text, fallback_like, _SOFT_FALLBACK_REGEX, limit, offset,
         )
     total = int(total_row["n"]) if total_row else 0
     return UnansweredOut(
         items=[
             UnansweredItem(
-                question=r["question"],
-                answer=r["answer"] or "",
-                max_similarity=r["max_similarity"],
-                created_at=r["created_at"].isoformat(),
+                question=r["latest_question"] or "",
+                answer=r["latest_answer"] or "",
+                max_similarity=float(r["min_similarity"]) if r["min_similarity"] is not None else None,
+                avg_similarity=float(r["avg_similarity"]) if r["avg_similarity"] is not None else None,
+                times_asked=int(r["times_asked"]),
+                fallback_used=bool(r["fallback_used"]),
+                last_asked=r["last_asked"].isoformat(),
+                created_at=r["last_asked"].isoformat(),
             )
             for r in rows
         ],
@@ -380,20 +458,34 @@ async def get_satisfaction_stats(
         start_d, end_d = end_d, start_d
 
     async with pool.acquire() as conn:
+        # Zero-fill missing days so the satisfaction chart spans the full range
+        # (otherwise a project with a single rated day shows a single point).
         daily_rows = await conn.fetch(
-            """SELECT
-                 date(m.created_at) AS d,
-                 count(*) FILTER (WHERE m.satisfaction IS NOT NULL) AS total_rated,
-                 count(*) FILTER (WHERE m.satisfaction = 1)  AS positive,
-                 count(*) FILTER (WHERE m.satisfaction = -1) AS negative
-               FROM messages m
-               JOIN chat_sessions s ON s.id = m.session_id
-               WHERE s.project_id = $1
-                 AND m.role = 'assistant'
-                 AND m.satisfaction IS NOT NULL
-                 AND date(m.created_at) >= $2 AND date(m.created_at) <= $3
-               GROUP BY date(m.created_at)
-               ORDER BY d""",
+            """WITH days AS (
+                SELECT generate_series($2::date, $3::date, '1 day')::date AS d
+            ),
+            counts AS (
+                SELECT
+                    date(m.created_at) AS d,
+                    count(*) FILTER (WHERE m.satisfaction IS NOT NULL) AS total_rated,
+                    count(*) FILTER (WHERE m.satisfaction = 1)  AS positive,
+                    count(*) FILTER (WHERE m.satisfaction = -1) AS negative
+                FROM messages m
+                JOIN chat_sessions s ON s.id = m.session_id
+                WHERE s.project_id = $1
+                  AND m.role = 'assistant'
+                  AND m.satisfaction IS NOT NULL
+                  AND date(m.created_at) >= $2 AND date(m.created_at) <= $3
+                GROUP BY date(m.created_at)
+            )
+            SELECT
+                days.d AS d,
+                COALESCE(counts.total_rated, 0) AS total_rated,
+                COALESCE(counts.positive, 0) AS positive,
+                COALESCE(counts.negative, 0) AS negative
+            FROM days
+            LEFT JOIN counts ON counts.d = days.d
+            ORDER BY days.d""",
             pid, start_d, end_d,
         )
         totals_row = await conn.fetchrow(
@@ -591,9 +683,6 @@ async def get_analytics_summary(
     else:
         pid = await _get_user_default_project(pool, current_user.user_id)
 
-    from server.config import get_settings
-    threshold = get_settings().rag_similarity_threshold
-
     async with pool.acquire() as conn:
         # All-time total
         total_row = await conn.fetchrow(
@@ -651,13 +740,26 @@ async def get_analytics_summary(
                WHERE d.project_id=$1""",
             pid,
         )
-        # Unanswered (last 30 days)
+        # Unanswered (last 30 days) — aligned with /unanswered endpoint:
+        # count distinct questions that look like real gaps (paraphrased fallback,
+        # weak best-similarity, or recurring weak retrieval).  Skips the
+        # project-specific fallback string for speed; the regex catches both
+        # the canonical phrasings and the LLM's paraphrases.
+        from server.knowledge_suggestions import _SOFT_FALLBACK_REGEX as _SFR
         unanswered_row = await conn.fetchrow(
-            """SELECT count(*) AS n FROM queries
-               WHERE project_id=$1
-                 AND (max_similarity IS NULL OR max_similarity < $2)
-                 AND created_at >= now() - interval '30 days'""",
-            pid, threshold,
+            """SELECT count(*) AS n FROM (
+                   SELECT 1
+                   FROM queries
+                   WHERE project_id=$1
+                     AND created_at >= now() - interval '30 days'
+                     AND question IS NOT NULL
+                     AND btrim(question) <> ''
+                   GROUP BY lower(btrim(question))
+                   HAVING bool_or(answer ~* $2)
+                       OR min(max_similarity) < 0.15
+                       OR (count(*) >= 3 AND avg(max_similarity) < 0.30)
+               ) sub""",
+            pid, _SFR,
         )
         # Top 3 questions
         top3_rows = await conn.fetch(
@@ -720,15 +822,11 @@ async def get_business_metrics(
     """
     Business-level KPIs: deflection rate, cost savings, satisfaction,
     resolution rate, peak hours, channel breakdown, top actions triggered.
-    Requires Pro plan or above.
     """
     try:
         pool = await get_pool()
     except RuntimeError:
         raise HTTPException(503, detail="Database not available")
-
-    from server.usage import check_feature_access
-    await check_feature_access(pool, current_user.user_id, "export")  # Pro+
 
     if project_id:
         await check_project_permission(pool, current_user.user_id, project_id, "view_analytics")
@@ -820,10 +918,8 @@ async def get_business_metrics(
         )
         # Channel breakdown
         channel_rows = await conn.fetch(
-            """SELECT source AS channel,
-                 count(DISTINCT id) AS conversations,
-                 (SELECT count(*) FROM queries q WHERE q.session_id = cs.id) AS queries
-               FROM chat_sessions cs
+            """SELECT source AS channel, count(*) AS conversations
+               FROM chat_sessions
                WHERE project_id = $1
                  AND date(created_at) >= $2 AND date(created_at) <= $3
                GROUP BY source""",

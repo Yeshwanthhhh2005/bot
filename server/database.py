@@ -64,8 +64,31 @@ async def get_pool() -> asyncpg.Pool:
 
 
 async def _init_connection(conn: asyncpg.Connection) -> None:
-    """Register pgvector type on each new pool connection."""
+    """Register pgvector + JSON/JSONB codecs on each new pool connection.
+
+    Without the JSON/JSONB codecs, asyncpg returns those columns as raw strings,
+    which breaks any code that treats the value as a dict (e.g. the webhook
+    engine's `row["trigger_config"].get(...)`). With them, JSONB arrives as
+    native Python dicts/lists.
+
+    The encoder passes pre-serialized strings through untouched so that
+    existing call sites that already do `json.dumps(...)` and bind via
+    `$N::jsonb` keep working — only fresh dicts/lists get serialized here.
+    """
+    import json as _json
+
+    def _jsonb_encode(value):
+        if isinstance(value, (str, bytes)):
+            return value
+        return _json.dumps(value)
+
     await register_vector(conn)
+    await conn.set_type_codec(
+        "jsonb", encoder=_jsonb_encode, decoder=_json.loads, schema="pg_catalog"
+    )
+    await conn.set_type_codec(
+        "json", encoder=_jsonb_encode, decoder=_json.loads, schema="pg_catalog"
+    )
 
 
 async def init_db() -> asyncpg.Pool | None:

@@ -800,6 +800,20 @@ export default function Actions() {
     },
   });
 
+  // Bug 11: surface a banner when actions are configured but disabled at the
+  // project level (chatbot_config.enable_actions defaults to FALSE so users
+  // create actions, see them sit dead in the list, and don't realize why).
+  const { data: chatbotConfig } = useQuery<{ enable_actions?: boolean }>({
+    queryKey: ["/api/projects/chatbot-config", projectId],
+    queryFn: async () => {
+      if (!projectId) return {};
+      const res = await fetch(`/api/projects/${projectId}/chatbot-config`, { headers: authH(token) });
+      return res.ok ? res.json() : {};
+    },
+    enabled: !!projectId,
+  });
+  const actionsEnabled = chatbotConfig?.enable_actions === true;
+
   // Connected integrations
   const connectedKey = ["/api/projects/integrations", projectId];
   const { data: connected = [], refetch: refetchConnected } = useQuery<ConnectedIntegration[]>({
@@ -892,6 +906,21 @@ export default function Actions() {
           </Button>
         )}
       </div>
+
+      {/* Bug 11 fix: warn when actions exist but the bot won't call them */}
+      {projectId && actions.length > 0 && !actionsEnabled && (
+        <div className="flex items-start gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm">
+          <AlertCircle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+          <div className="flex-1">
+            <p className="font-medium text-amber-700 dark:text-amber-400">Actions are disabled for this project</p>
+            <p className="text-xs text-muted-foreground mt-1">
+              Your bot won't call any of these actions until you enable them on the{" "}
+              <a href="/app/behavior" className="underline hover:text-foreground">Behavior</a> page
+              ("Enable actions" toggle).
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Tabs */}
       <div className="flex gap-1 border-b border-border">

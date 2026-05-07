@@ -13,3 +13,4 @@ __pycache__/
 .claude/
 .venv/
 *.egg-info/
+analytics.jsonl

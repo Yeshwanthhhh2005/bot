@@ -10,6 +10,7 @@ Exports:
     check_file_size_limit   — raise 402 if file_size_bytes > plan max_file_size_mb
     check_scrape_limit      — raise 402 if scraping not allowed or page_count > max
     check_feature_access    — raise 402 for boolean feature flags
+    check_agentic_allowed   — raise 402 when plan lacks allow_agentic
     get_rate_limit_for_user — return rate_limit_per_min from plan
     increment_query_usage   — upsert query_count for current month
     increment_document_usage — upsert document_count for current month
@@ -17,12 +18,16 @@ Exports:
 from __future__ import annotations
 
 import logging
+import os
 from datetime import datetime, timezone
 from uuid import UUID
 
 from fastapi import HTTPException
 
 logger = logging.getLogger(__name__)
+
+# Set MOCK_BILLING=true in .env to bypass all plan/quota checks (dev only)
+_MOCK_BILLING = os.getenv("MOCK_BILLING", "false").lower() in ("1", "true", "yes")
 
 # ── Plan cache (Redis-backed with in-memory fallback, TTL 60s) ────────────────
 _plan_cache_instance = None
@@ -51,12 +56,68 @@ _FREE_PLAN: dict = {
     "allow_remove_branding": False,
     "allow_custom_css": False,
     "allow_url_scraping": False,
+    "allow_agentic": False,
+    "max_agentic_tools_per_project": 0,
+    "max_agentic_calls_per_month": 0,
     "analytics_level": "basic",
     "themes_available": "limited",
     "support_level": "none",
     "price_usd_cents": 0,
     "price_inr_paise": 0,
 }
+
+
+# ── RAG breadth tiers ─────────────────────────────────────────────────────────
+# Higher tiers get a wider retrieval window and a larger output budget, which
+# is what makes "list everything in my docs" queries comprehensive.  Lower tiers
+# stay on the conservative settings — both to control cost and as a real
+# product differentiator.
+#
+# Plans not listed here fall through to the "lower" profile.
+HIGHER_TIER_PLAN_IDS: set[str] = {"pro", "business", "scale", "enterprise"}
+
+RAG_TIER_PROFILES: dict[str, dict] = {
+    "lower": {
+        "top_k": 10,
+        "max_context_chars": 15000,
+        "max_tokens": {"short": 300, "medium": 800, "detailed": 1500},
+    },
+    "higher": {
+        "top_k": 50,
+        "max_context_chars": 100000,
+        "max_tokens": {"short": 500, "medium": 1500, "detailed": 4096},
+    },
+}
+
+
+def get_rag_profile(plan_id: str | None) -> dict:
+    """Return the RAG breadth profile (top_k, context cap, output cap) for a plan."""
+    tier = "higher" if (plan_id or "").lower() in HIGHER_TIER_PLAN_IDS else "lower"
+    return RAG_TIER_PROFILES[tier]
+
+
+def max_tokens_for(profile: dict, response_length: str | None) -> int:
+    """Look up the output-token cap from a profile's max_tokens map."""
+    return profile["max_tokens"].get((response_length or "medium"), profile["max_tokens"]["medium"])
+
+
+async def get_rag_profile_for_project(pool, project_id: UUID) -> dict:
+    """Resolve the owner's plan from a project_id and return its RAG profile.
+
+    Falls back to the lower-tier profile on any lookup error so a degraded
+    plan-table query never hands a free user the higher-tier breadth budget.
+    """
+    try:
+        async with pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT user_id FROM projects WHERE id = $1", project_id
+            )
+        if row and row["user_id"]:
+            plan = await get_plan_for_user(pool, row["user_id"])
+            return get_rag_profile(plan.get("id"))
+    except Exception as e:
+        logger.warning("get_rag_profile_for_project failed for %s: %s", project_id, e)
+    return get_rag_profile(None)
 
 
 def _current_month() -> str:
@@ -92,8 +153,11 @@ async def get_plan_for_user(pool, user_id: UUID) -> dict:
                           p.max_file_size_mb, p.max_api_keys, p.max_scrape_pages,
                           p.rate_limit_per_min, p.allow_streaming, p.allow_handoff,
                           p.allow_export, p.allow_remove_branding, p.allow_custom_css,
-                          p.allow_url_scraping, p.analytics_level, p.themes_available,
-                          p.support_level, p.price_usd_cents, p.price_inr_paise
+                          p.allow_url_scraping, p.allow_agentic, p.analytics_level,
+                          p.themes_available, p.support_level, p.price_usd_cents,
+                          p.price_inr_paise,
+                          COALESCE(p.max_agentic_tools_per_project, 0) AS max_agentic_tools_per_project,
+                          COALESCE(p.max_agentic_calls_per_month, 0) AS max_agentic_calls_per_month
                    FROM subscriptions s
                    JOIN plans p ON p.id = s.plan_id
                    WHERE s.user_id = $1""",
@@ -118,6 +182,8 @@ def invalidate_plan_cache(user_id: UUID) -> None:
 
 async def check_query_limit(pool, user_id: UUID) -> None:
     """Raise HTTP 402 if monthly query count >= plan's query_limit."""
+    if _MOCK_BILLING:
+        return
     plan = await get_plan_for_user(pool, user_id)
     limit = plan["query_limit"]
     month = _current_month()
@@ -144,6 +210,8 @@ async def check_query_limit(pool, user_id: UUID) -> None:
 
 async def check_document_limit(pool, user_id: UUID) -> None:
     """Raise HTTP 402 if document count >= plan's document_limit."""
+    if _MOCK_BILLING:
+        return
     plan = await get_plan_for_user(pool, user_id)
     limit = plan["document_limit"]
     try:
@@ -171,6 +239,8 @@ async def check_document_limit(pool, user_id: UUID) -> None:
 
 async def check_project_limit(pool, user_id: UUID) -> None:
     """Raise HTTP 402 if project count >= plan's project_limit."""
+    if _MOCK_BILLING:
+        return
     plan = await get_plan_for_user(pool, user_id)
     limit = plan["project_limit"]
     try:
@@ -198,6 +268,8 @@ async def check_api_key_limit(pool, user_id: UUID) -> None:
     """Raise HTTP 402 if API key count >= max_api_keys.
     If max_api_keys=0, always raise (API access not available on this plan).
     """
+    if _MOCK_BILLING:
+        return
     plan = await get_plan_for_user(pool, user_id)
     max_keys = plan["max_api_keys"]
     plan_id = plan.get("id", "free")
@@ -230,6 +302,8 @@ async def check_api_key_limit(pool, user_id: UUID) -> None:
 
 async def check_file_size_limit(pool, user_id: UUID, file_size_bytes: int) -> None:
     """Raise HTTP 402 if file_size_bytes exceeds plan's max_file_size_mb."""
+    if _MOCK_BILLING:
+        return
     plan = await get_plan_for_user(pool, user_id)
     max_mb = plan["max_file_size_mb"]
     max_bytes = max_mb * 1024 * 1024
@@ -247,6 +321,8 @@ async def check_file_size_limit(pool, user_id: UUID, file_size_bytes: int) -> No
 
 async def check_scrape_limit(pool, user_id: UUID, page_count: int) -> None:
     """Raise HTTP 402 if URL scraping is not allowed or page_count exceeds max_scrape_pages."""
+    if _MOCK_BILLING:
+        return
     plan = await get_plan_for_user(pool, user_id)
     plan_id = plan.get("id", "free")
     plan_name = plan.get("name", "Free")
@@ -273,6 +349,7 @@ _FEATURE_LABELS: dict[str, str] = {
     "remove_branding": "Remove branding",
     "custom_css": "Custom CSS",
     "url_scraping": "URL scraping",
+    "agentic": "Agentic bot",
 }
 
 
@@ -281,6 +358,8 @@ async def check_feature_access(pool, user_id: UUID, feature: str) -> None:
     feature: 'streaming' | 'handoff' | 'export' | 'remove_branding' | 'custom_css' | 'url_scraping'
     Raises HTTP 402 if feature not allowed on current plan.
     """
+    if _MOCK_BILLING:
+        return
     plan = await get_plan_for_user(pool, user_id)
     plan_id = plan.get("id", "free")
     plan_name = plan.get("name", "Free")
@@ -292,6 +371,7 @@ async def check_feature_access(pool, user_id: UUID, feature: str) -> None:
         "remove_branding": "allow_remove_branding",
         "custom_css": "allow_custom_css",
         "url_scraping": "allow_url_scraping",
+        "agentic": "allow_agentic",
     }
     col = col_map.get(feature)
     if col is None:
@@ -304,6 +384,29 @@ async def check_feature_access(pool, user_id: UUID, feature: str) -> None:
             plan_id,
             f"{label} is not available on the {plan_name} plan. Upgrade to use this feature.",
         )
+
+
+_ALLOWED_AGENTIC_MODELS: frozenset[str] = frozenset({"gpt-4o", "gpt-4o-mini", "gpt-5"})
+_GPT5_REQUIRED_PLAN = "business"
+
+
+async def check_agentic_model_allowed(pool, user_id: UUID, model: str) -> None:
+    """Raise HTTP 400 for unknown models; HTTP 402 if gpt-5 on a non-Business plan."""
+    if _MOCK_BILLING:
+        return
+    if model not in _ALLOWED_AGENTIC_MODELS:
+        from fastapi import HTTPException as _HTTPException
+        raise _HTTPException(
+            400,
+            detail=f"Model must be one of: {', '.join(sorted(_ALLOWED_AGENTIC_MODELS))}",
+        )
+    if model == "gpt-5":
+        plan = await get_plan_for_user(pool, user_id)
+        if plan.get("name", "Free").lower() != _GPT5_REQUIRED_PLAN:
+            raise _upgrade_error(
+                plan.get("id", "free"),
+                "gpt-5 is only available on the Business plan. Upgrade to use it.",
+            )
 
 
 async def get_rate_limit_for_user(pool, user_id: UUID) -> int:
@@ -330,6 +433,75 @@ async def increment_query_usage(pool, user_id: UUID) -> None:
             )
     except Exception as e:
         logger.warning("increment_query_usage: failed for %s: %s", user_id, e)
+
+
+async def check_agentic_allowed(pool, user_id: UUID) -> None:
+    """Raise HTTP 402 if the user's plan does not include agentic bot creation."""
+    if _MOCK_BILLING:
+        return
+    await check_feature_access(pool, user_id, "agentic")
+
+
+async def check_agentic_call_quota(pool, project_id: UUID) -> None:
+    """Raise HTTP 402 if the project owner has exhausted their monthly agentic call budget.
+    Set MOCK_BILLING=true to bypass this check.
+
+    Counts tool_executions created this calendar month across ALL of the owner's
+    agentic projects (the limit is per subscription, not per project).
+    """
+    if _MOCK_BILLING:
+        return
+    month_start = datetime.now(timezone.utc).replace(
+        day=1, hour=0, minute=0, second=0, microsecond=0
+    )
+    try:
+        async with pool.acquire() as conn:
+            owner_row = await conn.fetchrow(
+                "SELECT user_id FROM projects WHERE id = $1", project_id
+            )
+        if not owner_row:
+            return  # project not found — let other guards handle it
+        user_id: UUID = owner_row["user_id"]
+    except Exception as exc:
+        logger.warning("check_agentic_call_quota: DB error looking up project %s: %s", project_id, exc)
+        return  # non-fatal
+
+    plan = await get_plan_for_user(pool, user_id)
+    limit = int(plan.get("max_agentic_calls_per_month") or 0)
+    if limit <= 0:
+        # Plan doesn't include agentic at all — allow_agentic gate handles this separately
+        return
+
+    try:
+        async with pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """SELECT count(*) AS n
+                   FROM tool_executions te
+                   JOIN projects p ON p.id = te.project_id
+                   WHERE p.user_id = $1
+                     AND te.created_at >= $2""",
+                user_id, month_start,
+            )
+        used = int(row["n"]) if row else 0
+    except Exception as exc:
+        logger.warning("check_agentic_call_quota: DB error counting executions for %s: %s", user_id, exc)
+        return  # non-fatal: let the turn proceed
+
+    if used >= limit:
+        plan_name = plan.get("name", "current")
+        from server.analytics import log_event
+        log_event("agentic_quota_exceeded", {"project_id": str(project_id), "user_id": str(user_id), "used": used, "limit": limit})
+        raise HTTPException(
+            status_code=402,
+            detail={
+                "detail": "Agentic call quota exceeded for this billing period",
+                "used": used,
+                "limit": limit,
+                "upgrade_url": "/pricing",
+                "current_plan": plan.get("id", "free"),
+                "plan_name": plan_name,
+            },
+        )
 
 
 async def increment_document_usage(pool, user_id: UUID) -> None:

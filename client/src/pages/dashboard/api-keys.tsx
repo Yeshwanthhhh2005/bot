@@ -2,6 +2,9 @@ import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import { Key, Plus, Trash2, Copy, Check, Loader2, AlertCircle, Clock } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
+import { usePlan } from "@/hooks/usePlan";
+import { PlanGate } from "@/components/PlanGate";
+import { parseApiError } from "@/lib/api-error";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { validate, apiKeySchema } from "@/lib/validation";
@@ -15,6 +18,11 @@ interface ApiKey {
   last_used: string | null;
 }
 
+interface Project {
+  id: string;
+  name: string;
+}
+
 function timeAgo(iso: string): string {
   const diff = Math.floor((Date.now() - new Date(iso).getTime()) / 1000);
   if (diff < 60) return "just now";
@@ -26,10 +34,13 @@ function timeAgo(iso: string): string {
 
 export default function ApiKeys() {
   const { token } = useAuth();
+  const { usage, isLoading: planLoading } = usePlan();
   const [keys, setKeys] = useState<ApiKey[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [newName, setNewName] = useState("");
+  const [newProjectId, setNewProjectId] = useState<string>("");  // "" = account-wide
+  const [projects, setProjects] = useState<Project[]>([]);
   const [creating, setCreating] = useState(false);
   const [createdKey, setCreatedKey] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -51,6 +62,16 @@ export default function ApiKeys() {
 
   useEffect(() => { fetchKeys(); }, [token]);
 
+  // Load projects for the project-binding picker on the create form
+  useEffect(() => {
+    if (!token) return;
+    fetch("/api/projects", { headers })
+      .then((r) => (r.ok ? r.json() : []))
+      .then((data) => setProjects(Array.isArray(data) ? data : []))
+      .catch(() => setProjects([]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token]);
+
   const createKey = async () => {
     const { success, errors } = validate(apiKeySchema, { name: newName });
     if (!success) {
@@ -60,18 +81,21 @@ export default function ApiKeys() {
     setCreating(true);
     setError(null);
     try {
+      const body: { name: string; project_id?: string } = { name: newName.trim() };
+      if (newProjectId) body.project_id = newProjectId;
       const res = await fetch("/api/keys", {
         method: "POST",
         headers,
-        body: JSON.stringify({ name: newName.trim() }),
+        body: JSON.stringify(body),
       });
       if (!res.ok) {
-        const d = await res.json();
-        throw new Error(d.detail || "Failed to create key");
+        const msg = await parseApiError(res);
+        throw new Error(msg);
       }
       const data = await res.json();
       setCreatedKey(data.key);
       setNewName("");
+      setNewProjectId("");
       fetchKeys();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to create key");
@@ -83,10 +107,14 @@ export default function ApiKeys() {
   const revokeKey = async (id: string) => {
     if (!confirm("Revoke this API key? This cannot be undone.")) return;
     try {
-      await fetch(`/api/keys/${id}`, { method: "DELETE", headers });
+      const res = await fetch(`/api/keys/${id}`, { method: "DELETE", headers });
+      if (!res.ok) {
+        const msg = await parseApiError(res);
+        throw new Error(msg);
+      }
       setKeys((prev) => prev.filter((k) => k.id !== id));
-    } catch {
-      setError("Failed to revoke key");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to revoke key");
     }
   };
 
@@ -132,22 +160,39 @@ export default function ApiKeys() {
       )}
 
       {/* Create new key */}
-      <div className="glass-card rounded-2xl border-border p-6 space-y-4">
-        <h2 className="text-lg font-medium">Create New Key</h2>
-        <div className="flex gap-3">
-          <Input
-            placeholder="Key name (e.g. Production)"
-            value={newName}
-            onChange={(e) => setNewName(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && createKey()}
-            className="flex-1"
-          />
-          <Button onClick={createKey} disabled={creating || !newName.trim()} className="gap-1">
-            {creating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
-            Create
-          </Button>
+      <PlanGate feature="api_keys">
+        <div className="glass-card rounded-2xl border-border p-6 space-y-4">
+          <h2 className="text-lg font-medium">Create New Key</h2>
+          <div className="flex flex-col sm:flex-row gap-3">
+            <Input
+              placeholder="Key name (e.g. Production)"
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && createKey()}
+              maxLength={50}
+              className="flex-1"
+            />
+            <select
+              value={newProjectId}
+              onChange={(e) => setNewProjectId(e.target.value)}
+              className="border border-border rounded-md bg-background px-3 py-2 text-sm sm:w-56"
+              title="Limit this key to one project (optional)"
+            >
+              <option value="">All projects (account-wide)</option>
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>{p.name}</option>
+              ))}
+            </select>
+            <Button onClick={createKey} disabled={creating || !newName.trim()} className="gap-1">
+              {creating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+              Create
+            </Button>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Tip: bind a key to a single project to limit blast radius if it leaks.
+          </p>
         </div>
-      </div>
+      </PlanGate>
 
       {/* Key list */}
       <div className="glass-card rounded-2xl border-border p-6 space-y-4">
@@ -157,7 +202,11 @@ export default function ApiKeys() {
             <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
           </div>
         ) : keys.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No API keys yet.</p>
+          <p className="text-sm text-muted-foreground">
+            {!planLoading && usage?.api_keys?.limit === 0
+              ? "API keys are not available on your current plan. Upgrade to create API keys."
+              : "No API keys yet."}
+          </p>
         ) : (
           <div className="space-y-3">
             {keys.map((k) => (
@@ -169,6 +218,11 @@ export default function ApiKeys() {
                   <div className="min-w-0">
                     <p className="text-sm font-medium truncate">{k.name}</p>
                     <p className="text-xs text-muted-foreground font-mono">{k.key_prefix}••••••••</p>
+                    <p className="text-[11px] text-muted-foreground/80 mt-0.5">
+                      {k.project_id
+                        ? `Scope: ${projects.find((p) => p.id === k.project_id)?.name ?? "single project"}`
+                        : "Scope: account-wide"}
+                    </p>
                   </div>
                 </div>
                 <div className="flex items-center gap-4 flex-shrink-0">

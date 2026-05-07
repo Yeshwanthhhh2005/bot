@@ -7,6 +7,8 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/useAuth";
+import { PlanGate } from "@/components/PlanGate";
+import { parseApiError } from "@/lib/api-error";
 
 const API = "/api/handoff-requests";
 
@@ -71,7 +73,7 @@ export default function Handoffs() {
   const actionMutation = useMutation({
     mutationFn: async ({ id, action }: { id: string; action: "resolve" | "dismiss" }) => {
       const res = await fetch(`${API}/${id}/${action}`, { method: "POST", headers });
-      if (!res.ok) throw new Error(res.statusText);
+      if (!res.ok) throw new Error(await parseApiError(res));
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: [API] }),
   });
@@ -85,6 +87,8 @@ export default function Handoffs() {
           Users who requested human support after a low-confidence AI response.
         </p>
       </div>
+
+      <PlanGate feature="handoff">
 
       {/* Filter tabs */}
       <div className="flex gap-2">
@@ -208,6 +212,7 @@ export default function Handoffs() {
           </motion.div>
         ))}
       </AnimatePresence>
+      </PlanGate>
     </motion.div>
   );
 }

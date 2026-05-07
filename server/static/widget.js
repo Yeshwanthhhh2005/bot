@@ -84,7 +84,10 @@
   };
 
   // ── State ────────────────────────────────────────────────────────────────────
-  var sessionId = null;
+  var sessionId = (function () {
+    try { return localStorage.getItem("botgpt_session_" + projectId) || null; } catch (_) { return null; }
+  }());
+  var userIdentity = null; // set via BotGPT.identify()
   var messages = [];
   var open = false;
   var btn = null;
@@ -609,10 +612,13 @@
     if (userParts) userParts.tsEl.textContent = formatTime(Date.now());
 
     var typingParts = appendMessage("bot", null, true);
+    var toolStatusEl = null;
+    var pendingTurnId = null;
     if (inputEl) inputEl.disabled = true;
 
     var body = { question: question, project_id: projectId };
     if (sessionId) body.session_id = sessionId;
+    if (userIdentity) body.user_identity = userIdentity;
 
     var useStream = config.allow_streaming &&
       typeof window.ReadableStream !== "undefined" && typeof window.TextDecoder !== "undefined";
@@ -621,7 +627,18 @@
       fetch(apiBase + "/api/widget/query/stream", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
       })
-        .then(function (res) { if (!res.ok || !res.body) throw new Error("unavailable"); return res; })
+        .then(function (res) {
+          if (res.status === 429) {
+            return res.json().then(function (d) {
+              var secs = (d && d.retry_after_seconds) ? d.retry_after_seconds : 60;
+              return Promise.reject({ rateLimited: true, seconds: secs });
+            }, function () {
+              return Promise.reject({ rateLimited: true, seconds: 60 });
+            });
+          }
+          if (!res.ok || !res.body) throw new Error("unavailable");
+          return res;
+        })
         .then(function (res) {
           var reader = res.body.getReader();
           var decoder = new TextDecoder();
@@ -680,15 +697,66 @@
                 try {
                   var evt = JSON.parse(line.slice(6));
                   if (evt.type === "token") {
+                    // First real token — clear any tool-status line that was showing
+                    if (toolStatusEl) { toolStatusEl.remove(); toolStatusEl = null; }
                     pendingTokens += evt.content;
                     if (!rafPending) { rafPending = true; requestAnimationFrame(flushTokens); }
+                  } else if (evt.type === "tool_call") {
+                    // Show a small status line inside the bot bubble while the tool runs
+                    if (!botParts) { botParts = typingParts || appendMessage("bot", "", false); }
+                    if (botParts) {
+                      if (!toolStatusEl) {
+                        toolStatusEl = document.createElement("div");
+                        toolStatusEl.className = "botgpt-tool-status";
+                        botParts.bubble.appendChild(toolStatusEl);
+                      }
+                      var toolLabel = (evt.name || "tool").replace(/_/g, " ");
+                      toolStatusEl.textContent = "⚙ Calling " + toolLabel + "…";
+                      if (messagesEl) messagesEl.scrollTop = messagesEl.scrollHeight;
+                    }
+                  } else if (evt.type === "tool_result") {
+                    if (toolStatusEl) {
+                      var ok = evt.status === "ok";
+                      toolStatusEl.textContent = (ok ? "✓ " : "✗ ") + (evt.name || "tool").replace(/_/g, " ") + " (" + evt.latency_ms + "ms)";
+                      toolStatusEl.style.color = ok ? "var(--botgpt-success, #16a34a)" : "var(--botgpt-error, #dc2626)";
+                    }
+                  } else if (evt.type === "confirm_required") {
+                    // Render a confirmation card — user must approve/deny before the agent continues
+                    if (!botParts) { botParts = typingParts || appendMessage("bot", "", false); }
+                    if (botParts) {
+                      if (toolStatusEl) { toolStatusEl.remove(); toolStatusEl = null; }
+                      var actionLabel = (evt.name || "action").replace(/_/g, " ");
+                      var card = document.createElement("div");
+                      card.className = "botgpt-confirm-card";
+                      card.innerHTML = '<p class="botgpt-confirm-title">Confirm: ' + actionLabel + '</p>' +
+                        '<p class="botgpt-confirm-args">' + JSON.stringify(evt.arguments || {}) + '</p>' +
+                        '<div class="botgpt-confirm-buttons">' +
+                        '<button class="botgpt-confirm-approve">Approve</button>' +
+                        '<button class="botgpt-confirm-deny">Deny</button>' +
+                        '</div>';
+                      botParts.bubble.appendChild(card);
+                      var ptid = evt.pending_turn_id;
+                      card.querySelector(".botgpt-confirm-approve").addEventListener("click", function () {
+                        card.remove();
+                        sendMessage(null, { pending_turn_id: ptid, approved: true });
+                      });
+                      card.querySelector(".botgpt-confirm-deny").addEventListener("click", function () {
+                        card.remove();
+                        sendMessage(null, { pending_turn_id: ptid, approved: false });
+                      });
+                      if (messagesEl) messagesEl.scrollTop = messagesEl.scrollHeight;
+                    }
+                  } else if (evt.type === "pending") {
+                    pendingTurnId = evt.pending_turn_id || null;
                   } else if (evt.type === "session_id") {
                     sessionId = evt.content;
+                    try { localStorage.setItem("botgpt_session_" + projectId, sessionId); } catch (_) {}
                   } else if (evt.type === "message_id") {
                     lastMessageId = evt.content;
                   } else if (evt.type === "done") {
-                    if (evt.session_id) sessionId = evt.session_id;
+                    if (evt.session_id) { sessionId = evt.session_id; try { localStorage.setItem("botgpt_session_" + projectId, sessionId); } catch (_) {} }
                     if (evt.low_confidence) lowConfidence = true;
+                    if (toolStatusEl) { toolStatusEl.remove(); toolStatusEl = null; }
                   } else if (evt.type === "error") {
                     if (!botParts) { botParts = typingParts || appendMessage("bot", "", false); }
                     if (botParts) { botParts.bubble.classList.remove("streaming"); botParts.bubble.classList.add("error-msg"); botParts.bubble.innerHTML = ""; botParts.bubble.textContent = evt.content || "Something went wrong."; }
@@ -711,7 +779,16 @@
             }
           });
         })
-        .catch(function () { _sendNonStreaming(body, typingParts); });
+        .catch(function (err) {
+          if (err && err.rateLimited) {
+            removeTypingIndicator();
+            if (inputEl) inputEl.disabled = false;
+            appendMessage("bot", "You’ve sent a lot of messages — please wait " + err.seconds + " seconds.", false);
+            if (messagesEl) messagesEl.scrollTop = messagesEl.scrollHeight;
+            return;
+          }
+          _sendNonStreaming(body, typingParts);
+        });
     } else {
       _sendNonStreaming(body, typingParts);
     }
@@ -732,7 +809,7 @@
       .then(function (data) {
         removeTypingIndicator();
         var answer = (data && data.answer) ? data.answer : "Sorry, I couldn't get an answer.";
-        if (data && data.session_id) sessionId = data.session_id;
+        if (data && data.session_id) { sessionId = data.session_id; try { localStorage.setItem("botgpt_session_" + projectId, sessionId); } catch (_) {} }
         messages.push({ role: "bot", content: answer });
         var botParts = appendMessage("bot", answer, false);
         if (botParts) {
@@ -1025,4 +1102,22 @@
 
   if (document.readyState === "loading") { document.addEventListener("DOMContentLoaded", init); }
   else { init(); }
+
+  // ── Public API ───────────────────────────────────────────────────────────────
+  // Host sites call BotGPT.identify({email, external_id, signed_jwt}) to pass
+  // an authenticated customer identity into the bot session.
+  window.BotGPT = {
+    identify: function (identity) {
+      if (identity && typeof identity === "object") {
+        userIdentity = identity;
+        // Clear session so next message creates a fresh session linked to this customer
+        if (sessionId) {
+          sessionId = null;
+          try { localStorage.removeItem("botgpt_session_" + projectId); } catch (_) {}
+        }
+      }
+    },
+    open: function () { if (!open) toggle(); },
+    close: function () { if (open) toggle(); },
+  };
 })();

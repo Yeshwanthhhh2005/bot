@@ -249,7 +249,12 @@ function ColorRow({
         <input
           type="text"
           value={value}
-          onChange={(e) => onChange(e.target.value)}
+          onChange={(e) => {
+            const v = e.target.value;
+            if (v === "" || /^#?[0-9A-Fa-f]{0,6}$/.test(v.replace(/^#/, ""))) {
+              onChange(v.startsWith("#") || v === "" ? v : `#${v}`);
+            }
+          }}
           placeholder={placeholder}
           className="flex-1 bg-background border border-input rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-1 focus:ring-primary/50"
         />
@@ -321,14 +326,26 @@ export default function Customization() {
   const handleIconUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      toast({ title: "Image too large", description: "Please use an image under 5MB.", variant: "destructive" });
+      return;
+    }
     const img = new Image();
     const objectUrl = URL.createObjectURL(file);
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      toast({ title: "Invalid image", description: "Could not load that image file.", variant: "destructive" });
+    };
     img.onload = () => {
       const canvas = document.createElement("canvas");
       canvas.width = 64;
       canvas.height = 64;
       const ctx = canvas.getContext("2d");
-      if (!ctx) return;
+      if (!ctx) {
+        URL.revokeObjectURL(objectUrl);
+        toast({ title: "Error", description: "Failed to process the image.", variant: "destructive" });
+        return;
+      }
       ctx.drawImage(img, 0, 0, 64, 64);
       const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
       setAppearance((a) => ({ ...a, avatar_url: dataUrl, icon_style: "custom" }));
@@ -557,10 +574,6 @@ export default function Customization() {
                         ...a,
                         chat_theme: theme.id,
                         theme_color: theme.id === "default" ? a.theme_color : theme.header,
-                        user_msg_color: "",
-                        bot_msg_color: "",
-                        bg_color: "",
-                        text_color: "",
                       }))}
                       className={`relative flex flex-col rounded-xl overflow-hidden border transition-all duration-150 ${
                         isSelected ? "border-primary ring-2 ring-primary/30" : "border-border hover:border-primary/50"
@@ -584,7 +597,7 @@ export default function Customization() {
                 })}
               </div>
               <p className="text-xs text-muted-foreground mt-4 px-1">
-                <span className="font-medium text-foreground/80">Note:</span> Selecting a theme resets all custom colors below. Choose a theme first, then fine-tune the individual colors if needed.
+                <span className="font-medium text-foreground/80">Tip:</span> Custom color overrides (below) are layered on top of the theme. Clear them to use the theme's defaults.
               </p>
             </div>
           </div>

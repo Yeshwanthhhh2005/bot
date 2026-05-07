@@ -15,6 +15,8 @@ from pydantic import BaseModel
 
 from server.auth import TokenData, get_current_user
 from server.database import get_pool
+from server.permissions import check_project_permission
+from server.usage import check_feature_access
 
 router = APIRouter(prefix="/api/projects", tags=["leads"])
 
@@ -51,14 +53,9 @@ async def list_leads(
     except RuntimeError:
         raise HTTPException(503, detail="Database not available")
 
-    async with pool.acquire() as conn:
-        row = await conn.fetchrow(
-            "SELECT id FROM projects WHERE id = $1 AND user_id = $2",
-            project_id, current_user.user_id,
-        )
-        if not row:
-            raise HTTPException(404, detail="Project not found")
+    await check_project_permission(pool, current_user.user_id, project_id, "view_analytics")
 
+    async with pool.acquire() as conn:
         if search.strip():
             s = f"%{search.strip()}%"
             rows = await conn.fetch(
@@ -127,14 +124,11 @@ async def export_leads(
     except RuntimeError:
         raise HTTPException(503, detail="Database not available")
 
-    async with pool.acquire() as conn:
-        row = await conn.fetchrow(
-            "SELECT id FROM projects WHERE id = $1 AND user_id = $2",
-            project_id, current_user.user_id,
-        )
-        if not row:
-            raise HTTPException(404, detail="Project not found")
+    await check_project_permission(pool, current_user.user_id, project_id, "export")
+    # Plan gate (mirrors the frontend's canUse("export") check, but enforced on the server too)
+    await check_feature_access(pool, current_user.user_id, "export")
 
+    async with pool.acquire() as conn:
         rows = await conn.fetch(
             """SELECT name, email, phone, company, intent, created_at
                FROM leads WHERE project_id = $1 ORDER BY created_at DESC""",

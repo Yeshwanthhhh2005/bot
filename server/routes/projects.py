@@ -8,6 +8,7 @@ from typing import Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from server.auth import TokenData, get_current_user
@@ -15,7 +16,7 @@ from server.cache import query_cache, widget_config_cache
 from server.css_sanitizer import sanitize_css as _sanitize_custom_css
 from server.database import get_pool
 from server.permissions import check_project_permission
-from server.usage import check_project_limit
+from server.usage import check_agentic_allowed, check_project_limit
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
 
@@ -23,6 +24,10 @@ router = APIRouter(prefix="/api/projects", tags=["projects"])
 class ProjectOut(BaseModel):
     id: UUID
     name: str
+    bot_type: str = "rag_faq"
+    agentic_model: str = "gpt-4o"
+    per_customer_hourly_limit: int = 30
+    strict_rules: bool = True
 
 
 class WidgetConfigOut(BaseModel):
@@ -92,21 +97,28 @@ async def list_projects(
         raise HTTPException(503, detail="Database not available")
     async with pool.acquire() as conn:
         rows = await conn.fetch(
-            """SELECT id, name FROM (
-                   SELECT id, name, created_at FROM projects WHERE user_id = $1
+            """SELECT id, name, bot_type, agentic_model, per_customer_hourly_limit, strict_rules FROM (
+                   SELECT id, name, bot_type, agentic_model, per_customer_hourly_limit, strict_rules, created_at FROM projects WHERE user_id = $1
                    UNION
-                   SELECT p.id, p.name, p.created_at FROM projects p
+                   SELECT p.id, p.name, p.bot_type, p.agentic_model, p.per_customer_hourly_limit, p.strict_rules, p.created_at FROM projects p
                    JOIN team_members tm ON tm.project_id = p.id
                    WHERE tm.user_id = $1 AND tm.status = 'active'
                ) sub
                ORDER BY created_at ASC""",
             current_user.user_id,
         )
-    return [ProjectOut(id=r["id"], name=r["name"]) for r in rows]
+    return [
+        ProjectOut(id=r["id"], name=r["name"], bot_type=r["bot_type"],
+                   agentic_model=r["agentic_model"] or "gpt-4o",
+                   per_customer_hourly_limit=int(r["per_customer_hourly_limit"] or 30),
+                   strict_rules=bool(r["strict_rules"] if r["strict_rules"] is not None else True))
+        for r in rows
+    ]
 
 
 class CreateProjectIn(BaseModel):
     name: str = Field(default="New Project", max_length=100)
+    bot_type: str = Field(default="rag_faq", pattern="^(rag_faq|agentic)$")
 
 
 @router.post("", response_model=ProjectOut)
@@ -120,12 +132,21 @@ async def create_project(
     except RuntimeError:
         raise HTTPException(503, detail="Database not available")
     await check_project_limit(pool, current_user.user_id)
+    if body.bot_type == "agentic":
+        await check_agentic_allowed(pool, current_user.user_id)
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
-            "INSERT INTO projects (name, user_id) VALUES ($1, $2) RETURNING id, name",
-            body.name, current_user.user_id,
+            "INSERT INTO projects (name, user_id, bot_type) VALUES ($1, $2, $3) RETURNING id, name, bot_type, agentic_model",
+            body.name, current_user.user_id, body.bot_type,
         )
-    return ProjectOut(id=row["id"], name=row["name"])
+    if body.bot_type == "agentic":
+        from server.analytics import log_event
+        log_event("agentic_project_created", {
+            "project_id": str(row["id"]),
+            "user_id": str(current_user.user_id),
+        })
+    return ProjectOut(id=row["id"], name=row["name"], bot_type=row["bot_type"],
+                      agentic_model=row["agentic_model"] or "gpt-4o")
 
 
 class UpdateProjectIn(BaseModel):
@@ -154,11 +175,133 @@ async def update_project(
     return ProjectOut(id=row["id"], name=row["name"])
 
 
-@router.delete("/{project_id}", status_code=204)
+class ToggleBotTypeIn(BaseModel):
+    bot_type: str = Field(..., pattern="^(rag_faq|agentic)$")
+
+
+@router.patch("/{project_id}/bot-type", response_model=ProjectOut)
+async def toggle_bot_type(
+    project_id: UUID,
+    body: ToggleBotTypeIn,
+    current_user: TokenData = Depends(get_current_user),
+) -> ProjectOut:
+    """Switch a project between rag_faq and agentic mode."""
+    try:
+        pool = await get_pool()
+    except RuntimeError:
+        raise HTTPException(503, detail="Database not available")
+    await check_project_permission(pool, current_user.user_id, project_id, "manage_config")
+    if body.bot_type == "agentic":
+        from server.usage import check_agentic_allowed
+        await check_agentic_allowed(pool, current_user.user_id)
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "UPDATE projects SET bot_type=$1, updated_at=now() WHERE id=$2 RETURNING id, name, bot_type",
+            body.bot_type, project_id,
+        )
+    if not row:
+        raise HTTPException(404, detail="Project not found")
+    return ProjectOut(id=row["id"], name=row["name"], bot_type=row["bot_type"])
+
+
+class AgenticModelIn(BaseModel):
+    agentic_model: str = Field(..., pattern="^(gpt-4o|gpt-4o-mini|gpt-5)$")
+
+
+@router.patch("/{project_id}/agentic-model", response_model=ProjectOut)
+async def patch_agentic_model(
+    project_id: UUID,
+    body: AgenticModelIn,
+    current_user: TokenData = Depends(get_current_user),
+) -> ProjectOut:
+    """Set the OpenAI model used by the agentic loop for this project."""
+    try:
+        pool = await get_pool()
+    except RuntimeError:
+        raise HTTPException(503, detail="Database not available")
+    await check_project_permission(pool, current_user.user_id, project_id, "manage_config")
+    from server.usage import check_agentic_model_allowed
+    await check_agentic_model_allowed(pool, current_user.user_id, body.agentic_model)
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "UPDATE projects SET agentic_model=$1, updated_at=now() WHERE id=$2 "
+            "RETURNING id, name, bot_type, agentic_model",
+            body.agentic_model, project_id,
+        )
+    if not row:
+        raise HTTPException(404, detail="Project not found")
+    return ProjectOut(id=row["id"], name=row["name"], bot_type=row["bot_type"],
+                      agentic_model=row["agentic_model"])
+
+
+class CustomerRateLimitIn(BaseModel):
+    per_customer_hourly_limit: int = Field(..., ge=1, le=10000)
+
+
+@router.patch("/{project_id}/customer-rate-limit", response_model=ProjectOut)
+async def patch_customer_rate_limit(
+    project_id: UUID,
+    body: CustomerRateLimitIn,
+    current_user: TokenData = Depends(get_current_user),
+) -> ProjectOut:
+    """Set the per-customer hourly agentic turn limit for this project."""
+    try:
+        pool = await get_pool()
+    except RuntimeError:
+        raise HTTPException(503, detail="Database not available")
+    await check_project_permission(pool, current_user.user_id, project_id, "manage_config")
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "UPDATE projects SET per_customer_hourly_limit=$1, updated_at=now() WHERE id=$2 "
+            "RETURNING id, name, bot_type, agentic_model, per_customer_hourly_limit",
+            body.per_customer_hourly_limit, project_id,
+        )
+    if not row:
+        raise HTTPException(404, detail="Project not found")
+    return ProjectOut(
+        id=row["id"], name=row["name"], bot_type=row["bot_type"],
+        agentic_model=row["agentic_model"] or "gpt-4o",
+        per_customer_hourly_limit=int(row["per_customer_hourly_limit"] or 30),
+    )
+
+
+class StrictRulesIn(BaseModel):
+    strict_rules: bool
+
+
+@router.patch("/{project_id}/strict-rules", response_model=ProjectOut)
+async def patch_strict_rules(
+    project_id: UUID,
+    body: StrictRulesIn,
+    current_user: TokenData = Depends(get_current_user),
+) -> ProjectOut:
+    """Enable or disable the strict safety rules injection for the agentic loop."""
+    try:
+        pool = await get_pool()
+    except RuntimeError:
+        raise HTTPException(503, detail="Database not available")
+    await check_project_permission(pool, current_user.user_id, project_id, "manage_config")
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "UPDATE projects SET strict_rules=$1, updated_at=now() WHERE id=$2 "
+            "RETURNING id, name, bot_type, agentic_model, per_customer_hourly_limit, strict_rules",
+            body.strict_rules, project_id,
+        )
+    if not row:
+        raise HTTPException(404, detail="Project not found")
+    return ProjectOut(
+        id=row["id"], name=row["name"], bot_type=row["bot_type"],
+        agentic_model=row["agentic_model"] or "gpt-4o",
+        per_customer_hourly_limit=int(row["per_customer_hourly_limit"] or 30),
+        strict_rules=bool(row["strict_rules"] if row["strict_rules"] is not None else True),
+    )
+
+
+@router.delete("/{project_id}", status_code=204, response_class=Response)
 async def delete_project(
     project_id: UUID,
     current_user: TokenData = Depends(get_current_user),
-):
+) -> Response:
     """D1: Delete a project and all its documents/sessions (CASCADE)."""
     try:
         pool = await get_pool()
@@ -177,6 +320,7 @@ async def delete_project(
         )
     if int(result.split()[-1]) == 0:
         raise HTTPException(404, detail="Project not found")
+    return Response(status_code=204)
 
 
 @router.get("/{project_id}/widget-config", response_model=WidgetConfigOut)

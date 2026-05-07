@@ -52,6 +52,15 @@ from server.routes import telegram as telegram_routes
 from server.routes import discord as discord_routes
 from server.routes import email_integration as email_routes
 from server.routes.account import router as account_router
+from server.routes import tools as tools_routes
+from server.routes import secrets as secrets_routes
+from server.routes import tool_executions as tool_executions_routes
+from server.routes import guardrails as guardrails_routes
+from server.routes import action_packs as action_packs_routes
+from server.routes import customers as customers_routes
+from server.routes import evals as evals_routes
+from server.routes import egress_log as egress_log_routes
+from server.routes import webhook_receiver as webhook_receiver_routes
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -101,11 +110,17 @@ async def lifespan(_app: FastAPI):
             uploads_dir = (getattr(s, "uploads_dir", "") or "uploads").strip() or "uploads"
             upload_root = _project_root() / uploads_dir
             logger.info("Uploads directory (check file permissions): %s", upload_root.resolve())
-            from server.sync_worker import start_recovery_loop, start_sync_loop
+            from server.sync_worker import (
+                recover_stuck_on_startup,
+                start_recovery_loop,
+                start_sync_loop,
+            )
             from server.webhooks import start_delivery_worker
             await start_sync_loop(pool)
             await start_recovery_loop(pool)
             await start_delivery_worker(pool)
+            # Re-queue any documents orphaned by a previous restart.
+            await recover_stuck_on_startup(pool)
         else:
             logger.warning(
                 "Database not initialized. Set DATABASE_URL in .env (project root) and restart."
@@ -458,6 +473,16 @@ app.include_router(telegram_routes.router)
 app.include_router(discord_routes.router)
 app.include_router(email_routes.router)
 app.include_router(account_router)
+# Agentic tools + secrets (Phase Agentic)
+app.include_router(tools_routes.router)
+app.include_router(secrets_routes.router)
+app.include_router(tool_executions_routes.router)
+app.include_router(guardrails_routes.router)
+app.include_router(action_packs_routes.router)
+app.include_router(customers_routes.router)
+app.include_router(evals_routes.router)
+app.include_router(egress_log_routes.router)
+app.include_router(webhook_receiver_routes.router)
 
 
 # ----- Phase 5: Widget (embed script + preview page) -----

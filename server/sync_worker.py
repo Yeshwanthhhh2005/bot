@@ -10,7 +10,8 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-_POLL_INTERVAL = 300  # check every 5 minutes
+_POLL_INTERVAL = 300  # auto-sync (URL re-scrape) — every 5 minutes
+_RECOVERY_POLL_INTERVAL = 60  # stuck-doc recovery — every 60s for responsiveness
 _ADVISORY_LOCK_ID = 748329156  # arbitrary unique int for BotGPT sync worker
 _RECOVERY_LOCK_ID = 748329157  # distinct lock for the recovery worker
 
@@ -224,12 +225,12 @@ async def _run_recovery(pool) -> None:
 
 async def _recovery_loop(pool) -> None:
     """
-    Background loop: wakes every 5 minutes to recover stuck documents.
+    Background loop: periodically recover documents stuck in processing/embedding.
     Holds a PostgreSQL advisory lock so only one worker runs recovery at a time
     when multiple uvicorn processes are in play.
     """
     while True:
-        await asyncio.sleep(_POLL_INTERVAL)
+        await asyncio.sleep(_RECOVERY_POLL_INTERVAL)
         try:
             async with pool.acquire() as conn:
                 locked = await conn.fetchval(
@@ -249,6 +250,43 @@ async def _recovery_loop(pool) -> None:
             logger.exception("recovery: unhandled error in recovery loop")
 
 
+async def recover_stuck_on_startup(pool) -> None:
+    """
+    Re-queue ALL documents in non-terminal states immediately on server startup,
+    regardless of age. Background tasks are in-memory only, so a server restart
+    kills any in-flight pipeline and orphans the document. 'uploaded' is the
+    intermediate state used by the recovery worker before it re-creates the task.
+    """
+    from server.routes.documents import _embed_document_task, _process_document_task
+
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            """SELECT id, filename, embedded_chunks, reprocess_count
+               FROM documents
+               WHERE status IN ('uploaded', 'processing', 'embedding')
+               ORDER BY updated_at ASC
+               LIMIT 100"""
+        )
+
+    logger.info("recovery: startup scan found %d orphaned document(s)", len(rows))
+    if not rows:
+        return
+
+    for row in rows:
+        doc_id = row["id"]
+        already_embedded = row["embedded_chunks"] or 0
+        if already_embedded > 0:
+            asyncio.create_task(
+                _embed_document_task(doc_id),
+                name=f"startup_embed_{doc_id}",
+            )
+        else:
+            asyncio.create_task(
+                _process_document_task(doc_id),
+                name=f"startup_process_{doc_id}",
+            )
+
+
 async def start_recovery_loop(pool) -> None:
     """Create the background recovery task. Call once from main.py lifespan."""
     from server.config import get_settings
@@ -256,6 +294,6 @@ async def start_recovery_loop(pool) -> None:
     asyncio.create_task(_recovery_loop(pool), name="recovery_loop")
     logger.info(
         "recovery: worker started (poll every %ds, stuck_timeout=%dm)",
-        _POLL_INTERVAL,
+        _RECOVERY_POLL_INTERVAL,
         timeout_min,
     )

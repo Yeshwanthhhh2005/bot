@@ -40,6 +40,7 @@ class TokenData(BaseModel):
     user_id: UUID
     email: str
     bound_project_id: UUID | None = None  # set only for API-key auth (key scoped to a project)
+    is_api_key: bool = False  # True when authenticated via sk-bg- key, False for Supabase JWT
 
 
 async def _fetch_jwks() -> list:
@@ -165,12 +166,18 @@ async def _verify_api_key(key: str) -> TokenData:
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    # Per-key rate limiting based on user's plan
-    try:
-        plan = await get_plan_for_user(pool, row["user_id"])
-        rpm = plan.get("rate_limit_per_min", 5)
-    except Exception:
-        rpm = 5
+    # Per-key rate limiting based on user's plan.
+    # MOCK_BILLING bypass mirrors server/usage.py — without it, the dashboard's
+    # default free-plan rpm (5) makes any API integration unusable in dev.
+    _mock_billing = os.getenv("MOCK_BILLING", "false").lower() in ("1", "true", "yes")
+    if _mock_billing:
+        rpm = 9999
+    else:
+        try:
+            plan = await get_plan_for_user(pool, row["user_id"])
+            rpm = plan.get("rate_limit_per_min", 5)
+        except Exception:
+            rpm = 5
     allowed, retry_after = await _api_key_limiter.is_allowed(str(row["id"]), rpm)
     if not allowed:
         raise HTTPException(
@@ -179,17 +186,24 @@ async def _verify_api_key(key: str) -> TokenData:
             headers={"Retry-After": str(retry_after)},
         )
 
-    # Update last_used (fire-and-forget)
-    try:
-        async with pool.acquire() as conn:
-            await conn.execute("UPDATE api_keys SET last_used = now() WHERE id = $1", row["id"])
-    except Exception:
-        pass
+    # Update last_used as a tracked background task — non-blocking but visible
+    # in the asyncio task graph (and any failure is logged, not silently swallowed).
+    import asyncio as _asyncio_lu
+
+    async def _bump_last_used(_pool, _key_id) -> None:
+        try:
+            async with _pool.acquire() as _c:
+                await _c.execute("UPDATE api_keys SET last_used = now() WHERE id = $1", _key_id)
+        except Exception:
+            logger.warning("api_key: last_used bump failed for key=%s", _key_id, exc_info=True)
+
+    _asyncio_lu.create_task(_bump_last_used(pool, row["id"]))
 
     return TokenData(
         user_id=row["user_id"],
         email=row["email"] or "",
         bound_project_id=row["project_id"],
+        is_api_key=True,
     )
 
 
@@ -208,3 +222,21 @@ async def get_current_user(
     if token.startswith("sk-bg-"):
         return await _verify_api_key(token)
     return await verify_token(token)
+
+
+async def require_dashboard_session(
+    current_user: TokenData = Depends(get_current_user),
+) -> TokenData:
+    """Like get_current_user, but rejects API-key auth.
+
+    Use on endpoints that manage credentials, billing, or team membership —
+    a leaked sk-bg- key must NOT be able to mint new keys, revoke other keys,
+    cancel subscriptions, or invite team members. Those actions require an
+    interactive dashboard login (Supabase JWT).
+    """
+    if current_user.is_api_key:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This endpoint requires a dashboard login. API keys cannot manage credentials or billing.",
+        )
+    return current_user

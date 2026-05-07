@@ -191,23 +191,20 @@ async def publish_suggestion(
         )
     document_id = doc_row["id"]
 
-    # Save file to uploads directory
+    # Save through the storage abstraction so it works for both local and S3
+    # backends (local-disk write would silently break S3-deployed instances).
     try:
-        from pathlib import Path
-        from server.config import get_settings
-        settings = get_settings()
-        uploads_dir = Path(settings.uploads_dir or "uploads")
-        doc_dir = uploads_dir / str(document_id)
-        doc_dir.mkdir(parents=True, exist_ok=True)
-        (doc_dir / filename).write_text(file_content, encoding="utf-8")
+        from server.storage import get_storage
+        storage_key = f"{document_id}/{filename}"
+        await get_storage().save(storage_key, file_content.encode("utf-8"))
     except Exception:
-        logger.exception("publish_suggestion: failed to write file for doc %s", document_id)
+        logger.exception("publish_suggestion: failed to save file for doc %s", document_id)
         async with pool.acquire() as conn:
             await conn.execute(
-                "UPDATE documents SET status = 'error', error_message = 'File write failed' WHERE id = $1",
+                "UPDATE documents SET status = 'error', error_message = 'File save failed' WHERE id = $1",
                 document_id,
             )
-        raise HTTPException(500, detail="Failed to write document file")
+        raise HTTPException(500, detail="Failed to save document file")
 
     # Mark suggestion as published
     async with pool.acquire() as conn:
@@ -218,15 +215,11 @@ async def publish_suggestion(
             document_id, suggestion_id,
         )
 
-    # Trigger chunking + embedding in background
-    async def _process():
-        try:
-            from server.ingestion import process_document
-            await process_document(pool, document_id)
-        except Exception:
-            logger.exception("publish_suggestion: ingestion failed for doc %s", document_id)
-
-    background_tasks.add_task(_process)
+    # Trigger chunking + embedding through the same path uploaded files use.
+    # _process_document_task acquires its own pool, applies the global
+    # processing semaphore, and recovers automatically on restart.
+    from server.routes.documents import _process_document_task
+    background_tasks.add_task(_process_document_task, document_id)
 
     return {
         "published": True,

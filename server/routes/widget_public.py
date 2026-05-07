@@ -9,23 +9,21 @@ single query — conversational, RAG-based, and fallback paths alike.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
 import time
+from typing import Optional
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from openai import AsyncOpenAI
 from pgvector import Vector
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
-from server.cache import (
-    query_cache,
-    query_cache_key,
-    widget_config_cache,
-)
+from server.cache import widget_config_cache
 from server.css_sanitizer import sanitize_css as _sanitize_custom_css
 from server.config import get_settings
 from server.database import get_pool
@@ -35,14 +33,88 @@ from server.custom_tools import get_tools_for_project, execute_custom_action
 from server.webhooks import fire_webhooks_for_trigger
 from server.middleware.rate_limit import _ip_limiter
 from server.usage import (
+    check_agentic_call_quota,
     check_feature_access,
     check_query_limit,
     get_plan_for_user,
+    get_rag_profile,
     get_rate_limit_for_user,
     increment_query_usage,
+    max_tokens_for,
 )
 
 async_openai = AsyncOpenAI()
+
+# ── Customer identity helpers ──────────────────────────────────────────────────
+
+def _verify_identity_jwt(token: str, secret: str) -> dict | None:
+    """Verify an HS256 JWT signed with the project identity_secret. Returns payload or None."""
+    import base64
+    import hashlib
+    import hmac as _hmac
+    try:
+        parts = token.split(".")
+        if len(parts) != 3:
+            return None
+        header_b64, payload_b64, sig_b64 = parts
+        signing_input = f"{header_b64}.{payload_b64}".encode()
+        expected_sig = _hmac.new(secret.encode(), signing_input, hashlib.sha256).digest()
+        pad = (4 - len(sig_b64) % 4) % 4
+        provided_sig = base64.urlsafe_b64decode(sig_b64 + "=" * pad)
+        if not _hmac.compare_digest(expected_sig, provided_sig):
+            return None
+        pad = (4 - len(payload_b64) % 4) % 4
+        return json.loads(base64.urlsafe_b64decode(payload_b64 + "=" * pad))
+    except Exception:
+        return None
+
+
+async def _resolve_customer(pool, project_id: UUID, identity: "UserIdentity") -> UUID | None:
+    """Upsert a customer from widget identity. Returns customer UUID or None."""
+    email = ((identity.email or "").strip().lower()) or None
+    external_id = (identity.external_id or "").strip() or None
+    name = (identity.name or "").strip() or None
+
+    if not email and not external_id:
+        return None
+
+    try:
+        async with pool.acquire() as conn:
+            # Look up existing customer by email, then external_id
+            row = None
+            if email:
+                row = await conn.fetchrow(
+                    "SELECT id FROM customers WHERE project_id=$1 AND email=$2",
+                    project_id, email,
+                )
+            if not row and external_id:
+                row = await conn.fetchrow(
+                    "SELECT id FROM customers WHERE project_id=$1 AND external_id=$2",
+                    project_id, external_id,
+                )
+
+            if row:
+                customer_id = row["id"]
+                await conn.execute(
+                    """UPDATE customers SET last_seen_at=now(),
+                       email=COALESCE($2, email),
+                       external_id=COALESCE($3, external_id),
+                       name=COALESCE($4, name)
+                       WHERE id=$1""",
+                    customer_id, email, external_id, name,
+                )
+            else:
+                new_row = await conn.fetchrow(
+                    """INSERT INTO customers (project_id, external_id, email, name)
+                       VALUES ($1, $2, $3, $4) RETURNING id""",
+                    project_id, external_id, email, name,
+                )
+                customer_id = new_row["id"]
+        return customer_id
+    except Exception as exc:
+        logger.warning("_resolve_customer: failed project=%s: %s", project_id, exc)
+        return None
+
 
 # ── Embed activation: in-memory set of project IDs confirmed active externally ─
 _activated_projects: set[str] = set()
@@ -107,47 +179,49 @@ _LANG_NAMES: dict[str, str] = {
 # ── Personality → tone instruction ────────────────────────────────────────────
 _PERSONALITY_TONES: dict[str, str] = {
     "friendly": (
-        "TONE — FRIENDLY: Be warm, approachable, and conversational in every response. "
-        "Use casual language and natural contractions (I'm, you're, let's). "
-        "Show genuine enthusiasm and interest. Occasionally ask a follow-up question to keep the conversation going. "
-        "Never sound robotic or overly formal."
+        "Tone: warm and conversational. Talk like a helpful colleague — natural contractions, "
+        "easy phrasing, genuine interest. A light follow-up question now and then keeps things flowing, "
+        "but don't force it. Vary your openings; never start with 'Great question!' or 'Certainly!'."
     ),
     "formal": (
-        "TONE — FORMAL: Maintain a professional, precise, and structured tone throughout. "
-        "Avoid contractions and casual phrases. Use complete sentences. "
-        "Organize information logically. Never use slang or colloquialisms."
+        "Tone: professional and precise. Use complete sentences and structured phrasing. "
+        "Skip slang and casual contractions, but stay clear and readable — not stiff. "
+        "Lead with the substance, not pleasantries."
     ),
     "concise": (
-        "TONE — CONCISE: Be extremely direct and brief. Answer the question immediately without preamble. "
-        "Never start with 'Great question!', 'Certainly!', 'Of course!', or similar filler phrases. "
-        "Cut every word that doesn't add meaning. One clear sentence is better than three vague ones."
+        "Tone: direct and brief. Answer immediately, no preamble. Skip filler like 'Sure!' or "
+        "'Of course!'. Every sentence should earn its place — one clear sentence beats three vague ones."
     ),
     "supportive": (
-        "TONE — SUPPORTIVE: Be empathetic, patient, and encouraging in every response. "
-        "Acknowledge the user's situation or feelings before answering. "
-        "Use affirming phrases like 'That makes sense', 'I understand', or 'Happy to help with that'. "
-        "Make the user feel heard and supported."
+        "Tone: warm and reassuring. Acknowledge what the user's working on before diving in. "
+        "Phrases like 'that makes sense' or 'happy to walk you through it' fit well, but don't overdo them. "
+        "Make the user feel heard, then give them a clear answer."
     ),
     "neutral": (
-        "TONE — NEUTRAL: Be objective, balanced, and factual. "
-        "Present information clearly without emotional language or bias. "
-        "Avoid enthusiasm markers and subjective adjectives. Stick to the facts."
+        "Tone: balanced and factual. Clear, even-keeled phrasing without enthusiasm markers or hedging. "
+        "Lead with the facts and let them speak."
     ),
 }
 
 def _get_temperature(cfg: dict) -> float:
     """Derive OpenAI temperature from behavior config.
-    Strict mode → low (0.1). Formal → low (0.2). Friendly/supportive + emojis → higher (0.6).
+
+    Factual fidelity comes from authoritative RAG context, not from low temperature,
+    so we can run hot enough for natural-sounding language. Strict mode is the one
+    case where deterministic output matters (the user has explicitly opted into
+    "no extrapolation").
     """
     if cfg.get("strict_mode"):
-        return 0.1
-    base = {"friendly": 0.5, "formal": 0.2, "concise": 0.3, "supportive": 0.5, "neutral": 0.3}.get(
-        cfg.get("personality", "friendly"), 0.3
+        return 0.0
+    base = {"friendly": 0.6, "formal": 0.3, "concise": 0.3, "supportive": 0.6, "neutral": 0.4}.get(
+        cfg.get("personality", "friendly"), 0.5
     )
-    return round(min(base + (0.1 if cfg.get("use_emojis") else 0.0), 0.8), 1)
+    return round(min(base + (0.1 if cfg.get("use_emojis") else 0.0), 0.7), 2)
 
 # ── Response length → max_tokens ──────────────────────────────────────────────
-_LENGTH_TOKENS: dict[str, int] = {"short": 300, "medium": 800, "detailed": 2048}
+# Bumped so exhaustive "list all" queries can return comprehensive answers without
+# being chopped mid-list. gpt-4o-mini supports 16K output tokens so these are safe.
+_LENGTH_TOKENS: dict[str, int] = {"short": 500, "medium": 1500, "detailed": 4096}
 
 # ── Welcome message translation ───────────────────────────────────────────────
 # In-memory cache: (welcome_message, language_code) → translated string
@@ -211,6 +285,8 @@ class WidgetConfigPublic(BaseModel):
     show_powered_by: bool = True
     themes_available: str = "limited"
     custom_css: str = ""
+    language: str = "en"
+    starter_questions: list[str] = Field(default_factory=list)
 
 
 @router.get("/api/widget/config", response_model=WidgetConfigPublic)
@@ -322,6 +398,8 @@ async def get_widget_config_public(
         show_powered_by=show_powered_by,
         themes_available=themes_available,
         custom_css=_sanitize_custom_css(cfg.get("custom_css", "")) if allow_custom_css else "",
+        language=cc.get("language", "en") or "en",
+        starter_questions=cc.get("starter_questions", []) or [],
     )
     widget_config_cache.set(cache_key, result)
     return result
@@ -377,6 +455,30 @@ def _is_conversational(question: str) -> bool:
     return False
 
 
+def _extract_identifier_fts_query(question: str) -> str | None:
+    """
+    Extract identifier tokens from the question and return them in zero-padded
+    hyphenated form for FTS fallback matching.
+
+    Postgres tokenizes 'NPT-019' as ('npt', '-019') — with the leading hyphen.
+    A raw query for 'NPT 19' becomes 'npt' & '19', which never matches '-019'.
+
+    By extracting just the identifier portion and rewriting it to 'NPT-019',
+    the FTS query becomes 'npt' & '-019', which does match.
+
+    Returning only the identifiers (not the full question) avoids AND-requiring
+    non-stop-words like 'tell', 'about', 'explain' that won't be in the chunk.
+
+    Returns None when no identifiers are found (caller skips the fallback).
+    """
+    import re
+
+    matches = re.findall(r'\b([A-Za-z]{2,10})[\s\-]?(\d{1,3})\b', question, re.IGNORECASE)
+    if not matches:
+        return None
+    return " ".join(f"{prefix}-{digits.zfill(3)}" for prefix, digits in matches)
+
+
 async def _retrieve_chunks_hybrid(
     pool,
     project_id,
@@ -412,19 +514,24 @@ async def _retrieve_chunks_hybrid(
         logger.exception("_retrieve_chunks_hybrid: vector search failed")
 
     # ── Full-text search (may not exist if migration hasn't run yet) ──────────
-    fts_rows: list = []
-    try:
-        async with pool.acquire() as conn:
-            fts_rows = await conn.fetch(
-                """SELECT c.text, d.filename,
+    _FTS_SQL = """SELECT c.text, d.filename,
                           ts_rank(c.tsv, plainto_tsquery('english', $1)) AS text_rank
                    FROM chunks c
                    JOIN documents d ON d.id = c.document_id
                    WHERE d.project_id = $2
                      AND c.tsv @@ plainto_tsquery('english', $1)
-                   ORDER BY text_rank DESC LIMIT 6""",
-                question, project_id,
-            )
+                   ORDER BY text_rank DESC LIMIT 6"""
+    fts_rows: list = []
+    try:
+        async with pool.acquire() as conn:
+            fts_rows = await conn.fetch(_FTS_SQL, question, project_id)
+            if not fts_rows:
+                # Fallback: rewrite e.g. 'NPT 19' → 'NPT-019' to match zero-padded
+                # hyphenated identifiers stored in the document (Postgres FTS tokenizes
+                # 'NPT-019' as 'npt' + '-019', so bare '19' never matches).
+                id_query = _extract_identifier_fts_query(question)
+                if id_query:
+                    fts_rows = await conn.fetch(_FTS_SQL, id_query, project_id)
     except Exception:
         # TSV column may not exist yet — silently fall back to vector-only
         pass
@@ -437,7 +544,10 @@ async def _retrieve_chunks_hybrid(
     # ── Fall back to vector-only when FTS returns nothing ────────────────────
     if not fts_rows:
         relevant = [r for r in vec_rows if r["similarity"] > similarity_threshold]
-        to_use = relevant if relevant else list(vec_rows[:2])
+        # When nothing clears the threshold (e.g. a sparse keyword query like
+        # "NPT 19" that doesn't embed well), pass all retrieved chunks rather
+        # than silently dropping to 2 — the LLM can still find the answer.
+        to_use = relevant if relevant else list(vec_rows)
         chunks = [r["text"] for r in to_use]
         sources = list(dict.fromkeys(r["filename"] or "document" for r in to_use))
         return chunks, sources, max_sim
@@ -539,20 +649,25 @@ def _build_system_prompt(base: str, bot_name: str, cfg: dict) -> str:
     parts.append(tone)
 
     # ── Response length ───────────────────────────────────────────────────────
+    # Length instructions guide *default* density but never override completeness.
+    # When the user asks for "all/every/list/etc", give the full answer regardless
+    # of mode — the base prompt already enforces this and we reinforce it here.
     _length_instructions: dict[str, str] = {
         "short": (
-            "RESPONSE LENGTH — CRITICAL: Every response MUST be 1-2 sentences maximum. "
-            "Be extremely brief and direct. Cut anything that isn't essential. "
-            "Never write more than 2 sentences under any circumstances."
+            "RESPONSE LENGTH: Keep answers tight — usually 1-2 sentences. "
+            "Cut anything that isn't essential. The exception is when the user explicitly asks for "
+            "a list, every item, or a full walkthrough — in that case, cover everything they asked for."
         ),
         "medium": (
-            "RESPONSE LENGTH: Keep responses concise — aim for 2-4 sentences or one short paragraph. "
-            "Avoid unnecessary padding or repetition."
+            "RESPONSE LENGTH: Match length to what's actually being asked. "
+            "For a simple question, a sentence or two is plenty. For something that calls for "
+            "detail or covers multiple items, expand naturally — a paragraph, a list, whatever fits. "
+            "Never compress a list-everything question down to a sample of items."
         ),
         "detailed": (
-            "RESPONSE LENGTH: Provide thorough, well-structured responses. "
-            "Include complete explanations, relevant examples, and any context that helps the user. "
-            "Use bullet points or numbered lists when it improves clarity."
+            "RESPONSE LENGTH: Be thorough. Cover the full picture, give examples where useful, "
+            "and add the surrounding context that helps the user really understand. "
+            "Use lists or short headings when they make the answer easier to scan."
         ),
     }
     length = cfg.get("response_length", "medium")
@@ -661,11 +776,11 @@ async def widget_query(request: Request, req: WidgetQueryIn, background_tasks: B
                 logger.exception("widget_query: activation failed for %s", req.project_id)
                 _activated_projects.discard(_pid_str)
 
-    # ── Query cache: skip full RAG pipeline for repeated questions ────────────
-    _qcache_key = query_cache_key(str(req.project_id), clean_question)
-    _cached_out = query_cache.get(_qcache_key)
-    if _cached_out is not None:
-        return _cached_out
+    # ── Response caching disabled ──────────────────────────────────────────────
+    # Caching by (project_id, question) ignores conversation history and persists
+    # bad answers (incl. "I don't know") for 10 minutes, which makes the bot look
+    # inconsistent. Re-import query_cache + query_cache_key from server.cache to
+    # re-enable when staleness is acceptable.
 
     try:
         pool = await get_pool()
@@ -750,19 +865,60 @@ async def widget_query(request: Request, req: WidgetQueryIn, background_tasks: B
         suggested_topics=result["suggested_topics"],
         action_taken=result["action_taken"],
     )
-    # Cache without per-request / action fields
-    query_cache.set(_qcache_key, WidgetQueryOut(answer=result["answer"], low_confidence=result["low_confidence"]))
     return out
 
 
 # ── Streaming widget query ─────────────────────────────────────────────────────
 
-@router.post("/api/widget/query/stream")
-async def widget_query_stream(request: Request, req: WidgetQueryIn) -> StreamingResponse:
+class UserIdentity(BaseModel):
+    """Caller-supplied identity. JWT is verified when the project has identity_secret set."""
+    email: Optional[str] = None
+    external_id: Optional[str] = None
+    name: Optional[str] = None
+    signed_jwt: Optional[str] = None  # HS256 JWT signed with projects.identity_secret
+
+
+class WidgetStreamIn(BaseModel):
     """
-    Streaming SSE version of /api/widget/query.
-    Emits: session_id → token (×N) → message_id → done
-    Done event includes low_confidence:true when max_similarity < 0.2.
+    Request body for the SSE streaming endpoint.
+
+    Normal turn:       provide `question` (and optionally `session_id`).
+    Confirmation turn: provide `pending_turn_id` + `approved` (no question needed).
+    Identity:          optionally include `user_identity` to resolve a customer.
+    """
+    question: Optional[str] = Field(default=None, min_length=1, max_length=1000)
+    project_id: UUID
+    session_id: Optional[UUID] = None
+    pending_turn_id: Optional[UUID] = None  # resume a paused agentic turn
+    approved: Optional[bool] = None         # True=approved, False=denied
+    user_identity: Optional[UserIdentity] = None  # customer identification
+
+    @model_validator(mode="after")
+    def _check_payload(self) -> "WidgetStreamIn":
+        if not self.question and not self.pending_turn_id:
+            raise ValueError("Provide either 'question' or 'pending_turn_id'")
+        return self
+
+
+@router.post("/api/widget/query/stream")
+async def widget_query_stream(request: Request, req: WidgetStreamIn) -> StreamingResponse:
+    """
+    Streaming SSE endpoint.
+
+    Event types emitted:
+      session_id      – {"type": "session_id", "content": "<uuid>"}
+      token           – {"type": "token", "content": "<text delta>"}
+      tool_call       – {"type": "tool_call", "tool_call_id": ..., "name": ..., "arguments": {...}}
+      tool_result     – {"type": "tool_result", "name": ..., "status": ..., "latency_ms": ...}
+      confirm_required– {"type": "confirm_required", "tool_call_id": ..., "name": ...,
+                          "arguments": {...}, "pending_turn_id": "<uuid>"}
+      pending         – {"type": "pending", "pending_turn_id": "<uuid>"}  (turn paused)
+      message_id      – {"type": "message_id", "content": "<uuid>"}
+      done            – {"type": "done", ...}
+      error           – {"type": "error", "content": "..."}
+
+    RAG bots only see token / message_id / done / error.
+    Agentic bots additionally see tool_call / tool_result / confirm_required / pending.
     """
     t0 = time.monotonic()
     settings = get_settings()
@@ -770,14 +926,35 @@ async def widget_query_stream(request: Request, req: WidgetQueryIn) -> Streaming
     if not settings.openai_api_key:
         raise HTTPException(503, detail="AI service unavailable")
 
-    clean_question = _strip_html(req.question).strip()
-    if not clean_question:
-        raise HTTPException(400, detail="Question must not be empty after sanitisation")
+    # For a confirmation resumption, question may be absent
+    clean_question: str = ""
+    if req.question:
+        clean_question = _strip_html(req.question).strip()
+        if not clean_question and not req.pending_turn_id:
+            raise HTTPException(400, detail="Question must not be empty after sanitisation")
 
     try:
         pool = await get_pool()
     except RuntimeError:
         raise HTTPException(503, detail="Service unavailable")
+
+    # ── Test mode: authenticated workspace owners only ────────────────────────
+    is_test_mode = request.headers.get("X-BotGPT-Test") == "1"
+    if is_test_mode:
+        _auth_hdr = request.headers.get("authorization", "")
+        if not _auth_hdr.lower().startswith("bearer "):
+            raise HTTPException(401, detail="Test mode requires authentication")
+        try:
+            from server.auth import verify_token as _verify_token
+            _token_data = await _verify_token(_auth_hdr[7:])
+        except HTTPException:
+            raise HTTPException(401, detail="Invalid token for test mode")
+        async with pool.acquire() as conn:
+            _owner_check = await conn.fetchrow(
+                "SELECT user_id FROM projects WHERE id = $1", req.project_id
+            )
+        if not _owner_check or _owner_check["user_id"] != _token_data.user_id:
+            raise HTTPException(403, detail="Not authorized for this project")
 
     # Resolve project owner for plan enforcement
     async with pool.acquire() as conn:
@@ -789,29 +966,38 @@ async def widget_query_stream(request: Request, req: WidgetQueryIn) -> Streaming
     owner_id = owner_row["user_id"]
     project_env: str = owner_row["environment"] or "production"
 
-    # Per-IP rate limit (plan-based)
-    ip = _client_ip(request)
-    rpm = await get_rate_limit_for_user(pool, owner_id)
-    _allowed, _retry_after = await _ip_limiter.is_allowed(ip, rpm)
-    if not _allowed:
-        raise HTTPException(
-            429,
-            detail="Rate limit exceeded",
-            headers={"Retry-After": str(_retry_after)},
-        )
+    # Per-IP rate limit (plan-based) — skipped in test mode
+    if not is_test_mode:
+        ip = _client_ip(request)
+        rpm = await get_rate_limit_for_user(pool, owner_id)
+        _allowed, _retry_after = await _ip_limiter.is_allowed(ip, rpm)
+        if not _allowed:
+            raise HTTPException(
+                429,
+                detail="Rate limit exceeded",
+                headers={"Retry-After": str(_retry_after)},
+            )
 
-    await check_feature_access(pool, owner_id, "streaming")
-    await check_query_limit(pool, owner_id)
+        await check_feature_access(pool, owner_id, "streaming")
+        await check_query_limit(pool, owner_id)
 
-    # Load project config
+    # ── Tier-aware RAG breadth ────────────────────────────────────────────────
+    # Higher tiers (pro/business/scale/enterprise) get top_k=50 + 100K context;
+    # lower tiers get top_k=10 + 15K context to keep their answers cheap.
+    _plan = await get_plan_for_user(pool, owner_id)
+    rag_profile = get_rag_profile(_plan.get("id"))
+
+    # Load project config (including bot_type for pipeline branching)
     fallback = settings.rag_fallback_answer
-    max_tokens = 800
+    max_tokens = max_tokens_for(rag_profile, "medium")
     bot_name = "Assistant"
     cfg: dict = {}
+    bot_type = "rag_faq"
+    agentic_model = "gpt-4o"
     try:
         async with pool.acquire() as conn:
             proj = await conn.fetchrow(
-                "SELECT widget_config, chatbot_config FROM projects WHERE id = $1",
+                "SELECT widget_config, chatbot_config, bot_type, agentic_model, per_customer_hourly_limit, strict_rules FROM projects WHERE id = $1",
                 req.project_id,
             )
         if proj:
@@ -822,36 +1008,128 @@ async def widget_query_stream(request: Request, req: WidgetQueryIn) -> Streaming
             cfg = json.loads(raw_cc) if isinstance(raw_cc, str) else (raw_cc or {})
             if cfg.get("fallback_answer"):
                 fallback = cfg["fallback_answer"]
-            max_tokens = _LENGTH_TOKENS.get(cfg.get("response_length", "medium"), 800)
+            max_tokens = max_tokens_for(rag_profile, cfg.get("response_length", "medium"))
+            bot_type = proj.get("bot_type") or "rag_faq"
+            agentic_model = proj.get("agentic_model") or "gpt-4o"
     except Exception:
         logger.exception("widget_stream: failed to load project config for %s", req.project_id)
 
+    pii_mode: str = (cfg.get("pii_mode") or "off").strip()
+
+    # Enforce agentic quota (skipped in test mode — quota still logged via turn_stats)
+    if bot_type == "agentic" and not is_test_mode:
+        await check_agentic_call_quota(pool, req.project_id)
+
     system_prompt = _build_system_prompt(settings.rag_system_prompt, bot_name, cfg)
 
-    # Session management
-    session_id = req.session_id
-    if session_id:
-        try:
-            async with pool.acquire() as conn:
-                row = await conn.fetchrow(
-                    "SELECT id FROM chat_sessions WHERE id = $1 AND project_id = $2",
-                    session_id, req.project_id,
-                )
-            if not row:
-                session_id = None
-        except Exception:
-            session_id = None
+    # ── Customer identity resolution ──────────────────────────────────────────
+    customer_id: UUID | None = None
+    if req.user_identity:
+        identity = req.user_identity
+        # If a JWT is provided, verify it and merge payload fields
+        if identity.signed_jwt:
+            try:
+                async with pool.acquire() as conn:
+                    sec_row = await conn.fetchrow(
+                        "SELECT identity_secret FROM projects WHERE id = $1", req.project_id
+                    )
+                proj_secret = sec_row["identity_secret"] if sec_row else None
+            except Exception:
+                proj_secret = None
 
-    if not session_id:
-        try:
-            async with pool.acquire() as conn:
-                s_row = await conn.fetchrow(
-                    "INSERT INTO chat_sessions (project_id, source) VALUES ($1, 'widget') RETURNING id",
-                    req.project_id,
-                )
-            session_id = s_row["id"]
-        except Exception:
-            logger.exception("widget_stream: failed to create session for project %s", req.project_id)
+            if proj_secret:
+                payload = _verify_identity_jwt(identity.signed_jwt, proj_secret)
+                if payload:
+                    if not identity.email and payload.get("email"):
+                        identity = identity.model_copy(update={"email": payload["email"]})
+                    if not identity.external_id and payload.get("sub"):
+                        identity = identity.model_copy(update={"external_id": str(payload["sub"])})
+                    if not identity.name and payload.get("name"):
+                        identity = identity.model_copy(update={"name": payload["name"]})
+                else:
+                    logger.warning("widget_stream: invalid identity JWT for project %s", req.project_id)
+                    identity = identity.model_copy(update={"signed_jwt": None, "email": None, "external_id": None})
+
+        customer_id = await _resolve_customer(pool, req.project_id, identity)
+
+    # ── Per-customer agentic rate limit (skipped in test mode) ───────────────
+    if bot_type == "agentic" and customer_id is not None and not is_test_mode:
+        _cust_limit = int((proj.get("per_customer_hourly_limit") if proj else None) or 30)
+        from server.customer_rate_limit import check_customer_agentic_rate_limit
+        from fastapi.responses import JSONResponse as _JSONResponse
+        _cust_allowed, _cust_retry = await check_customer_agentic_rate_limit(
+            pool, req.project_id, customer_id, _cust_limit
+        )
+        if not _cust_allowed:
+            return _JSONResponse(
+                status_code=429,
+                content={"detail": "Rate limit exceeded", "retry_after_seconds": _cust_retry},
+                headers={"Retry-After": str(_cust_retry)},
+            )
+
+    # Session management (skipped in test mode — no persistent session created)
+    session_id = None if is_test_mode else req.session_id
+    if not is_test_mode:
+        if session_id:
+            try:
+                async with pool.acquire() as conn:
+                    row = await conn.fetchrow(
+                        "SELECT id FROM chat_sessions WHERE id = $1 AND project_id = $2",
+                        session_id, req.project_id,
+                    )
+                if not row:
+                    session_id = None
+            except Exception:
+                session_id = None
+
+        if not session_id:
+            try:
+                async with pool.acquire() as conn:
+                    s_row = await conn.fetchrow(
+                        "INSERT INTO chat_sessions (project_id, source, customer_id) VALUES ($1, 'widget', $2) RETURNING id",
+                        req.project_id, customer_id,
+                    )
+                session_id = s_row["id"]
+                # Fire on_new_conversation webhook (best-effort, fire-and-forget)
+                try:
+                    import asyncio as _asyncio_nc
+                    _asyncio_nc.create_task(fire_webhooks_for_trigger(
+                        pool, req.project_id, "on_new_conversation",
+                        {"session_id": str(session_id),
+                         "customer_id": str(customer_id) if customer_id else None},
+                    ))
+                except Exception:
+                    logger.exception("widget_stream: on_new_conversation fire failed")
+            except Exception:
+                logger.exception("widget_stream: failed to create session for project %s", req.project_id)
+        elif customer_id:
+            # Link identity to an existing session that doesn't have one yet
+            try:
+                async with pool.acquire() as conn:
+                    await conn.execute(
+                        "UPDATE chat_sessions SET customer_id=$1 WHERE id=$2 AND customer_id IS NULL",
+                        customer_id, session_id,
+                    )
+            except Exception:
+                pass
+
+    # ── Cross-channel contacts (fire-and-forget) ─────────────────────────────
+    # Mirror the customer record into the unified `contacts` table so widget
+    # chats with identity show up on the Contacts page (which previously only
+    # populated for non-widget channels — see channels/pipeline.py).
+    if customer_id and session_id and req.user_identity:
+        ident = req.user_identity
+        if ident.email or ident.external_id:
+            from server.contacts import resolve_contact as _resolve_contact_widget
+            asyncio.create_task(_resolve_contact_widget(
+                pool,
+                req.project_id,
+                email=ident.email,
+                name=ident.name,
+                channel="widget",
+                channel_user_id=ident.external_id,
+                session_id=session_id,
+            ))
 
     # Conversation history (last 6 messages = 3 turns)
     history_messages: list[dict] = []
@@ -868,8 +1146,8 @@ async def widget_query_stream(request: Request, req: WidgetQueryIn) -> Streaming
         except Exception:
             pass
 
-    # RAG retrieval
-    skip_retrieval = _is_conversational(clean_question)
+    # RAG retrieval (skipped entirely for agentic bots — the rag_search tool handles it)
+    skip_retrieval = (bot_type == "agentic") or _is_conversational(clean_question)
     query_embedding = None
     if not skip_retrieval:
         try:
@@ -888,7 +1166,7 @@ async def widget_query_stream(request: Request, req: WidgetQueryIn) -> Streaming
                 req.project_id,
                 clean_question,
                 query_embedding,
-                settings.rag_top_k,
+                rag_profile["top_k"],
                 settings.rag_similarity_threshold,
             )
         except Exception:
@@ -900,8 +1178,8 @@ async def widget_query_stream(request: Request, req: WidgetQueryIn) -> Streaming
     if not use_fallback:
         if chunks:
             context_text = "\n\n".join(chunks)
-            if len(context_text) > settings.rag_max_context_chars:
-                context_text = context_text[:settings.rag_max_context_chars]
+            if len(context_text) > rag_profile["max_context_chars"]:
+                context_text = context_text[:rag_profile["max_context_chars"]]
             system_content = system_prompt + "\n\nRELEVANT INFORMATION:\n" + context_text
         else:
             system_content = system_prompt
@@ -926,11 +1204,79 @@ async def widget_query_stream(request: Request, req: WidgetQueryIn) -> Streaming
                 yield f"data: {json.dumps({'type': 'session_id', 'content': str(session_id)})}\n\n"
 
             if project_env == "development":
-                dev_prefix = "[DEV] "
-                full_answer += dev_prefix
-                yield f"data: {json.dumps({'type': 'token', 'content': dev_prefix})}\n\n"
+                # Send the prefix as a visible token but do NOT add it to full_answer
+                # — we don't want "[DEV]" persisted to the messages table.
+                yield f"data: {json.dumps({'type': 'token', 'content': '[DEV] '})}\n\n"
 
-            if use_fallback:
+            _user_pii_detected = False  # populated by agentic path; False elsewhere
+            _agentic_turn_id = None     # set on the agentic path for message correlation
+
+            if bot_type == "agentic":
+                # ── Agentic path: queue-bridge → run_agentic_turn ─────────────
+                from server.channels.agentic_loop import run_agentic_turn, FinalAnswer as _FA
+
+                _event_queue: asyncio.Queue = asyncio.Queue()
+                _final_holder: list[_FA] = []
+
+                async def _agentic_emit(event_type: str, data: dict) -> None:
+                    await _event_queue.put((event_type, data))
+
+                async def _run_agentic() -> None:
+                    try:
+                        _result = await run_agentic_turn(
+                            project_id=req.project_id,
+                            conversation_id=session_id,
+                            user_message=clean_question,
+                            history=history_messages,
+                            emit=_agentic_emit,
+                            pool=pool,
+                            system_prompt=system_prompt,
+                            pending_turn_id=req.pending_turn_id,
+                            approved=req.approved,
+                            pii_mode=pii_mode,
+                            model=agentic_model,
+                            test_mode=is_test_mode,
+                            strict_rules=bool(proj.get("strict_rules", True) if proj else True),
+                        )
+                        _final_holder.append(_result)
+                    except Exception as _exc:
+                        logger.exception("widget_stream: agentic loop error: %s", _exc)
+                        _final_holder.append(_FA(text=fallback))
+                    finally:
+                        await _event_queue.put(None)  # sentinel
+
+                _task = asyncio.create_task(_run_agentic())
+
+                while True:
+                    _item = await _event_queue.get()
+                    if _item is None:
+                        break
+                    _etype, _edata = _item
+                    yield f"data: {json.dumps({'type': _etype, **_edata})}\n\n"
+
+                await _task
+
+                _fa = _final_holder[0] if _final_holder else _FA(text=fallback)
+                full_answer = _fa.text
+                _user_pii_detected = _fa.pii_detected
+                _agentic_turn_id = getattr(_fa, "turn_id", None)
+
+                # Emit token/cost summary for test-mode runs
+                if is_test_mode:
+                    yield f"data: {json.dumps({'type': 'turn_summary', 'prompt_tokens': _fa.prompt_tokens, 'completion_tokens': _fa.completion_tokens, 'cached_tokens': _fa.cached_tokens, 'estimated_cost_usd': _fa.estimated_cost_usd})}\n\n"
+
+                if _fa.is_pending and _fa.pending_turn_id:
+                    yield f"data: {json.dumps({'type': 'pending', 'pending_turn_id': str(_fa.pending_turn_id)})}\n\n"
+                    # Don't store messages for a pending (paused) turn
+                    done_payload: dict = {
+                        "type": "done",
+                        "session_id": str(session_id) if session_id else None,
+                        "pending": True,
+                    }
+                    yield f"data: {json.dumps(done_payload)}\n\n"
+                    return
+
+            elif use_fallback:
                 full_answer = fallback
                 yield f"data: {json.dumps({'type': 'token', 'content': fallback})}\n\n"
             elif enable_actions:
@@ -1029,19 +1375,24 @@ async def widget_query_stream(request: Request, req: WidgetQueryIn) -> Streaming
 
         elapsed_ms = int((time.monotonic() - t0) * 1000)
 
-        # Store messages
+        # Store messages (skipped entirely in test mode — no session exists)
+        # For agentic resumption turns, skip the user message insert (already stored originally).
+        _store_user_msg = bool(clean_question) and not is_test_mode
         msg_id = None
-        if session_id:
+        if session_id and not is_test_mode:
             try:
                 async with pool.acquire() as conn:
-                    await conn.execute(
-                        "INSERT INTO messages (session_id, role, content) VALUES ($1, 'user', $2)",
-                        session_id, clean_question,
-                    )
+                    if _store_user_msg:
+                        await conn.execute(
+                            "INSERT INTO messages (session_id, role, content, pii_detected, turn_id)"
+                            " VALUES ($1, 'user', $2, $3, $4)",
+                            session_id, clean_question, _user_pii_detected, _agentic_turn_id,
+                        )
                     row = await conn.fetchrow(
-                        "INSERT INTO messages (session_id, role, content, sources, response_time_ms)"
-                        " VALUES ($1, 'assistant', $2, $3::jsonb, $4) RETURNING id",
-                        session_id, full_answer, src_json, elapsed_ms,
+                        "INSERT INTO messages"
+                        " (session_id, role, content, sources, response_time_ms, turn_id)"
+                        " VALUES ($1, 'assistant', $2, $3::jsonb, $4, $5) RETURNING id",
+                        session_id, full_answer, src_json, elapsed_ms, _agentic_turn_id,
                     )
                     await conn.execute(
                         "UPDATE chat_sessions SET updated_at = now() WHERE id = $1", session_id
@@ -1090,7 +1441,7 @@ async def widget_query_stream(request: Request, req: WidgetQueryIn) -> Streaming
         except Exception:
             logger.exception("widget_stream: failed to log analytics for session %s", session_id)
 
-        if project_env != "development":
+        if project_env != "development" and not is_test_mode:
             await increment_query_usage(pool, owner_id)
 
         # ── Fire webhooks (best-effort, inside generator) ─────────────────────
@@ -1180,5 +1531,25 @@ async def widget_handoff(req: HandoffIn) -> dict:
             _asyncio.create_task(send_email(owner_row["owner_email"], subject, html))
     except Exception:
         logger.warning("widget_handoff: failed to schedule notification email", exc_info=True)
+
+    # Fire on_handoff webhook + on_conversation_end (handoff effectively ends the
+    # bot conversation). Best-effort, fire-and-forget — failures are logged.
+    try:
+        import asyncio as _asyncio_ho
+        _wh_payload = {
+            "project_id": str(req.project_id),
+            "session_id": str(req.session_id) if req.session_id else None,
+            "user_email": (req.email or "").strip() or None,
+            "user_message": (req.message or "").strip()[:2000],
+        }
+        _asyncio_ho.create_task(fire_webhooks_for_trigger(
+            pool, req.project_id, "on_handoff", _wh_payload,
+        ))
+        _asyncio_ho.create_task(fire_webhooks_for_trigger(
+            pool, req.project_id, "on_conversation_end",
+            {**_wh_payload, "ended_via": "handoff"},
+        ))
+    except Exception:
+        logger.exception("widget_handoff: webhook fire failed for project %s", req.project_id)
 
     return {"ok": True}

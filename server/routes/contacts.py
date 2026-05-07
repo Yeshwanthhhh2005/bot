@@ -126,11 +126,22 @@ async def list_contacts(
     if channel:
         params.append(channel)
         idx = len(params)
+        # Channels can come from two places:
+        #   1. chat_sessions.source — populated for every session (e.g. 'widget')
+        #   2. channel_session_map — populated for cross-channel adapters
+        #      (whatsapp/slack/telegram/etc.).
+        # Match either so the "widget" filter actually returns widget contacts.
         conditions.append(
             f"""EXISTS (
-                SELECT 1 FROM channel_session_map csm
-                JOIN chat_sessions cs ON cs.id = csm.session_id
-                WHERE cs.contact_id = c.id AND csm.channel = ${idx}
+                SELECT 1 FROM chat_sessions cs
+                WHERE cs.contact_id = c.id
+                  AND (
+                    cs.source = ${idx}
+                    OR EXISTS (
+                        SELECT 1 FROM channel_session_map csm
+                        WHERE csm.session_id = cs.id AND csm.channel = ${idx}
+                    )
+                  )
             )"""
         )
 
@@ -152,9 +163,14 @@ async def list_contacts(
                     c.metadata, c.first_seen_at, c.last_seen_at,
                     (SELECT COUNT(*) FROM chat_sessions cs WHERE cs.contact_id = c.id) AS conversation_count,
                     ARRAY(
-                        SELECT DISTINCT csm.channel FROM channel_session_map csm
-                        JOIN chat_sessions cs2 ON cs2.id = csm.session_id
-                        WHERE cs2.contact_id = c.id
+                        SELECT DISTINCT ch FROM (
+                            SELECT cs2.source AS ch FROM chat_sessions cs2 WHERE cs2.contact_id = c.id
+                            UNION
+                            SELECT csm.channel AS ch FROM channel_session_map csm
+                                JOIN chat_sessions cs3 ON cs3.id = csm.session_id
+                                WHERE cs3.contact_id = c.id
+                        ) chs
+                        WHERE ch IS NOT NULL
                     ) AS channels
                 FROM contacts c
                 WHERE {where}
@@ -183,6 +199,55 @@ async def list_contacts(
     ]
 
     return {"items": items, "total": total, "page": page, "limit": limit}
+
+
+@router.get("/stats", response_model=dict)
+async def contact_stats(
+    project_id: Optional[str] = Query(None),
+    pool=Depends(get_pool),
+    current_user: TokenData = Depends(_auth),
+):
+    """
+    Aggregate counts shown above the contacts table:
+      - total contacts
+      - distinct channels currently producing contacts
+      - new contacts in the last 7 days
+
+    Replaces the per-stat-card limit=1 list calls the frontend used to make.
+    Routed BEFORE /{contact_id} so 'stats' is never parsed as a UUID.
+    """
+    from datetime import datetime, timedelta, timezone
+    pid = await _resolve_project(pool, current_user.user_id, project_id)
+    week_ago = datetime.now(timezone.utc) - timedelta(days=7)
+    async with pool.acquire() as conn:
+        total = await conn.fetchval(
+            "SELECT COUNT(*) FROM contacts WHERE project_id = $1", pid,
+        )
+        this_week = await conn.fetchval(
+            "SELECT COUNT(*) FROM contacts WHERE project_id = $1 AND first_seen_at >= $2",
+            pid, week_ago,
+        )
+        # Channels active: count distinct channel labels across both sources.
+        channels_row = await conn.fetchval(
+            """SELECT COUNT(DISTINCT ch) FROM (
+                   SELECT cs.source AS ch
+                   FROM chat_sessions cs
+                   JOIN contacts c ON c.id = cs.contact_id
+                   WHERE c.project_id = $1 AND cs.source IS NOT NULL
+                   UNION
+                   SELECT csm.channel AS ch
+                   FROM channel_session_map csm
+                   JOIN chat_sessions cs2 ON cs2.id = csm.session_id
+                   JOIN contacts c2 ON c2.id = cs2.contact_id
+                   WHERE c2.project_id = $1 AND csm.channel IS NOT NULL
+               ) sub""",
+            pid,
+        )
+    return {
+        "total": int(total or 0),
+        "this_week": int(this_week or 0),
+        "channels_active": int(channels_row or 0),
+    }
 
 
 @router.get("/export")

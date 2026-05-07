@@ -22,10 +22,10 @@ type StatusTab = (typeof STATUS_TABS)[number];
 
 function StatusBadge({ status }: { status: Suggestion["status"] }) {
   const map: Record<Suggestion["status"], { label: string; cls: string }> = {
-    pending: { label: "Pending", cls: "bg-yellow-100 text-yellow-800" },
-    approved: { label: "Approved", cls: "bg-blue-100 text-blue-800" },
-    rejected: { label: "Rejected", cls: "bg-red-100 text-red-800" },
-    published: { label: "Published", cls: "bg-green-100 text-green-800" },
+    pending:   { label: "Pending",   cls: "bg-amber-500/15 text-amber-500" },
+    approved:  { label: "Approved",  cls: "bg-primary/15 text-primary" },
+    rejected:  { label: "Rejected",  cls: "bg-destructive/15 text-destructive" },
+    published: { label: "Published", cls: "bg-emerald-500/15 text-emerald-500" },
   };
   const { label, cls } = map[status];
   return <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium ${cls}`}>{label}</span>;
@@ -51,27 +51,27 @@ function SuggestionCard({
   };
 
   return (
-    <div className="bg-white border border-gray-200 rounded-lg p-5 space-y-3">
+    <div className="bg-card border border-border rounded-lg p-5 space-y-3">
       <div className="flex items-start justify-between gap-3">
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-xs font-mono text-gray-400 uppercase tracking-wide">{suggestion.topic}</span>
+            <span className="text-xs font-mono text-muted-foreground/60 uppercase tracking-wide">{suggestion.topic}</span>
             <StatusBadge status={suggestion.status} />
-            <span className="text-xs text-gray-400">{suggestion.question_count} questions</span>
+            <span className="text-xs text-muted-foreground/60">{suggestion.question_count} questions</span>
           </div>
           {editing ? (
             <input
-              className="mt-1 w-full text-sm font-semibold text-gray-900 border border-blue-300 rounded px-2 py-1 focus:outline-none focus:ring-1 focus:ring-blue-500"
+              className="mt-1 w-full text-sm font-semibold text-foreground border border-primary/30 rounded px-2 py-1 bg-background focus:outline-none focus:ring-1 focus:ring-primary/50"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
             />
           ) : (
-            <h3 className="mt-1 text-sm font-semibold text-gray-900 truncate">{suggestion.suggested_title}</h3>
+            <h3 className="mt-1 text-sm font-semibold text-foreground truncate">{suggestion.suggested_title}</h3>
           )}
         </div>
         <button
           onClick={() => setExpanded((v) => !v)}
-          className="text-gray-400 hover:text-gray-600 flex-shrink-0"
+          className="text-muted-foreground/60 hover:text-muted-foreground flex-shrink-0"
           aria-label={expanded ? "Collapse" : "Expand"}
         >
           {expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
@@ -83,10 +83,10 @@ function SuggestionCard({
           {/* Sample questions */}
           {suggestion.sample_questions.length > 0 && (
             <div>
-              <p className="text-xs font-medium text-gray-500 mb-1">Sample questions users asked:</p>
+              <p className="text-xs font-medium text-muted-foreground mb-1">Sample questions users asked:</p>
               <ul className="space-y-1">
                 {suggestion.sample_questions.map((q, i) => (
-                  <li key={i} className="text-xs text-gray-600 bg-gray-50 rounded px-2 py-1">
+                  <li key={i} className="text-xs text-muted-foreground bg-muted/50 rounded px-2 py-1">
                     {q}
                   </li>
                 ))}
@@ -96,15 +96,15 @@ function SuggestionCard({
 
           {/* Suggested content */}
           <div>
-            <p className="text-xs font-medium text-gray-500 mb-1">Suggested FAQ content:</p>
+            <p className="text-xs font-medium text-muted-foreground mb-1">Suggested FAQ content:</p>
             {editing ? (
               <textarea
-                className="w-full text-sm text-gray-700 border border-blue-300 rounded px-2 py-1.5 focus:outline-none focus:ring-1 focus:ring-blue-500 resize-y min-h-[120px]"
+                className="w-full text-sm text-foreground/80 border border-primary/30 rounded px-2 py-1.5 bg-background focus:outline-none focus:ring-1 focus:ring-primary/50 resize-y min-h-[120px]"
                 value={content}
                 onChange={(e) => setContent(e.target.value)}
               />
             ) : (
-              <p className="text-sm text-gray-700 whitespace-pre-wrap leading-relaxed">{suggestion.suggested_content}</p>
+              <p className="text-sm text-foreground/80 whitespace-pre-wrap leading-relaxed">{suggestion.suggested_content}</p>
             )}
           </div>
 
@@ -114,13 +114,13 @@ function SuggestionCard({
               <>
                 <button
                   onClick={handleSave}
-                  className="inline-flex items-center gap-1.5 text-xs font-medium bg-blue-600 text-white px-3 py-1.5 rounded hover:bg-blue-700"
+                  className="inline-flex items-center gap-1.5 text-xs font-medium bg-primary text-primary-foreground px-3 py-1.5 rounded hover:bg-primary/90"
                 >
                   Save changes
                 </button>
                 <button
                   onClick={() => { setEditing(false); setTitle(suggestion.suggested_title); setContent(suggestion.suggested_content); }}
-                  className="inline-flex items-center gap-1.5 text-xs font-medium border border-gray-300 text-gray-600 px-3 py-1.5 rounded hover:bg-gray-50"
+                  className="inline-flex items-center gap-1.5 text-xs font-medium border border-border text-muted-foreground px-3 py-1.5 rounded hover:bg-muted/50"
                 >
                   Cancel
                 </button>
@@ -130,7 +130,7 @@ function SuggestionCard({
                 {suggestion.status !== "published" && (
                   <button
                     onClick={() => setEditing(true)}
-                    className="inline-flex items-center gap-1.5 text-xs font-medium border border-gray-300 text-gray-600 px-3 py-1.5 rounded hover:bg-gray-50"
+                    className="inline-flex items-center gap-1.5 text-xs font-medium border border-border text-muted-foreground px-3 py-1.5 rounded hover:bg-muted/50"
                   >
                     <Edit2 size={12} /> Edit
                   </button>
@@ -138,7 +138,7 @@ function SuggestionCard({
                 {(suggestion.status === "pending" || suggestion.status === "rejected") && (
                   <button
                     onClick={() => onUpdate(suggestion.id, { status: "approved" })}
-                    className="inline-flex items-center gap-1.5 text-xs font-medium bg-blue-600 text-white px-3 py-1.5 rounded hover:bg-blue-700"
+                    className="inline-flex items-center gap-1.5 text-xs font-medium bg-primary text-primary-foreground px-3 py-1.5 rounded hover:bg-primary/90"
                   >
                     <CheckCircle size={12} /> Approve
                   </button>
@@ -146,7 +146,7 @@ function SuggestionCard({
                 {(suggestion.status === "pending" || suggestion.status === "approved") && (
                   <button
                     onClick={() => onUpdate(suggestion.id, { status: "rejected" })}
-                    className="inline-flex items-center gap-1.5 text-xs font-medium border border-red-300 text-red-600 px-3 py-1.5 rounded hover:bg-red-50"
+                    className="inline-flex items-center gap-1.5 text-xs font-medium border border-destructive/30 text-destructive px-3 py-1.5 rounded hover:bg-destructive/10"
                   >
                     <XCircle size={12} /> Reject
                   </button>
@@ -154,13 +154,13 @@ function SuggestionCard({
                 {suggestion.status === "approved" && (
                   <button
                     onClick={() => onPublish(suggestion.id)}
-                    className="inline-flex items-center gap-1.5 text-xs font-medium bg-green-600 text-white px-3 py-1.5 rounded hover:bg-green-700"
+                    className="inline-flex items-center gap-1.5 text-xs font-medium bg-emerald-600 text-white px-3 py-1.5 rounded hover:bg-emerald-700"
                   >
                     <Upload size={12} /> Publish to Knowledge Base
                   </button>
                 )}
                 {suggestion.status === "published" && suggestion.published_document_id && (
-                  <span className="text-xs text-green-700 bg-green-50 border border-green-200 rounded px-2 py-1">
+                  <span className="text-xs text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 rounded px-2 py-1">
                     Published as document
                   </span>
                 )}
@@ -174,13 +174,13 @@ function SuggestionCard({
         <div className="flex gap-2">
           <button
             onClick={() => onPublish(suggestion.id)}
-            className="inline-flex items-center gap-1.5 text-xs font-medium bg-green-600 text-white px-3 py-1.5 rounded hover:bg-green-700"
+            className="inline-flex items-center gap-1.5 text-xs font-medium bg-emerald-600 text-white px-3 py-1.5 rounded hover:bg-emerald-700"
           >
             <Upload size={12} /> Publish
           </button>
           <button
             onClick={() => onUpdate(suggestion.id, { status: "rejected" })}
-            className="inline-flex items-center gap-1.5 text-xs font-medium border border-gray-300 text-gray-500 px-3 py-1.5 rounded hover:bg-gray-50"
+            className="inline-flex items-center gap-1.5 text-xs font-medium border border-border text-muted-foreground px-3 py-1.5 rounded hover:bg-muted/50"
           >
             Reject
           </button>
@@ -267,17 +267,17 @@ export default function SuggestionsPage() {
       <div className="flex items-center justify-between">
         <div>
           <div className="flex items-center gap-2">
-            <Lightbulb className="text-yellow-500" size={20} />
-            <h1 className="text-xl font-semibold text-gray-900">Knowledge Gaps</h1>
+            <Lightbulb className="text-amber-500" size={20} />
+            <h1 className="text-xl font-semibold text-foreground">Knowledge Gaps</h1>
           </div>
-          <p className="mt-1 text-sm text-gray-500">
+          <p className="mt-1 text-sm text-muted-foreground">
             AI-generated FAQ suggestions based on unanswered questions from your users.
           </p>
         </div>
         <button
           onClick={handleGenerate}
           disabled={generating}
-          className="inline-flex items-center gap-2 bg-blue-600 text-white text-sm font-medium px-4 py-2 rounded-lg hover:bg-blue-700 disabled:opacity-50"
+          className="inline-flex items-center gap-2 bg-primary text-primary-foreground text-sm font-medium px-4 py-2 rounded-lg hover:bg-primary/90 disabled:opacity-50"
         >
           <RefreshCw size={14} className={generating ? "animate-spin" : ""} />
           {generating ? "Analysing…" : "Generate Suggestions"}
@@ -285,7 +285,7 @@ export default function SuggestionsPage() {
       </div>
 
       {genResult && (
-        <div className="bg-blue-50 border border-blue-200 rounded-lg px-4 py-3 text-sm text-blue-800">
+        <div className="bg-primary/10 border border-primary/20 rounded-lg px-4 py-3 text-sm text-primary">
           {genResult.created === 0
             ? "No new suggestions — not enough low-confidence queries yet, or all topics are already covered."
             : `Created ${genResult.created} new suggestion${genResult.created !== 1 ? "s" : ""}.`}
@@ -293,7 +293,7 @@ export default function SuggestionsPage() {
       )}
 
       {/* Tabs */}
-      <div className="border-b border-gray-200">
+      <div className="border-b border-border">
         <nav className="flex gap-6">
           {STATUS_TABS.map((tab) => (
             <button
@@ -301,8 +301,8 @@ export default function SuggestionsPage() {
               onClick={() => setActiveTab(tab)}
               className={`pb-3 text-sm font-medium capitalize border-b-2 transition-colors ${
                 activeTab === tab
-                  ? "border-blue-600 text-blue-600"
-                  : "border-transparent text-gray-500 hover:text-gray-700"
+                  ? "border-primary text-primary"
+                  : "border-transparent text-muted-foreground hover:text-foreground"
               }`}
             >
               {tab}
@@ -315,15 +315,15 @@ export default function SuggestionsPage() {
       {isLoading ? (
         <div className="space-y-3">
           {[1, 2, 3].map((i) => (
-            <div key={i} className="h-24 bg-gray-100 rounded-lg animate-pulse" />
+            <div key={i} className="h-24 bg-muted rounded-lg animate-pulse" />
           ))}
         </div>
       ) : items.length === 0 ? (
-        <div className="text-center py-16 text-gray-500">
-          <Lightbulb className="mx-auto mb-3 text-gray-300" size={40} />
+        <div className="text-center py-16 text-muted-foreground">
+          <Lightbulb className="mx-auto mb-3 text-muted-foreground/40" size={40} />
           <p className="text-sm">No {activeTab} suggestions.</p>
           {activeTab === "pending" && (
-            <p className="text-xs mt-1 text-gray-400">
+            <p className="text-xs mt-1 text-muted-foreground/60">
               Click "Generate Suggestions" to analyse recent unanswered queries.
             </p>
           )}

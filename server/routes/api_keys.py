@@ -13,9 +13,11 @@ import os
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from fastapi.responses import Response
+from pydantic import BaseModel, Field
 
-from server.auth import TokenData, get_current_user
+from server.audit import log_audit
+from server.auth import TokenData, require_dashboard_session
 from server.database import get_pool
 from server.usage import check_api_key_limit
 
@@ -52,22 +54,25 @@ class KeyCreated(BaseModel):
 
 
 class CreateKeyIn(BaseModel):
-    name: str = "My API Key"
+    # Bug 3 fix: enforce name bounds server-side (frontend already does 1-50).
+    name: str = Field(default="My API Key", min_length=1, max_length=100)
     project_id: UUID | None = None
 
 
 @router.post("", response_model=KeyCreated)
 async def create_key(
     body: CreateKeyIn,
-    current_user: TokenData = Depends(get_current_user),
+    current_user: TokenData = Depends(require_dashboard_session),
 ) -> KeyCreated:
-    """Generate a new API key. The full key is shown only once."""
+    """Generate a new API key. The full key is shown only once.
+
+    Requires a dashboard login (Supabase JWT). API keys cannot mint new keys —
+    that would let a leaked key persist after revocation.
+    """
     try:
         pool = await get_pool()
     except RuntimeError:
         raise HTTPException(503, detail="Database not available")
-
-    await check_api_key_limit(pool, current_user.user_id)
 
     if body.project_id:
         async with pool.acquire() as conn:
@@ -81,19 +86,41 @@ async def create_key(
     key_hash = _hash_key(key)
     prefix = key[:len(_PREFIX) + 8]  # e.g. "sk-bg-abcd1234"
 
+    # Bug 4 fix: limit check + INSERT in one transaction with FOR UPDATE on the
+    # user row, so two concurrent POSTs from the same user can't both pass the
+    # cap check before either inserts.
     async with pool.acquire() as conn:
-        row = await conn.fetchrow(
-            """INSERT INTO api_keys (user_id, project_id, key_hash, key_prefix, name)
-               VALUES ($1, $2, $3, $4, $5) RETURNING id""",
-            current_user.user_id, body.project_id, key_hash, prefix, body.name,
-        )
+        async with conn.transaction():
+            await conn.execute("SELECT 1 FROM users WHERE id = $1 FOR UPDATE", current_user.user_id)
+            await check_api_key_limit(pool, current_user.user_id)
+            row = await conn.fetchrow(
+                """INSERT INTO api_keys (user_id, project_id, key_hash, key_prefix, name)
+                   VALUES ($1, $2, $3, $4, $5) RETURNING id""",
+                current_user.user_id, body.project_id, key_hash, prefix, body.name,
+            )
+
+    # Bug 5 fix: audit-log the creation so revocations + creations are traceable.
+    import asyncio as _asyncio_a
+    _asyncio_a.create_task(log_audit(
+        pool,
+        user_id=current_user.user_id,
+        project_id=body.project_id,
+        action="api_key.created",
+        resource_type="api_key",
+        resource_id=str(row["id"]),
+        details={"name": body.name, "prefix": prefix},
+    ))
 
     return KeyCreated(id=row["id"], name=body.name, key=key, key_prefix=prefix)
 
 
 @router.get("", response_model=list[KeyOut])
-async def list_keys(current_user: TokenData = Depends(get_current_user)) -> list[KeyOut]:
-    """List all API keys for the current user (prefix only, never full key)."""
+async def list_keys(current_user: TokenData = Depends(require_dashboard_session)) -> list[KeyOut]:
+    """List all API keys for the current user (prefix only, never full key).
+
+    Requires a dashboard login. A leaked key shouldn't be able to enumerate
+    your other keys for fingerprinting.
+    """
     try:
         pool = await get_pool()
     except RuntimeError:
@@ -116,12 +143,12 @@ async def list_keys(current_user: TokenData = Depends(get_current_user)) -> list
     ]
 
 
-@router.delete("/{key_id}", status_code=204)
+@router.delete("/{key_id}", status_code=204, response_class=Response)
 async def revoke_key(
     key_id: UUID,
-    current_user: TokenData = Depends(get_current_user),
-):
-    """Revoke (delete) an API key."""
+    current_user: TokenData = Depends(require_dashboard_session),
+) -> Response:
+    """Revoke (delete) an API key. Requires a dashboard login."""
     try:
         pool = await get_pool()
     except RuntimeError:
@@ -132,3 +159,17 @@ async def revoke_key(
         )
     if int(result.split()[-1]) == 0:
         raise HTTPException(404, detail="Key not found")
+
+    # Bug 5 fix: audit-log the revocation.
+    import asyncio as _asyncio_b
+    _asyncio_b.create_task(log_audit(
+        pool,
+        user_id=current_user.user_id,
+        project_id=None,
+        action="api_key.revoked",
+        resource_type="api_key",
+        resource_id=str(key_id),
+        details={},
+    ))
+
+    return Response(status_code=204)

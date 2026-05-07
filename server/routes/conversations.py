@@ -227,10 +227,31 @@ async def rate_message(
     except RuntimeError:
         raise HTTPException(503, detail="Database not available")
     async with pool.acquire() as conn:
-        result = await conn.execute(
-            "UPDATE messages SET satisfaction = $1 WHERE id = $2 AND session_id = $3",
+        # Update + return enough context to fire the webhook (project_id, content)
+        row = await conn.fetchrow(
+            """UPDATE messages m SET satisfaction = $1
+               FROM chat_sessions s
+               WHERE m.id = $2 AND m.session_id = $3 AND s.id = m.session_id
+               RETURNING s.project_id AS project_id, m.content AS content""",
             body.satisfaction, message_id, session_id,
         )
-    if int(result.split()[-1]) == 0:
+    if not row:
         raise HTTPException(404, detail="Message not found")
+
+    # Fire on_negative_feedback webhook on thumbs-down (best-effort, fire-and-forget)
+    if body.satisfaction == -1:
+        try:
+            import asyncio
+            from server.webhooks import fire_webhooks_for_trigger
+            asyncio.create_task(fire_webhooks_for_trigger(
+                pool, row["project_id"], "on_negative_feedback",
+                {
+                    "session_id": str(session_id),
+                    "message_id": str(message_id),
+                    "answer": (row["content"] or "")[:2000],
+                },
+            ))
+        except Exception:
+            logger.exception("rate_message: on_negative_feedback fire failed")
+
     return {"ok": True}

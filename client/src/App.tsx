@@ -50,6 +50,8 @@ const Team             = React.lazy(() => import("./pages/dashboard/team"));
 const Contacts         = React.lazy(() => import("./pages/dashboard/contacts"));
 const Suggestions      = React.lazy(() => import("./pages/dashboard/suggestions"));
 const BusinessMetrics  = React.lazy(() => import("./pages/dashboard/business-metrics"));
+const AgentPage        = React.lazy(() => import("./pages/dashboard/agent"));
+const CustomersPage    = React.lazy(() => import("./pages/dashboard/customers"));
 
 // Skeleton shown while a lazy page chunk is loading
 function PageSkeleton() {
@@ -110,6 +112,8 @@ function Router() {
                 <Route path="/app/team"          component={Team} />
                 <Route path="/app/suggestions"   component={Suggestions} />
                 <Route path="/app/business"      component={BusinessMetrics} />
+                <Route path="/app/agent"          component={AgentPage} />
+                <Route path="/app/customers"      component={CustomersPage} />
                 <Route path="/app/help"          component={Help} />
                 <Route path="/app"               component={RedirectToWidget} />
                 <Route                           component={EmbedWidget} />
