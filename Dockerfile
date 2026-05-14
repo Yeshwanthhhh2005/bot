@@ -1,7 +1,21 @@
+# syntax=docker/dockerfile:1.6
 # ── Stage 1: Build frontend ───────────────────────────────────────────────────
 FROM node:20-alpine AS frontend
 
 WORKDIR /app
+
+# Vite inlines VITE_* at build time. Pass real values via --build-arg in CI.
+# Empty defaults are deliberate so missing args fail fast (Supabase config
+# becomes obviously empty in the bundle).
+ARG VITE_SUPABASE_URL=""
+ARG VITE_SUPABASE_ANON_KEY=""
+ARG VITE_API_BASE_URL=""
+ARG VITE_RELEASE=""
+ENV VITE_SUPABASE_URL=$VITE_SUPABASE_URL \
+    VITE_SUPABASE_ANON_KEY=$VITE_SUPABASE_ANON_KEY \
+    VITE_API_BASE_URL=$VITE_API_BASE_URL \
+    VITE_RELEASE=$VITE_RELEASE \
+    NODE_ENV=production
 
 # Install deps first (cached layer)
 COPY package.json package-lock.json ./
@@ -20,34 +34,62 @@ RUN npm run build
 # ── Stage 2: Python backend ───────────────────────────────────────────────────
 FROM python:3.11-slim AS backend
 
-# System deps for PyMuPDF (libGL) and python-docx
+# System deps for PyMuPDF (libGL), python-docx, python-magic, healthcheck curl.
+# libmagic1 is required by python-magic for MIME sniffing.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    gcc \
-    libglib2.0-0 \
-    libgl1 \
-    curl \
+        gcc \
+        libglib2.0-0 \
+        libgl1 \
+        libmagic1 \
+        curl \
+        ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
+# Create non-root user with stable UID/GID so volume mounts behave predictably.
+RUN groupadd --system --gid 10001 app \
+ && useradd  --system --uid 10001 --gid app --home /app --shell /usr/sbin/nologin app
+
 # Install Python deps (cached layer)
-COPY requirements.txt .
+COPY --chown=app:app requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 # Copy backend source
-COPY server/ ./server/
+COPY --chown=app:app server/        ./server/
+COPY --chown=app:app alembic.ini    ./alembic.ini
+COPY --chown=app:app shared/        ./shared/
 
 # Pull in built frontend from stage 1
-COPY --from=frontend /app/dist/public ./dist/public
+COPY --from=frontend --chown=app:app /app/dist/public ./dist/public
+
+# Writable uploads dir (override via volume in prod; for ephemeral dev only).
+RUN mkdir -p /app/uploads && chown -R app:app /app/uploads
 
 # Runtime config
 ENV SERVE_STATIC=true \
     ENVIRONMENT=production \
     HOST=0.0.0.0 \
-    PORT=5000
-
-RUN mkdir -p uploads
+    PORT=5000 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    WEB_CONCURRENCY=2
 
 EXPOSE 5000
 
-CMD ["uvicorn", "server.main:app", "--host", "0.0.0.0", "--port", "5000", "--workers", "1", "--limit-concurrency", "100"]
+# Liveness probe — orchestrators (Docker Swarm, ECS, plain `docker run`)
+# will mark the container unhealthy after 3 consecutive failures.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+    CMD curl --fail --silent http://127.0.0.1:5000/health || exit 1
+
+USER app
+
+# WEB_CONCURRENCY is honored by uvicorn workers; bump in env for multi-CPU pods.
+# NOTE: ``--forwarded-allow-ips`` accepts the IP(s) of your reverse proxy
+# (Cloudflare, ALB, Railway router, etc.) and rewrites ``request.client.host``
+# from ``X-Forwarded-For`` only when the immediate peer is on the list.
+# Setting it to ``*`` would let any direct caller spoof their IP and defeat
+# the rate limiter — we therefore require the operator to set
+# FORWARDED_ALLOW_IPS explicitly (matches the TRUSTED_PROXIES env var used
+# by the in-process middleware). Default empty = trust no proxies.
+CMD ["sh", "-c", "uvicorn server.main:app --host 0.0.0.0 --port 5000 --workers ${WEB_CONCURRENCY:-2} --limit-concurrency 200 --proxy-headers --forwarded-allow-ips \"${FORWARDED_ALLOW_IPS:-127.0.0.1}\""]

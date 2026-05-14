@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
+import { usePlan } from "@/hooks/usePlan";
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 interface WidgetAppearance {
@@ -25,7 +26,11 @@ interface WidgetAppearance {
   bot_msg_color: string;
   bg_color: string;
   text_color: string;
+  custom_css: string;
 }
+
+// Themes available on the Free plan. Anything else needs a paid plan.
+const LIMITED_THEME_IDS = new Set(["default", "dark", "ocean"]);
 
 // ── Defaults ───────────────────────────────────────────────────────────────────
 const defaultAppearance: WidgetAppearance = {
@@ -42,6 +47,7 @@ const defaultAppearance: WidgetAppearance = {
   bot_msg_color: "",
   bg_color: "",
   text_color: "",
+  custom_css: "",
 };
 
 // ── Icon options ───────────────────────────────────────────────────────────────
@@ -280,6 +286,13 @@ export default function Customization() {
   const [saving, setSaving] = useState(false);
   const { toast } = useToast();
   const { projectId, token } = useAuth();
+  // Bug 1 + Bug 2: derive plan-based capability flags so the UI can mirror
+  // the same enforcement the backend applies on save.
+  const { features } = usePlan();
+  const themesAvailable: string = (features as { themes?: string } | null)?.themes ?? "limited";
+  const allowCustomCss: boolean = (features as { custom_css?: boolean } | null)?.custom_css === true;
+  const isThemeLocked = (id: string): boolean =>
+    themesAvailable === "limited" && !LIMITED_THEME_IDS.has(id);
   const pid = projectId ?? "";
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -299,17 +312,36 @@ export default function Customization() {
     return () => { cancelled = true; };
   }, [pid]);
 
-  // Save widget config
+  // Save widget config. Adopts the response body as the new state so concurrent
+  // edits in another tab (e.g. the Embed page) get reconciled in this page on
+  // the next save instead of silently overwritten by stale form state (Bug 10).
   const handleSave = async () => {
     if (!pid) return;
+    // Bug 1 (client side): catch a locked theme before the server bounces it
+    if (isThemeLocked(appearance.chat_theme)) {
+      toast({
+        title: "Theme requires a paid plan",
+        description: `'${appearance.chat_theme}' is not available on the Free plan. Pick Default, Dark, or Ocean — or upgrade.`,
+        variant: "destructive",
+      });
+      return;
+    }
     setSaving(true);
     try {
       const headers: Record<string, string> = {
         "Content-Type": "application/json",
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       };
-      const res = await fetch(`/api/projects/${pid}/widget-config`, { method: "PUT", headers, body: JSON.stringify(appearance) });
+      // Bug 2 (client side): only send custom_css when the user can actually use it
+      const payload = allowCustomCss
+        ? appearance
+        : { ...appearance, custom_css: "" };
+      const res = await fetch(`/api/projects/${pid}/widget-config`, { method: "PUT", headers, body: JSON.stringify(payload) });
       if (res.ok) {
+        // Bug 10 (partial fix): the PUT response is the merged authoritative
+        // config. Adopt it so subsequent saves don't echo a stale snapshot.
+        const data = await res.json().catch(() => null);
+        if (data) setAppearance({ ...defaultAppearance, ...data });
         toast({ title: "Saved", description: "Customizations saved successfully." });
       } else {
         const errBody = await res.json().catch(() => ({}));
@@ -566,19 +598,35 @@ export default function Customization() {
               <div className="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-7 gap-3">
                 {CHAT_THEMES.map((theme) => {
                   const isSelected = appearance.chat_theme === theme.id;
+                  const locked = isThemeLocked(theme.id);
                   return (
                     <button
                       key={theme.id}
                       type="button"
-                      onClick={() => setAppearance((a) => ({
-                        ...a,
-                        chat_theme: theme.id,
-                        theme_color: theme.id === "default" ? a.theme_color : theme.header,
-                      }))}
+                      onClick={() => {
+                        if (locked) {
+                          toast({
+                            title: "Paid theme",
+                            description: `'${theme.name}' requires a paid plan. Upgrade to unlock all themes.`,
+                          });
+                          return;
+                        }
+                        setAppearance((a) => ({
+                          ...a,
+                          chat_theme: theme.id,
+                          theme_color: theme.id === "default" ? a.theme_color : theme.header,
+                        }));
+                      }}
+                      title={locked ? "Requires a paid plan" : undefined}
                       className={`relative flex flex-col rounded-xl overflow-hidden border transition-all duration-150 ${
                         isSelected ? "border-primary ring-2 ring-primary/30" : "border-border hover:border-primary/50"
-                      }`}
+                      } ${locked ? "opacity-50 hover:opacity-70 cursor-not-allowed" : ""}`}
                     >
+                      {locked && (
+                        <span className="absolute top-1 right-1 z-10 text-[8px] font-bold uppercase tracking-wider bg-amber-500/90 text-white rounded px-1 py-0.5 leading-none">
+                          Pro
+                        </span>
+                      )}
                       <div className="h-8" style={{ background: theme.header }} />
                       <div className="h-5 flex gap-1 px-1.5 items-center" style={{ background: theme.bg }}>
                         <div className="flex-1 h-2 rounded-sm" style={{ background: theme.botMsg }} />
@@ -637,7 +685,9 @@ export default function Customization() {
               </div>
               <div className="sm:col-span-2">
                 <Label className="text-xs text-muted-foreground uppercase tracking-wide">Avatar URL</Label>
-                <p className="text-xs text-muted-foreground mt-0.5 mb-2">Paste a direct image URL, or use the Upload option below to set a custom icon.</p>
+                <p className="text-xs text-muted-foreground mt-0.5 mb-2">
+                  Paste an <code className="text-[10px]">https://</code> image URL, or use the Upload option above to embed a custom icon.
+                </p>
                 <input
                   type="url"
                   value={appearance.avatar_url}
@@ -646,6 +696,61 @@ export default function Customization() {
                   placeholder="https://example.com/avatar.png"
                 />
               </div>
+              {/* Bug 6 fix: welcome message editor — was rendered in the
+                  preview but not editable on this page. */}
+              <div className="sm:col-span-2">
+                <Label className="text-xs text-muted-foreground uppercase tracking-wide">Welcome message</Label>
+                <p className="text-xs text-muted-foreground mt-0.5 mb-2">
+                  First message the bot greets visitors with when they open the chat.
+                </p>
+                <textarea
+                  value={appearance.welcome_message}
+                  onChange={(e) => setAppearance((a) => ({ ...a, welcome_message: e.target.value.slice(0, 500) }))}
+                  maxLength={500}
+                  rows={2}
+                  className="w-full bg-background border border-input rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary/50 resize-y"
+                  placeholder="Hi! How can I help you today?"
+                />
+                <p className="text-[10px] text-muted-foreground mt-1">
+                  {appearance.welcome_message.length}/500
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Bug 2 fix: custom CSS textarea — backend always supported it,
+              but the page never exposed an editor. Plan-gated to Enterprise. */}
+          <div className="glass-card rounded-2xl border-border overflow-hidden">
+            <div className="px-6 py-4 border-b border-border bg-muted/40 flex items-center justify-between">
+              <div>
+                <h3 className="font-medium">Custom CSS</h3>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Power-user override. Injected as <code className="text-[10px]">&lt;style&gt;</code> in the widget. <code className="text-[10px]">@import</code>, <code className="text-[10px]">url()</code>, <code className="text-[10px]">expression()</code>, <code className="text-[10px]">javascript:</code>, <code className="text-[10px]">behavior</code>, and <code className="text-[10px]">-moz-binding</code> are stripped.
+                </p>
+              </div>
+              {!allowCustomCss && (
+                <span className="text-[9px] font-bold uppercase tracking-wider bg-amber-500/90 text-white rounded px-1.5 py-0.5">
+                  Enterprise
+                </span>
+              )}
+            </div>
+            <div className="p-6">
+              <textarea
+                value={appearance.custom_css}
+                onChange={(e) => setAppearance((a) => ({ ...a, custom_css: e.target.value.slice(0, 50000) }))}
+                disabled={!allowCustomCss}
+                maxLength={50000}
+                rows={6}
+                className="w-full bg-background border border-input rounded-lg px-3 py-2 text-xs font-mono focus:outline-none focus:ring-1 focus:ring-primary/50 resize-y disabled:opacity-50 disabled:cursor-not-allowed"
+                placeholder={
+                  allowCustomCss
+                    ? "/* Override widget styles */\n#botgpt-root .botgpt-msg.bot { font-family: 'Comic Sans MS', cursive; }"
+                    : "Available on the Enterprise plan."
+                }
+              />
+              <p className="text-[10px] text-muted-foreground mt-1">
+                {appearance.custom_css.length}/50,000
+              </p>
             </div>
           </div>
 

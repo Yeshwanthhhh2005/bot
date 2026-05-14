@@ -30,10 +30,18 @@ logger = logging.getLogger(__name__)
 
 _bearer = HTTPBearer(auto_error=False)
 
-# JWKS cache — refreshed every hour
+# JWKS cache — refreshed every hour. After a fetch failure the cache may go
+# stale, but never beyond _JWKS_HARD_MAX_AGE (24h) — past that we refuse to
+# verify tokens rather than accept potentially-rotated signing keys.
+#
+# ``_jwks_fetched_at`` is initialised to the process start time so the very
+# first failed fetch doesn't immediately trip the hard-max-age branch
+# (giving 401s to every legitimate token on a cold boot where the JWKS
+# endpoint is briefly unreachable).
 _jwks_keys: list = []
-_jwks_fetched_at: float = 0.0
+_jwks_fetched_at: float = time.monotonic()
 _JWKS_TTL = 3600.0
+_JWKS_HARD_MAX_AGE = 24 * 3600.0
 
 
 class TokenData(BaseModel):
@@ -44,7 +52,13 @@ class TokenData(BaseModel):
 
 
 async def _fetch_jwks() -> list:
-    """Return cached Supabase JWKS public keys, refreshing when stale."""
+    """
+    Return cached Supabase JWKS public keys, refreshing when stale.
+
+    On fetch failure we keep serving the existing cache, but only up to
+    ``_JWKS_HARD_MAX_AGE``. Past that, return an empty list so callers refuse
+    the token instead of validating against keys that may have been rotated.
+    """
     global _jwks_keys, _jwks_fetched_at
     now = time.monotonic()
     if _jwks_keys and (now - _jwks_fetched_at) < _JWKS_TTL:
@@ -65,8 +79,21 @@ async def _fetch_jwks() -> list:
             logger.info("Supabase JWKS fetched: %d key(s)", len(_jwks_keys))
             return _jwks_keys
     except Exception as exc:
-        logger.warning("Failed to fetch Supabase JWKS: %s", exc)
-        return _jwks_keys  # return stale cache if available
+        age = now - _jwks_fetched_at
+        if _jwks_keys and age < _JWKS_HARD_MAX_AGE:
+            logger.warning(
+                "JWKS fetch failed (%s); serving stale cache (age %.0fs)", exc, age
+            )
+            return _jwks_keys
+        logger.error(
+            "JWKS fetch failed and cache exceeded hard-max-age (%.0fs > %.0fs); "
+            "refusing JWT verification until upstream recovers",
+            age,
+            _JWKS_HARD_MAX_AGE,
+        )
+        # Drop stale cache so callers cannot accidentally validate against it.
+        _jwks_keys = []
+        return []
 
 
 async def verify_token(token: str) -> TokenData:
@@ -114,8 +141,23 @@ async def verify_token(token: str) -> TokenData:
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    # HS256 fallback (legacy / service tokens)
-    secret = get_settings().supabase_jwt_secret.strip()
+    # HS256 fallback (legacy / service tokens). Refused in production when
+    # REQUIRE_ASYMMETRIC_JWT=true (recommended default for new deployments).
+    _settings = get_settings()
+    if _settings.environment == "production" and getattr(_settings, "require_asymmetric_jwt", False):
+        # Log the specifics server-side but DO NOT echo the token-format
+        # discriminator to the client — return the same generic 401 as
+        # every other auth failure to avoid fingerprinting.
+        logger.warning(
+            "Refused HS256 JWT in production (REQUIRE_ASYMMETRIC_JWT=true). alg=%s",
+            alg,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Could not validate credentials",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    secret = _settings.supabase_jwt_secret.strip()
     if not secret:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

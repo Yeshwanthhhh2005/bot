@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 from typing import AsyncIterator
 
 logger = logging.getLogger(__name__)
@@ -41,19 +42,43 @@ OPENAI_MODELS = frozenset({
 _SUMMARY_MAX_TOKENS = 500
 _ANTHROPIC_MAX_TOKENS = 4096  # required by Anthropic API
 
+# Default request timeout (seconds). Override via Settings.openai_timeout.
+# The SDK default is 600s, which is far too long for an interactive turn —
+# a hung upstream would hold a DB pool slot and worker for ten minutes.
+_DEFAULT_REQUEST_TIMEOUT = 60.0
+_DEFAULT_MAX_RETRIES = 2
+
+# Module-level singletons so we don't pay the httpx pool setup cost on every
+# turn. Keyed by api_key; safe because keys are tenant-agnostic in this app.
+_openai_clients: dict[str, "OpenAIClient"] = {}
+_anthropic_clients: dict[str, "AnthropicClient"] = {}
+_clients_lock = threading.Lock()
+
 
 # ── OpenAI client ──────────────────────────────────────────────────────────────
 
 class OpenAIClient:
-    def __init__(self, api_key: str) -> None:
+    def __init__(
+        self,
+        api_key: str,
+        *,
+        timeout: float = _DEFAULT_REQUEST_TIMEOUT,
+        max_retries: int = _DEFAULT_MAX_RETRIES,
+    ) -> None:
         from openai import AsyncOpenAI
-        self._client = AsyncOpenAI(api_key=api_key)
+        # Explicit timeout/max_retries override the SDK's 600s/2 defaults.
+        self._client = AsyncOpenAI(
+            api_key=api_key,
+            timeout=timeout,
+            max_retries=max_retries,
+        )
 
     async def stream_turn(
         self,
         messages: list[dict],
         openai_tools: list[dict],
         model: str,
+        max_tokens: int | None = None,
     ) -> AsyncIterator[dict]:
         stream = await self._client.chat.completions.create(
             model=model,
@@ -63,6 +88,7 @@ class OpenAIClient:
             parallel_tool_calls=False,
             stream=True,
             stream_options={"include_usage": True},
+            **({"max_tokens": max_tokens} if max_tokens else {}),
         )
         async for chunk in stream:
             if chunk.usage:
@@ -200,9 +226,19 @@ def _to_anthropic_tools(openai_tools: list[dict]) -> list[dict]:
 # ── Anthropic client ───────────────────────────────────────────────────────────
 
 class AnthropicClient:
-    def __init__(self, api_key: str) -> None:
+    def __init__(
+        self,
+        api_key: str,
+        *,
+        timeout: float = _DEFAULT_REQUEST_TIMEOUT,
+        max_retries: int = _DEFAULT_MAX_RETRIES,
+    ) -> None:
         import anthropic as _anthropic
-        self._client = _anthropic.AsyncAnthropic(api_key=api_key)
+        self._client = _anthropic.AsyncAnthropic(
+            api_key=api_key,
+            timeout=timeout,
+            max_retries=max_retries,
+        )
 
     async def stream_turn(
         self,
@@ -325,11 +361,38 @@ class AnthropicClient:
 # ── Factory ────────────────────────────────────────────────────────────────────
 
 def make_llm_client(model: str, settings) -> OpenAIClient | AnthropicClient:
-    """Return the correct LLM client for *model*."""
+    """
+    Return a cached LLM client for *model*.
+
+    Clients are cached per-API-key so we don't pay httpx pool setup on every
+    turn. Timeouts come from ``settings.openai_timeout`` (defaults to 60s).
+    """
+    timeout = float(getattr(settings, "openai_timeout", _DEFAULT_REQUEST_TIMEOUT) or _DEFAULT_REQUEST_TIMEOUT)
+
     if model in ANTHROPIC_MODELS:
-        if not settings.anthropic_api_key:
+        api_key = (settings.anthropic_api_key or "").strip()
+        if not api_key:
             raise ValueError(
                 f"ANTHROPIC_API_KEY is not set in .env — required for model {model!r}"
             )
-        return AnthropicClient(api_key=settings.anthropic_api_key)
-    return OpenAIClient(api_key=settings.openai_api_key)
+        with _clients_lock:
+            client = _anthropic_clients.get(api_key)
+            if client is None:
+                client = AnthropicClient(api_key=api_key, timeout=timeout)
+                _anthropic_clients[api_key] = client
+            return client
+
+    api_key = (settings.openai_api_key or "").strip()
+    if not api_key:
+        # Mirror the Anthropic branch above: refuse to build a client with an
+        # empty key, which would otherwise cache under "" and return 401s on
+        # every request without an obvious cause.
+        raise ValueError(
+            f"OPENAI_API_KEY is not set in .env — required for model {model!r}"
+        )
+    with _clients_lock:
+        client = _openai_clients.get(api_key)
+        if client is None:
+            client = OpenAIClient(api_key=api_key, timeout=timeout)
+            _openai_clients[api_key] = client
+        return client

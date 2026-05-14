@@ -235,9 +235,17 @@ async def _execute_webhook(pool, row, arguments: dict) -> dict:
         body = arguments
 
     try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            resp = await client.request(method, url, json=body, headers=headers)
-            resp.raise_for_status()
+        from server.tools.safe_http import safe_request
+        resp = await safe_request(
+            method,
+            url,
+            json=body,
+            headers=headers,
+            timeout=15.0,
+            follow_redirects=False,
+            max_body_bytes=_MAX_RESPONSE_BYTES * 2,
+        )
+        resp.raise_for_status()
 
         # Bug 3 fix: actually return the response body so the LLM can use it
         # for lookup-style actions ("look up order #1234 and tell me the status").

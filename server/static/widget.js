@@ -12,6 +12,9 @@
   var script = document.currentScript;
   var projectId = script && script.getAttribute("data-project-id");
   var apiBase = (script && script.getAttribute("data-api-base")) || (window.location.origin || "").replace(/\/$/, "");
+  // Fullscreen mode: used by /embed/<id> page so mobile WebViews get a full-window chat
+  // with no launcher button. Hosts can also dismiss via postMessage 'botgpt:close'.
+  var fullscreen = !!(script && script.getAttribute("data-fullscreen") === "1");
 
   if (!projectId) {
     console.error("BotGPT: data-project-id attribute is required.");
@@ -194,6 +197,12 @@
         "#botgpt-root .botgpt-btn-wrap{bottom:16px;right:16px}" +
         "#botgpt-root .botgpt-panel{bottom:0;right:0;left:0;width:100%;max-width:100%;height:100%;max-height:100%;border-radius:0;border-bottom-left-radius:0;border-bottom-right-radius:0}" +
       "}" +
+
+      /* ── EXPLICIT FULLSCREEN (for /embed/<id> mobile WebView page) ── */
+      "#botgpt-root.botgpt-fullscreen .botgpt-panel{position:fixed;top:0;right:0;bottom:0;left:0;width:100%;max-width:100%;height:100%;max-height:100%;border-radius:0;box-shadow:none;animation:none}" +
+      "#botgpt-root.botgpt-fullscreen .botgpt-panel.hidden{display:flex}" +
+      "#botgpt-root.botgpt-fullscreen .botgpt-btn-wrap{display:none}" +
+      "#botgpt-root.botgpt-fullscreen .botgpt-close{display:flex}" +
 
       /* ── HEADER ── */
       "#botgpt-root .botgpt-header{padding:12px 16px;display:flex;align-items:center;gap:10px;flex-shrink:0;margin:0}" +
@@ -569,7 +578,12 @@
         var lastMsg = messages.length > 0 ? messages[messages.length - 1] : null;
         if (lastMsg && lastMsg.role === "user") body.message = lastMsg.content;
         fetch(apiBase + "/api/widget/handoff", {
-          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-BotGPT-Project-Id": String(projectId || ""),
+          },
+          body: JSON.stringify(body),
         }).catch(function () {});
 
         emailDiv.remove();
@@ -625,7 +639,12 @@
 
     if (useStream) {
       fetch(apiBase + "/api/widget/query/stream", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-BotGPT-Project-Id": String(projectId || ""),
+        },
+        body: JSON.stringify(body),
       })
         .then(function (res) {
           if (res.status === 429) {
@@ -635,6 +654,18 @@
             }, function () {
               return Promise.reject({ rateLimited: true, seconds: 60 });
             });
+          }
+          if (res.status === 402) {
+            return res.json().then(function (d) {
+              var detail = (d && d.detail) ? d.detail : null;
+              var msg = (typeof detail === "string") ? detail : "Monthly message quota reached. Please upgrade your plan or wait for the quota to reset.";
+              return Promise.reject({ quotaExceeded: true, message: msg });
+            }, function () {
+              return Promise.reject({ quotaExceeded: true, message: "Monthly message quota reached." });
+            });
+          }
+          if (res.status === 409) {
+            return Promise.reject({ message: "A previous message is still being processed. Please wait a moment." });
           }
           if (!res.ok || !res.body) throw new Error("unavailable");
           return res;
@@ -725,22 +756,42 @@
                     if (!botParts) { botParts = typingParts || appendMessage("bot", "", false); }
                     if (botParts) {
                       if (toolStatusEl) { toolStatusEl.remove(); toolStatusEl = null; }
-                      var actionLabel = (evt.name || "action").replace(/_/g, " ");
+                      var actionLabel = String(evt.name || "action").replace(/_/g, " ");
                       var card = document.createElement("div");
                       card.className = "botgpt-confirm-card";
-                      card.innerHTML = '<p class="botgpt-confirm-title">Confirm: ' + actionLabel + '</p>' +
-                        '<p class="botgpt-confirm-args">' + JSON.stringify(evt.arguments || {}) + '</p>' +
-                        '<div class="botgpt-confirm-buttons">' +
-                        '<button class="botgpt-confirm-approve">Approve</button>' +
-                        '<button class="botgpt-confirm-deny">Deny</button>' +
-                        '</div>';
+                      // Build the card with createElement + textContent — never
+                      // splice tool-call name/args into HTML. Both fields come
+                      // from a server SSE stream that ultimately reflects model
+                      // output, which is untrusted.
+                      var titleEl = document.createElement("p");
+                      titleEl.className = "botgpt-confirm-title";
+                      titleEl.textContent = "Confirm: " + actionLabel;
+                      var argsEl = document.createElement("p");
+                      argsEl.className = "botgpt-confirm-args";
+                      try { argsEl.textContent = JSON.stringify(evt.arguments || {}); }
+                      catch (_) { argsEl.textContent = "{}"; }
+                      var btnRow = document.createElement("div");
+                      btnRow.className = "botgpt-confirm-buttons";
+                      var approveBtn = document.createElement("button");
+                      approveBtn.className = "botgpt-confirm-approve";
+                      approveBtn.type = "button";
+                      approveBtn.textContent = "Approve";
+                      var denyBtn = document.createElement("button");
+                      denyBtn.className = "botgpt-confirm-deny";
+                      denyBtn.type = "button";
+                      denyBtn.textContent = "Deny";
+                      btnRow.appendChild(approveBtn);
+                      btnRow.appendChild(denyBtn);
+                      card.appendChild(titleEl);
+                      card.appendChild(argsEl);
+                      card.appendChild(btnRow);
                       botParts.bubble.appendChild(card);
                       var ptid = evt.pending_turn_id;
-                      card.querySelector(".botgpt-confirm-approve").addEventListener("click", function () {
+                      approveBtn.addEventListener("click", function () {
                         card.remove();
                         sendMessage(null, { pending_turn_id: ptid, approved: true });
                       });
-                      card.querySelector(".botgpt-confirm-deny").addEventListener("click", function () {
+                      denyBtn.addEventListener("click", function () {
                         card.remove();
                         sendMessage(null, { pending_turn_id: ptid, approved: false });
                       });
@@ -787,6 +838,20 @@
             if (messagesEl) messagesEl.scrollTop = messagesEl.scrollHeight;
             return;
           }
+          if (err && err.quotaExceeded) {
+            removeTypingIndicator();
+            if (inputEl) inputEl.disabled = false;
+            appendMessage("bot", err.message || "Monthly message quota reached.", false);
+            if (messagesEl) messagesEl.scrollTop = messagesEl.scrollHeight;
+            return;
+          }
+          if (err && err.message && !err.unavailable) {
+            removeTypingIndicator();
+            if (inputEl) inputEl.disabled = false;
+            appendMessage("bot", err.message, false);
+            if (messagesEl) messagesEl.scrollTop = messagesEl.scrollHeight;
+            return;
+          }
           _sendNonStreaming(body, typingParts);
         });
     } else {
@@ -797,7 +862,12 @@
   function _sendNonStreaming(body, existingTypingParts) {
     if (!existingTypingParts) appendMessage("bot", null, true);
     fetch(apiBase + "/api/widget/query", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-BotGPT-Project-Id": String(projectId || ""),
+      },
+      body: JSON.stringify(body),
     })
       .then(function (res) {
         return res.text().then(function (text) {
@@ -1064,11 +1134,33 @@
           config.themes_available  = data.themes_available || "limited";
           config.custom_css        = data.custom_css       || "";
           if (config.custom_css) {
+            // Defence in depth: the server sanitises custom_css via tinycss2,
+            // but we ALSO scope every rule to #botgpt-root so even a bypass
+            // can't restyle the host page or exfiltrate via universal
+            // selectors. Selectors that already mention #botgpt-root are
+            // passed through; others are prefixed.
+            var scopedCss = (function (raw) {
+              // Naive scoping: prefix every selector list with #botgpt-root.
+              // Rule boundaries detected by '{' — works for flat rule-sets
+              // emitted by our sanitiser (which itself drops nested @-rules
+              // except @media/@supports/@keyframes/@font-face).
+              try {
+                return String(raw).replace(/(^|\})\s*([^{}@]+)\{/g, function (_, brace, sel) {
+                  var parts = sel.split(",").map(function (s) {
+                    s = s.trim();
+                    if (!s) return s;
+                    if (s.indexOf("#botgpt-root") !== -1) return s;
+                    return "#botgpt-root " + s;
+                  });
+                  return brace + " " + parts.join(", ") + " {";
+                });
+              } catch (_) { return ""; }
+            })(config.custom_css);
             var existingCustomStyle = document.getElementById("botgpt-custom-css");
             if (existingCustomStyle) existingCustomStyle.parentNode.removeChild(existingCustomStyle);
             var customStyle = document.createElement("style");
             customStyle.id = "botgpt-custom-css";
-            customStyle.textContent = config.custom_css;
+            customStyle.textContent = scopedCss;
             document.head.appendChild(customStyle);
           }
         }
@@ -1082,21 +1174,59 @@
     injectBaseStyles();
     root = document.createElement("div");
     root.id = "botgpt-root";
+    if (fullscreen) root.classList.add("botgpt-fullscreen");
     document.body.appendChild(root);
     loadConfig(function () {
       lang = config.language || "en";
-      btn = createButton();
+
+      // Auto-adopt pre-load identity injected by the host page (used by the
+      // /embed/<id> mobile WebView page which decodes it from URL hash).
+      try {
+        if (!userIdentity && window.__botgpt_identity) {
+          userIdentity = window.__botgpt_identity;
+        }
+      } catch (_) {}
+
       var p = createPanel();
-      btnWrap = document.createElement("div");
-      btnWrap.className = "botgpt-btn-wrap";
-      btnWrap.appendChild(btn);
-      if (config.bot_name) {
-        var lbl = document.createElement("div"); lbl.className = "botgpt-name-label"; lbl.textContent = config.bot_name; btnWrap.appendChild(lbl);
+
+      if (!fullscreen) {
+        btn = createButton();
+        btnWrap = document.createElement("div");
+        btnWrap.className = "botgpt-btn-wrap";
+        btnWrap.appendChild(btn);
+        if (config.bot_name) {
+          var lbl = document.createElement("div"); lbl.className = "botgpt-name-label"; lbl.textContent = config.bot_name; btnWrap.appendChild(lbl);
+        }
+        root.appendChild(btnWrap);
       }
-      root.appendChild(btnWrap);
       root.appendChild(p);
-      btn.addEventListener("click", toggle);
+
+      if (btn) btn.addEventListener("click", toggle);
       injectDynamicStyles();
+
+      if (fullscreen) {
+        // Open immediately — fullscreen mode has no launcher button.
+        open = true;
+        if (p) {
+          p.classList.remove("hidden");
+          renderWelcome();
+          if (inputEl) inputEl.focus();
+        }
+        // Forward close-button clicks to the host so iOS/Android WebView can
+        // dismiss the chat (handled via WKWebView userContentController or
+        // Android's WebChromeClient.onCloseWindow / postMessage handler).
+        try {
+          var closeBtn = p && p.querySelector(".botgpt-close");
+          if (closeBtn) {
+            closeBtn.addEventListener("click", function (e) {
+              e.preventDefault(); e.stopPropagation();
+              try { window.parent && window.parent.postMessage("botgpt:close", "*"); } catch (_) {}
+              try { window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.botgpt && window.webkit.messageHandlers.botgpt.postMessage("close"); } catch (_) {}
+              try { window.BotGPTAndroid && window.BotGPTAndroid.onClose && window.BotGPTAndroid.onClose(); } catch (_) {}
+            }, true);
+          }
+        } catch (_) {}
+      }
     });
   }
 

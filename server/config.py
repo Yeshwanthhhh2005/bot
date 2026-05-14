@@ -166,6 +166,100 @@ class Settings(BaseSettings):
     # Falls back to the request's base URL when not set — fine for local dev.
     base_url: str = ""
 
+    # Production safety toggles
+    mock_billing: bool = False
+    allow_debug_endpoints: bool = False
+    enforce_https: bool = True
+    # Hard cap on per-tenant OpenAI/Anthropic spend in USD per calendar month.
+    # 0 disables the cap. Overridable per-project via projects.monthly_usd_budget.
+    default_monthly_usd_budget: float = 0.0
+    # Retention in days for chat_messages / tool_egress_log / audit_log.
+    # 0 disables auto-purge. Overridable per-project.
+    default_retention_days: int = 0
+    # If true, refuse JWTs signed with HS256 even when a JWT secret is present.
+    # Forces ES256 / RS256 / Supabase JWKS path — recommended for production.
+    require_asymmetric_jwt: bool = False
+
+
+class ConfigValidationError(RuntimeError):
+    """Raised at startup when production config is unsafe to launch with."""
+
+
+# Substrings that strongly indicate a placeholder. To minimise false
+# positives on legitimate values that happen to contain "test" or "example"
+# elsewhere (e.g. a real key string `prod-test-mode-flag` or a hostname
+# `example.com` in an allowlist), match these only at value boundaries:
+# either the value starts with the pattern, equals it, or ends with it.
+_PLACEHOLDER_PATTERNS = (
+    "your-", "your_", "changeme", "change-me", "placeholder",
+    "xxxx", "dummy", "fill-me", "fill_me", "<your",
+)
+# Exact-match-only placeholders (won't false-positive on real secrets).
+_PLACEHOLDER_EXACT = frozenset({
+    "test", "example", "test-secret", "test-key", "example-key",
+    "sk-...", "sk-proj-...", "whsec_...", "price_...", "eyJ...",
+})
+
+
+def _looks_like_placeholder(value: str) -> bool:
+    v = (value or "").strip().lower()
+    if not v:
+        return True
+    if v in _PLACEHOLDER_EXACT:
+        return True
+    # Anchor to start/end so internal substrings don't false-positive.
+    return any(v.startswith(p) or v.endswith(p) for p in _PLACEHOLDER_PATTERNS)
+
+
+def validate_production_config(s: Settings) -> list[str]:
+    """
+    Return a list of fatal misconfigurations for production.
+    Empty list = safe to boot. Non-empty = refuse to start.
+    """
+    import os as _os
+    # Pytest / CI test runs should never trip the validator even when the
+    # environment is set to "production" for the purposes of integration
+    # testing the production code path.
+    if _os.getenv("PYTEST_CURRENT_TEST") or _os.getenv("BOTGPT_BYPASS_PROD_VALIDATOR") == "1":
+        return []
+    if s.environment != "production":
+        return []
+
+    errors: list[str] = []
+
+    if not s.database_url or _looks_like_placeholder(s.database_url):
+        errors.append("DATABASE_URL is missing or a placeholder")
+    if not s.openai_api_key or _looks_like_placeholder(s.openai_api_key):
+        errors.append("OPENAI_API_KEY is missing or a placeholder")
+    if not s.supabase_jwt_secret or _looks_like_placeholder(s.supabase_jwt_secret):
+        errors.append("SUPABASE_JWT_SECRET is missing or a placeholder")
+
+    # CORS=* with auth header is technically OK (no cookies) but we refuse it
+    # in production to keep cross-origin abuse surface small. Also reject
+    # any list-form value that contains a "*" entry.
+    cors_raw = (s.cors_origins or "").strip()
+    cors_parts = [p.strip() for p in cors_raw.split(",") if p.strip()]
+    if not cors_raw or "*" in cors_parts or cors_raw == "*":
+        errors.append(
+            "CORS_ORIGINS must be an explicit allowlist in production "
+            "(e.g. 'https://app.botgpt.ai,https://dashboard.botgpt.ai'). "
+            "'*' or empty is refused."
+        )
+
+    if s.mock_billing:
+        errors.append("MOCK_BILLING=true in production — would disable all plan/quota checks")
+    if s.allow_debug_endpoints:
+        errors.append("ALLOW_DEBUG_ENDPOINTS=true in production — would expose /api/auth/debug-token")
+
+    if s.storage_backend == "local":
+        # Container-local disk dies with the pod; refuse it in prod.
+        errors.append(
+            "STORAGE_BACKEND=local in production — uploaded documents would be lost on restart. "
+            "Set STORAGE_BACKEND=s3 and configure S3_* env vars."
+        )
+
+    return errors
+
 
 @lru_cache
 def get_settings() -> Settings:

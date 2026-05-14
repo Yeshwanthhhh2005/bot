@@ -61,6 +61,7 @@ from server.routes import customers as customers_routes
 from server.routes import evals as evals_routes
 from server.routes import egress_log as egress_log_routes
 from server.routes import webhook_receiver as webhook_receiver_routes
+from server.routes import quick_questions as quick_questions_routes
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -82,6 +83,21 @@ async def lifespan(_app: FastAPI):
     get_settings.cache_clear()
 
     s = get_settings()
+
+    # ── Production safety gate ────────────────────────────────────────────────
+    # Refuse to boot if .env contains placeholder or unsafe values in prod.
+    from server.config import validate_production_config, ConfigValidationError
+    _prod_errors = validate_production_config(s)
+    if _prod_errors:
+        msg = (
+            "Refusing to start in production: unsafe configuration detected. "
+            "Fix the following before launch:\n  - "
+            + "\n  - ".join(_prod_errors)
+        )
+        logger.error(msg)
+        # Make the failure loud — orchestrators will restart-loop and surface it.
+        raise ConfigValidationError(msg)
+
     _db_url = (s.database_url or "").strip()
     _cwd_env = Path.cwd() / ".env"
     logger.info(
@@ -185,9 +201,47 @@ async def lifespan(_app: FastAPI):
             "See .env.example for the full S3 configuration."
         )
 
+    # ── Background cleanup: expired pending_turns ─────────────────────────────
+    # The dedicated retention worker (below) also evicts expired pending_turns
+    # every hour, but we keep this 5-minute sweep so paused turns can be
+    # recovered/expired more responsively.
+    async def _cleanup_pending_turns() -> None:
+        while True:
+            await asyncio.sleep(300)  # every 5 minutes
+            try:
+                from server.database import get_pool as _gp
+                _pool = await _gp()
+                async with _pool.acquire() as _conn:
+                    result = await _conn.execute(
+                        "DELETE FROM pending_turns WHERE expires_at < now()"
+                    )
+                logger.debug("pending_turns cleanup: %s", result)
+            except Exception as _e:
+                logger.warning("pending_turns cleanup failed: %s", _e)
+
+    from server.background import spawn as _spawn, drain as _drain_bg
+    _spawn(_cleanup_pending_turns(), name="pending-turns-cleanup")
+
+    # Hourly retention worker — purges per-project chat/egress/audit history
+    # past the configured horizon. No-op for projects with retention_days=0.
+    try:
+        from server.retention import start_retention_worker
+        from server.database import get_pool as _gp2
+        _pool_for_retention = await _gp2()
+        if _pool_for_retention is not None:
+            await start_retention_worker(_pool_for_retention)
+            logger.info("Retention worker started.")
+    except Exception:
+        logger.exception("Failed to start retention worker (continuing).")
+
     try:
         yield
     finally:
+        # Drain in-flight background tasks (logging audit, telemetry, etc.)
+        try:
+            await _drain_bg(timeout=3.0)
+        except Exception:
+            logger.exception("Background drain failed.")
         await close_db()
         logger.info("Database pool closed")
 
@@ -256,29 +310,62 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
         body["request_id"] = correlation_id
     return JSONResponse(status_code=500, content=body)
 
+# CORS / rate-limit / Sentry helpers all read configuration at module import
+# time, BEFORE the lifespan validator runs. To stop a misconfigured prod
+# from binding middleware against placeholder values, run the validator
+# eagerly here too (it's idempotent and skipped under pytest).
+try:
+    from server.config import (
+        get_settings as _gs_eager,
+        validate_production_config as _validate_eager,
+        ConfigValidationError as _CfgErr,
+    )
+    _eager_errors = _validate_eager(_gs_eager())
+    if _eager_errors:
+        # Surface the same crash-loud failure here so middleware doesn't
+        # silently capture stale values before lifespan can complain.
+        raise _CfgErr(
+            "Refusing to import server.main in production with unsafe config:\n  - "
+            + "\n  - ".join(_eager_errors)
+        )
+except _CfgErr:
+    raise
+except Exception:
+    # Don't let import-time validation failure mask other bugs in dev.
+    pass
+
+
 # CORS: dashboard (Vite) and widget on customer sites; set CORS_ORIGINS=* for any-origin widget
 # In production, set CORS_ORIGINS to explicit comma-separated origins (e.g. https://app.example.com) for security.
 def _cors_config():
     from server.config import get_settings
     s = get_settings()
     raw = (getattr(s, "cors_origins", "") or "").strip()
-    if s.environment == "production" and (not raw or raw == "*"):
-        logger.warning(
-            "Production CORS: set CORS_ORIGINS to explicit origins (e.g. https://yourdomain.com). "
-            "Currently allowing default dev origins only."
-        )
+    is_prod = s.environment == "production"
+
+    # Production: CORS=* is refused. Validator already blocked startup, but defend in depth.
+    if is_prod and (not raw or raw == "*"):
+        # Fail closed — empty allowlist rather than silently widening.
+        return [], False
+
     if raw == "*":
-        return ["*"], False  # any origin for widget; credentials forbidden with *
-    base = [
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-        "http://localhost:5174",
-        "http://127.0.0.1:5174",
-        "http://localhost:5175",
-        "http://127.0.0.1:5175",
-        "http://localhost:5050",
-        "http://127.0.0.1:5050",
-    ]
+        return ["*"], False  # dev-only any-origin
+
+    # Dev defaults: local Vite ports. Never included in prod.
+    base = (
+        []
+        if is_prod
+        else [
+            "http://localhost:5173",
+            "http://127.0.0.1:5173",
+            "http://localhost:5174",
+            "http://127.0.0.1:5174",
+            "http://localhost:5175",
+            "http://127.0.0.1:5175",
+            "http://localhost:5050",
+            "http://127.0.0.1:5050",
+        ]
+    )
     extra = [x.strip() for x in raw.split(",") if x.strip()]
     return base + extra, True
 
@@ -329,30 +416,45 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next) -> StarletteResponse:
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["X-XSS-Protection"] = "1; mode=block"
+        # X-XSS-Protection is deprecated; modern browsers ignore it. Send only
+        # because some legacy scanners check for its presence.
+        response.headers["X-XSS-Protection"] = "0"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+        # Cross-origin isolation hardening for the dashboard origin.
+        response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
+        response.headers.setdefault("Cross-Origin-Resource-Policy", "same-origin")
         # HSTS: only in production — dev runs on plain HTTP.
         from server.config import get_settings
         if get_settings().environment == "production":
-            response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+            response.headers["Strict-Transport-Security"] = (
+                "max-age=31536000; includeSubDomains; preload"
+            )
         path = request.scope.get("path", "")
         response.headers["X-Frame-Options"] = "SAMEORIGIN" if path == "/widget-preview" else "DENY"
         # Widget API paths are embedded on external sites; all other paths forbid framing.
-        if path.startswith("/api/widget/") or path == "/widget-preview":
+        if path.startswith("/api/widget/") or path == "/widget-preview" or path == "/widget.v1.js":
             csp_frame = "*"
+            # Cross-origin resource policy must allow external sites for widget assets.
+            response.headers["Cross-Origin-Resource-Policy"] = "cross-origin"
         else:
             csp_frame = "'none'"
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; "
             "script-src 'self'; "
-            "style-src 'self' 'unsafe-inline'; "
+            # 'unsafe-inline' is still required for Tailwind-generated style
+            # attributes. We compensate by sanitising any user-provided CSS in
+            # css_sanitizer.py and by scoping it to #botgpt-root.
+            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
             "img-src 'self' data: https:; "
-            "font-src 'self' https://fonts.gstatic.com; "
+            "font-src 'self' https://fonts.gstatic.com data:; "
             "connect-src 'self' https://api.openai.com https://*.supabase.co https://*.stripe.com; "
+            "object-src 'none'; "
+            "frame-src 'self' https://js.stripe.com https://hooks.stripe.com; "
             f"frame-ancestors {csp_frame}; "
             "base-uri 'self'; "
-            "form-action 'self';"
+            "form-action 'self'; "
+            "upgrade-insecure-requests;"
         )
         return response
 
@@ -483,6 +585,7 @@ app.include_router(customers_routes.router)
 app.include_router(evals_routes.router)
 app.include_router(egress_log_routes.router)
 app.include_router(webhook_receiver_routes.router)
+app.include_router(quick_questions_routes.router)
 
 
 # ----- Phase 5: Widget (embed script + preview page) -----
@@ -527,6 +630,79 @@ def serve_widget_js(request: Request):
 def serve_widget_v1_js(request: Request):
     """Pinned widget route for embed snippets — longer cache, stable URL."""
     return _widget_response(request, max_age=3600)
+
+
+@app.get("/embed/{project_id}")
+def embed_fullscreen(project_id: str, request: Request):
+    """Fullscreen chat page for mobile WebView embedding.
+
+    Customer apps load this URL in a WebView (iOS WKWebView, Android WebView,
+    React Native WebView, Flutter InAppWebView) to get the same chat UX as
+    the website widget without writing any native chat code.
+
+    Optional URL hash params (not sent to the server — kept out of logs):
+      #userIdentity=<base64-url-encoded JSON {email,external_id,signed_jwt}>
+    """
+    import html as _html
+    from fastapi.responses import HTMLResponse
+
+    pid = (project_id or "").strip()
+    if not pid:
+        return HTMLResponse("Missing project_id", status_code=400)
+
+    # Validate UUID shape to avoid reflecting arbitrary input into HTML
+    try:
+        from uuid import UUID as _UUID
+        _UUID(pid)
+    except Exception:
+        return HTMLResponse("Invalid project_id", status_code=400)
+
+    escaped_pid = _html.escape(pid, quote=True)
+    base = str(request.base_url).rstrip("/")
+    escaped_base = _html.escape(base, quote=True)
+
+    html = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="format-detection" content="telephone=no" />
+<title>Chat</title>
+<style>
+html,body{{margin:0;padding:0;height:100%;width:100%;overflow:hidden;overscroll-behavior:contain;background:#fff;-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none}}
+body{{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}}
+</style>
+</head>
+<body>
+<script>
+// Decode identity from URL hash (#userIdentity=<base64 JSON>) before the widget
+// loads. Hash fragments are not sent to the server, so this avoids leaking the
+// signed JWT into access logs or Referer headers.
+(function(){{
+  try {{
+    var h = (window.location.hash || "").replace(/^#/, "");
+    if (!h) return;
+    var pairs = h.split("&"), params = {{}};
+    for (var i = 0; i < pairs.length; i++) {{
+      var p = pairs[i], idx = p.indexOf("=");
+      if (idx > 0) params[p.slice(0, idx)] = decodeURIComponent(p.slice(idx + 1));
+    }}
+    if (params.userIdentity) {{
+      // base64url decode + JSON parse
+      var raw = params.userIdentity.replace(/-/g, "+").replace(/_/g, "/");
+      while (raw.length % 4) raw += "=";
+      try {{ window.__botgpt_identity = JSON.parse(decodeURIComponent(escape(atob(raw)))); }}
+      catch (_) {{ window.__botgpt_identity = JSON.parse(atob(raw)); }}
+    }}
+  }} catch (_) {{}}
+}})();
+</script>
+<script src="{escaped_base}/widget.v1.js" data-project-id="{escaped_pid}" data-api-base="{escaped_base}" data-fullscreen="1"></script>
+</body>
+</html>"""
+    return HTMLResponse(content=html)
 
 
 @app.get("/widget-preview")

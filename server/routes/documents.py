@@ -314,7 +314,9 @@ async def _embed_document_task(doc_id: UUID) -> None:
             # Fetch project_id so we can invalidate the query cache for this project
             proj_row = await conn.fetchrow("SELECT project_id FROM documents WHERE id = $1", doc_id)
         if proj_row:
-            await query_cache.adelete_prefix("q:")
+            # Scope the wipe to this project's cached answers — the global "q:"
+            # prefix used to nuke every project's cache on any doc embed.
+            await query_cache.adelete_prefix(f"q:{proj_row['project_id']}:")
         elapsed = time.monotonic() - t0
         logger.info("embed_document done: doc_id=%s chunks=%s elapsed=%.2fs", doc_id, len(rows), elapsed)
     except Exception as e:
@@ -383,6 +385,30 @@ async def upload_documents(
     STREAM_CHUNK_SIZE = 1024 * 1024  # 1 MiB
 
     result: list[DocumentOut] = []
+    # MIME bytes → allowed extensions. Used to refute extension-spoofing.
+    # We deliberately DO NOT trust a generic "application/zip" as docx/xlsx
+    # — libmagic can't tell an Office Open XML package from an arbitrary
+    # zip just by sniffing. Real docx/xlsx files have their own MIME types
+    # *if* libmagic was built with the office-mime database; otherwise the
+    # zip-internals check below (looks for `[Content_Types].xml`) is the
+    # authoritative test.
+    _ALLOWED_MIME = {
+        "application/pdf": {".pdf"},
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document": {".docx"},
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {".xlsx"},
+        "text/plain": {".txt", ".csv"},
+        "text/csv": {".csv"},
+        "application/csv": {".csv"},
+    }
+    # MIME types we explicitly accept as a generic zip but require the
+    # zip-internals check to differentiate (see below). When the sniff is
+    # exactly this, we let the zip inspection decide.
+    _GENERIC_ZIP_MIMES = {"application/zip", "application/octet-stream"}
+    try:
+        import magic as _magic  # python-magic (libmagic binding)
+    except Exception:
+        _magic = None  # graceful degradation on platforms without libmagic
+
     for uf in files:
         filename = uf.filename or "document"
         ext = Path(filename).suffix.lower()
@@ -424,6 +450,75 @@ async def upload_documents(
             async with pool.acquire() as conn:
                 await conn.execute("DELETE FROM documents WHERE id = $1", doc_id)
             raise HTTPException(500, detail="File upload failed. Please try again.")
+
+        # ── MIME sniff (defend against extension-spoof) ────────────────────────
+        if _magic is not None:
+            try:
+                sniffed = _magic.from_buffer(buf.getvalue()[:8192], mime=True)
+            except Exception:
+                sniffed = ""
+            # For docx/xlsx the sniffer often returns a generic zip — defer
+            # the decision to the zip-internals check.
+            if ext in (".docx", ".xlsx") and sniffed in _GENERIC_ZIP_MIMES:
+                pass  # accept tentatively; zip inspection below is the gate
+            else:
+                allowed_exts_for_mime = _ALLOWED_MIME.get(sniffed, set())
+                if allowed_exts_for_mime and ext not in allowed_exts_for_mime:
+                    async with pool.acquire() as conn:
+                        await conn.execute("DELETE FROM documents WHERE id = $1", doc_id)
+                    raise HTTPException(
+                        400,
+                        detail=(
+                            f"File content does not match extension: {filename} "
+                            f"(sniffed as {sniffed})"
+                        ),
+                    )
+
+        # ── Zip-bomb + Office-format authenticity check for docx/xlsx ─────────
+        if ext in (".docx", ".xlsx"):
+            try:
+                import zipfile as _zipfile
+                file_bytes_actual = len(buf.getvalue())
+                with _zipfile.ZipFile(io.BytesIO(buf.getvalue())) as zf:
+                    names = zf.namelist()
+                    members = zf.infolist()
+                    # Real Office Open XML packages carry this manifest at
+                    # the root. Reject anything missing it as not-actually-
+                    # a-docx/xlsx (defeats `mv evil.zip evil.docx`).
+                    if "[Content_Types].xml" not in names:
+                        raise ValueError(
+                            "missing [Content_Types].xml — not a valid Office package"
+                        )
+                    if ext == ".docx" and not any(
+                        n.startswith("word/") for n in names
+                    ):
+                        raise ValueError("docx missing word/ directory")
+                    if ext == ".xlsx" and not any(
+                        n.startswith("xl/") for n in names
+                    ):
+                        raise ValueError("xlsx missing xl/ directory")
+                    if len(members) > 2000:
+                        raise ValueError("archive contains too many members (>2000)")
+                    uncompressed_total = sum(m.file_size for m in members)
+                    compressed_total = sum(m.compress_size for m in members)
+                    # Zip-bomb: compression ratio of the ACTUAL file. Office
+                    # docs rarely exceed ~5x; we allow up to 100x to leave
+                    # generous headroom but cap absolute uncompressed size.
+                    if compressed_total > 0 and (uncompressed_total / max(1, compressed_total)) > 100:
+                        raise ValueError(
+                            f"compression ratio {uncompressed_total // max(1, compressed_total)}x exceeds 100x"
+                        )
+                    if uncompressed_total > 250 * 1024 * 1024:
+                        raise ValueError("uncompressed size exceeds 250MB")
+                    if file_bytes_actual > 0 and uncompressed_total / file_bytes_actual > 100:
+                        raise ValueError("uncompressed/file-size ratio exceeds 100x")
+            except (_zipfile.BadZipFile, ValueError) as exc:
+                async with pool.acquire() as conn:
+                    await conn.execute("DELETE FROM documents WHERE id = $1", doc_id)
+                raise HTTPException(
+                    400,
+                    detail=f"Rejected suspicious archive {filename}: {exc}",
+                )
 
         await check_file_size_limit(pool, current_user.user_id, total_read)
 

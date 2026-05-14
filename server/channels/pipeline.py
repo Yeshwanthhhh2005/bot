@@ -408,9 +408,49 @@ async def process_query(
         except Exception as e:
             logger.exception("process_query: retrieval failed project_id=%s: %s", project_id, e)
 
-    # ── Strict mode + no context → fallback without GPT ─────────────────────
+    # ── Self-Healing RAG branch (opt-in via chatbot_config.self_healing) ─────
+    # Bypasses single-shot generation in favor of a LangGraph cycle that
+    # retrieves, generates, critiques, and retries with a reformulated query
+    # before falling back. Cannot be combined with `enable_actions` (function
+    # calling); strict_mode/skip_retrieval still take precedence.
     _skip_cache = False
-    if cfg.get("strict_mode") and not chunks and not skip_retrieval:
+    if (
+        cfg.get("self_healing")
+        and not skip_retrieval
+        and not cfg.get("enable_actions")
+    ):
+        from server.channels.self_healing_rag import run_self_healing_rag
+        try:
+            sh_result = await run_self_healing_rag(
+                pool=pool,
+                project_id=project_id,
+                question=question,
+                system_prompt=system_prompt,
+                history=history_messages,
+                top_k=rag_profile["top_k"],
+                similarity_threshold=settings.rag_similarity_threshold,
+                max_context_chars=rag_profile["max_context_chars"],
+                chat_model=settings.chat_model,
+                fallback_answer=fallback,
+            )
+            answer = sh_result["answer"]
+            sources = sh_result["sources"] or sources
+            suggested_topics = []
+            action_taken = None
+            if sh_result["halt_reason"] == "max_attempts":
+                _skip_cache = True  # don't cache a fallback — docs may grow
+            logger.info(
+                "self_healing: project=%s attempts=%s verdict=%s halt=%s",
+                project_id, sh_result["attempts"], sh_result["verdict"], sh_result["halt_reason"],
+            )
+        except Exception:
+            logger.exception("process_query: self-healing RAG failed; using fallback")
+            answer = fallback
+            suggested_topics = []
+            action_taken = None
+            _skip_cache = True
+    # ── Strict mode + no context → fallback without GPT ─────────────────────
+    elif cfg.get("strict_mode") and not chunks and not skip_retrieval:
         logger.info("process_query: strict_mode=True, no chunks → using fallback")
         answer = fallback
         suggested_topics: list[str] = []

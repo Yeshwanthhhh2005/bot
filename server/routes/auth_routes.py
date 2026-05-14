@@ -41,16 +41,24 @@ class MeResponse(BaseModel):
 
 @router.get("/debug-token")
 async def debug_token(request: Request) -> dict:
-    """Dev-only: decode the Supabase JWT for troubleshooting. Disabled in production."""
-    if get_settings().environment == "production":
+    """
+    Dev-only: decode the Supabase JWT for troubleshooting.
+
+    Disabled by default. To enable in a dev environment set
+    ALLOW_DEBUG_ENDPOINTS=true. In production this endpoint always 404s
+    regardless of the toggle (refused by the production config validator).
+    """
+    _settings = get_settings()
+    if _settings.environment == "production" or not getattr(_settings, "allow_debug_endpoints", False):
         raise HTTPException(404, detail="Not found")
     auth_header = request.headers.get("Authorization", "")
     if not auth_header.startswith("Bearer "):
         return {"error": "no_bearer", "header": auth_header[:40]}
     token = auth_header[len("Bearer "):]
-    secret = get_settings().supabase_jwt_secret.strip()
+    secret = _settings.supabase_jwt_secret.strip()
     try:
         payload = jose_jwt.decode(token, secret, algorithms=["HS256"], options={"verify_aud": False})
+        # Deliberately do NOT echo secret_len — that's a fingerprinting leak.
         return {"ok": True, "sub": payload.get("sub"), "email": payload.get("email"), "exp": payload.get("exp"), "aud": payload.get("aud")}
     except Exception as e:
         try:
@@ -58,7 +66,7 @@ async def debug_token(request: Request) -> dict:
             header = jose_jwt.get_unverified_header(token)
         except Exception:
             unverified, header = {}, {}
-        return {"ok": False, "error": str(e), "token_prefix": token[:20], "claims": unverified, "header": header, "secret_len": len(secret)}
+        return {"ok": False, "error": str(e), "token_prefix": token[:20], "claims": unverified, "header": header}
 
 
 @router.get("/me", response_model=MeResponse)

@@ -644,6 +644,9 @@ async def get_usage(current_user: TokenData = Depends(get_current_user)) -> dict
             "export": plan["allow_export"],
             "remove_branding": plan["allow_remove_branding"],
             "url_scraping": plan["allow_url_scraping"],
+            # Bug 2 fix: surface custom_css so the customization page can gate
+            # the textarea (was only exposed in the MOCK_BILLING branch before).
+            "custom_css": bool(plan.get("allow_custom_css", False)),
             "allow_agentic": plan.get("allow_agentic", False),
             "agentic": plan.get("allow_agentic", False),
             "max_agentic_tools_per_project": int(plan.get("max_agentic_tools_per_project") or 0),

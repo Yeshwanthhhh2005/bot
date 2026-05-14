@@ -185,5 +185,12 @@ def embedding_key(text: str) -> str:
 
 
 def query_cache_key(project_id: str, question: str) -> str:
-    raw = f"{project_id}:{question.lower().strip()}"
-    return "q:" + hashlib.sha256(raw.encode()).hexdigest()
+    """Cached RAG-answer key.
+
+    Format: ``q:{project_id}:{sha256-of-question}``. The project_id sits in
+    the literal key (not just the hash) so callers can use
+    ``adelete_prefix(f"q:{project_id}:")`` to invalidate one project's cache
+    without nuking every other project's cached answers.
+    """
+    qhash = hashlib.sha256(question.lower().strip().encode()).hexdigest()
+    return f"q:{project_id}:{qhash}"

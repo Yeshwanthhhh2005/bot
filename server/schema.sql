@@ -1149,6 +1149,14 @@ DO $$ BEGIN
 EXCEPTION WHEN duplicate_column THEN NULL;
 END $$;
 
+-- Embed allowlist: list of host suffixes (e.g. "acme.com") the widget snippet
+-- may be embedded on. Empty array = allow everywhere (back-compat default).
+-- Enforced by /api/widget/query against the Origin header.
+DO $$ BEGIN
+    ALTER TABLE projects ADD COLUMN allowed_origins TEXT[] NOT NULL DEFAULT '{}'::TEXT[];
+EXCEPTION WHEN duplicate_column THEN NULL;
+END $$;
+
 -- Agent eval cases: reusable (name, message, expected_tool_calls, expected_keywords)
 CREATE TABLE IF NOT EXISTS agent_eval_cases (
     id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),

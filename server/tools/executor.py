@@ -45,6 +45,12 @@ _INJECTION_RE = re.compile(
     r"(ignore|disregard|system:|assistant:|<\|.*?\|>)",
     re.IGNORECASE | re.DOTALL,
 )
+# Strip auth material that could appear in upstream error echo-backs
+_AUTH_STRIP_RE = re.compile(
+    r"(Bearer\s+[A-Za-z0-9\-._~+/]+=*|Basic\s+[A-Za-z0-9+/=]+|"
+    r"[Aa]uthorization\s*:\s*[^\r\n]+)",
+    re.IGNORECASE,
+)
 
 # Headers that should never be forwarded to callers (may contain auth material)
 _STRIP_RESPONSE_HEADERS = frozenset(
@@ -211,6 +217,7 @@ def _sanitize_error_body(raw_body: Any, status_code: int) -> tuple[dict, str]:
         original = str(raw_body)
 
     cleaned = _ASCII_PRINTABLE_RE.sub(" ", original)
+    cleaned = _AUTH_STRIP_RE.sub("[auth-redacted]", cleaned)
     if len(cleaned) > _ERROR_BODY_CAP:
         cleaned = cleaned[:_ERROR_BODY_CAP]
     cleaned = _INJECTION_RE.sub("[filtered]", cleaned)
@@ -246,6 +253,66 @@ def _build_http_request(tool_spec: dict, arguments: dict) -> dict:
     body_schema: dict = dict(tool_spec.get("body_schema") or {})
     body = {**body_schema, **arguments} if body_schema else arguments
     return {"method": method, "url": url, "headers": headers, "json": body}
+
+
+# Retry policy for transient upstream failures. We retry timeouts, connection
+# errors, and 5xx responses; 4xx (client error) is never retried.
+_HTTP_MAX_RETRIES = 2
+_HTTP_RETRY_BACKOFF_BASE = 0.5  # 0.5s, 1.0s, 2.0s …
+
+
+def _is_retryable_status(status_code: int) -> bool:
+    # 408 Request Timeout, 425 Too Early, 429 Too Many Requests, all 5xx.
+    return status_code in (408, 425, 429) or 500 <= status_code < 600
+
+
+async def _execute_http_with_retry(
+    tool_spec: dict,
+    arguments: dict,
+    timeout_s: float = _HTTP_TIMEOUT,
+) -> ToolResult:
+    """
+    Wrap ``_execute_http`` with retry/backoff for transient failures.
+
+    Retries on timeout, network error, and retryable status codes. Idempotent
+    methods (GET, HEAD) are always retried; non-idempotent methods (POST,
+    PUT, PATCH, DELETE) are retried only when the tool is NOT flagged
+    ``is_destructive`` — destructive POST/PUT/PATCH/DELETE keep at-most-once
+    semantics (idempotency keys are injected separately).
+    """
+    method = (tool_spec.get("method") or "GET").upper()
+    is_destructive = bool(tool_spec.get("is_destructive", False))
+    idempotent = method in ("GET", "HEAD", "OPTIONS") or not is_destructive
+
+    attempt = 0
+    while True:
+        result = await _execute_http(tool_spec, arguments, timeout_s)
+
+        if result.status == "ok":
+            return result
+
+        # Decide whether to retry.
+        retryable = (
+            result.status in ("timeout", "error")
+            and idempotent
+            and attempt < _HTTP_MAX_RETRIES
+            and (
+                result.status_code is None  # connection error / timeout
+                or _is_retryable_status(result.status_code)
+            )
+        )
+        if not retryable:
+            return result
+
+        # 4xx other than 408/425/429: do not retry.
+        attempt += 1
+        delay = _HTTP_RETRY_BACKOFF_BASE * (2 ** (attempt - 1))
+        await _retry_sleep(delay)
+
+
+async def _retry_sleep(delay: float) -> None:
+    import asyncio as _aio
+    await _aio.sleep(delay)
 
 
 async def _execute_http(
@@ -720,16 +787,23 @@ async def execute_tool(
                 await _write_execution(pool, project_id, tool_id, conversation_id, arguments, result, turn_id)
             return result
 
-        # Inject idempotency key for destructive tools so retries can't double-execute
-        if tool_row.get("is_destructive") and tool_call_id:
+        # Inject idempotency key for destructive tools so retries can't double-execute.
+        # We always materialise a fresh spec dict and stamp `is_destructive` on it so
+        # the retry wrapper (which only sees `tool_spec`) can decide whether the tool
+        # is retry-safe.
+        spec = dict(spec)
+        spec["is_destructive"] = bool(tool_row.get("is_destructive"))
+        if spec["is_destructive"] and tool_call_id:
             idem_key = hashlib.sha256(
                 f"{conversation_id or ''}{tool_call_id}".encode()
             ).hexdigest()
-            spec = dict(spec)
             spec["headers"] = {**dict(spec.get("headers") or {}), "Idempotency-Key": idem_key}
 
         timeout_ms: int = int(tool_row.get("timeout_ms") or 15000)
-        result = await _execute_http(spec, arguments, timeout_s=timeout_ms / 1000.0)
+        # Retry transient failures (timeouts, 5xx, 408/425/429). Destructive
+        # tools and non-idempotent methods are NOT retried even on transient
+        # error — see _execute_http_with_retry for the rules.
+        result = await _execute_http_with_retry(spec, arguments, timeout_s=timeout_ms / 1000.0)
 
         if result._egress is not None:
             await _write_egress_log(pool, project_id, turn_id, tool_id, result._egress, result.status)
@@ -752,5 +826,24 @@ async def execute_tool(
     # 4. Persist (unless dry_run)
     if not dry_run:
         await _write_execution(pool, project_id, tool_id, conversation_id, arguments, result, turn_id)
+        # Append an immutable audit record for every destructive tool call so
+        # legal/compliance has an append-only trail separate from tool_executions.
+        if tool_row.get("is_destructive"):
+            import asyncio as _aio
+            from server.audit import log_audit as _log_audit
+            _aio.ensure_future(_log_audit(
+                pool,
+                user_id=None,
+                project_id=project_id,
+                action="tool.destructive_executed",
+                resource_type="workspace_tool",
+                resource_id=str(tool_id) if tool_id else None,
+                details={
+                    "tool_name": tool_row.get("name"),
+                    "status": result.status,
+                    "turn_id": str(turn_id) if turn_id else None,
+                    "conversation_id": str(conversation_id) if conversation_id else None,
+                },
+            ))
 
     return result

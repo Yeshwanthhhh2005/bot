@@ -4,19 +4,47 @@ Projects API: list and manage projects (Phase 1). Phase 5: widget config. Phase 
 from __future__ import annotations
 
 import json
-from typing import Optional
+import re
+from typing import Literal, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
+from server.audit import log_audit
 from server.auth import TokenData, get_current_user
 from server.cache import query_cache, widget_config_cache
 from server.css_sanitizer import sanitize_css as _sanitize_custom_css
 from server.database import get_pool
 from server.permissions import check_project_permission
-from server.usage import check_agentic_allowed, check_project_limit
+from server.usage import check_agentic_allowed, check_project_limit, get_plan_for_user
+
+# Bug 3 fix: tight color validator. Empty string = "use the theme's default";
+# otherwise must be a 3/4/6/8-digit hex (#abc, #abcd, #aabbcc, #aabbccdd).
+_HEX_COLOR_RE = re.compile(r"^(?:|#[0-9A-Fa-f]{3,8})$")
+
+# Bug 4 fix: avatar must be empty / data:image/* / https:// — anything else is rejected.
+_AVATAR_URL_RE = re.compile(r"^(?:|https://[^\s]+|data:image/(?:png|jpeg|jpg|gif|webp|svg\+xml);base64,[A-Za-z0-9+/=]+)$")
+
+# Bug 5 fix: cap base64 avatars at 100 KB. A 64×64 JPEG at quality 85 is well under
+# 5 KB, so this still leaves a 20× headroom while preventing JSONB bloat.
+_MAX_AVATAR_LEN = 100_000
+
+# Bug 7 fix: only the supported tokens for these enums are accepted.
+ALLOWED_THEMES = {
+    "default", "dark", "ocean", "sunset", "forest", "rose", "midnight",
+    "purple", "teal", "amber", "slate", "neon", "sakura", "coffee",
+}
+ALLOWED_ICON_STYLES = {
+    "message", "bot", "sparkle", "zap", "heart", "star", "help", "square",
+    "smile", "headphones", "shield", "rocket", "phone", "lightbulb", "brain",
+    "custom",
+}
+ALLOWED_BUTTON_SHAPES = {
+    "circle", "rounded", "square", "triangle", "blob", "drop", "notch", "icon",
+}
+ALLOWED_BUTTON_SIZES = {"sm", "md", "lg", "xl"}
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
 
@@ -50,38 +78,116 @@ class WidgetConfigOut(BaseModel):
 
 class WidgetConfigIn(BaseModel):
     bot_name: str = Field(default="Assistant", max_length=64)
-    avatar_url: str = Field(default="", max_length=200000)  # allows base64 data URLs
+    # Bug 4 + Bug 5: scheme allowlist + cap on base64 length
+    avatar_url: str = Field(default="", max_length=_MAX_AVATAR_LEN)
+    # Bug 3: each color must be empty or a hex
     theme_color: str = Field(default="#6366f1", max_length=32)
     welcome_message: str = Field(default="Hi! How can I help you today?", max_length=500)
+    # Bug 7: enum allowlists
     icon_style: str = Field(default="message", max_length=32)
     icon_glow: bool = Field(default=False)
     chat_theme: str = Field(default="default", max_length=32)
     button_shape: str = Field(default="circle", max_length=32)
-    button_size: str = Field(default="md", max_length=8)
+    button_size: Literal["sm", "md", "lg", "xl"] = "md"
     user_msg_color: str = Field(default="", max_length=32)
     bot_msg_color: str = Field(default="", max_length=32)
     bg_color: str = Field(default="", max_length=32)
     text_color: str = Field(default="", max_length=32)
     custom_css: Optional[str] = Field(default=None, max_length=50000)
 
+    @field_validator("theme_color", "user_msg_color", "bot_msg_color", "bg_color", "text_color")
+    @classmethod
+    def _valid_hex(cls, v: str) -> str:
+        if not _HEX_COLOR_RE.match(v or ""):
+            raise ValueError("must be empty or a hex color like #6366f1")
+        return v
+
+    @field_validator("avatar_url")
+    @classmethod
+    def _valid_avatar(cls, v: str) -> str:
+        if not _AVATAR_URL_RE.match(v or ""):
+            raise ValueError("avatar_url must be empty, an https:// URL, or a data:image/* base64 URL")
+        return v
+
+    @field_validator("chat_theme")
+    @classmethod
+    def _valid_theme(cls, v: str) -> str:
+        if v and v not in ALLOWED_THEMES:
+            raise ValueError(f"chat_theme must be one of: {', '.join(sorted(ALLOWED_THEMES))}")
+        return v or "default"
+
+    @field_validator("icon_style")
+    @classmethod
+    def _valid_icon(cls, v: str) -> str:
+        if v and v not in ALLOWED_ICON_STYLES:
+            raise ValueError(f"icon_style must be one of: {', '.join(sorted(ALLOWED_ICON_STYLES))}")
+        return v or "message"
+
+    @field_validator("button_shape")
+    @classmethod
+    def _valid_shape(cls, v: str) -> str:
+        if v and v not in ALLOWED_BUTTON_SHAPES:
+            raise ValueError(f"button_shape must be one of: {', '.join(sorted(ALLOWED_BUTTON_SHAPES))}")
+        return v or "circle"
+
+
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def _safe_color(value: object, default: str = "") -> str:
+    """Return value only if it is a valid hex color string, else default."""
+    v = (value or "").strip() if isinstance(value, str) else ""
+    return v if _HEX_COLOR_RE.match(v) else default
+
+
+def _safe_str(value: object, default: str, max_len: int) -> str:
+    """Strip HTML tags, cap at max_len, fall back to default if empty."""
+    v = _HTML_TAG_RE.sub("", str(value)).strip() if value is not None else ""
+    return (v or default)[:max_len]
+
 
 def _widget_from_row(row) -> WidgetConfigOut:
     raw = row["widget_config"]
     cfg = json.loads(raw) if isinstance(raw, str) else (raw or {})
+
+    # Sanitize every field as it comes out of storage so stale/injected data
+    # never reaches the frontend. Invalid colors fall back to their defaults;
+    # text fields are capped and stripped.
+    bot_name = _safe_str(cfg.get("bot_name"), "Assistant", 64) or "Assistant"
+    avatar_url = cfg.get("avatar_url", "") or ""
+    if not isinstance(avatar_url, str) or not _AVATAR_URL_RE.match(avatar_url):
+        avatar_url = ""
+
+    icon_style = cfg.get("icon_style", "message")
+    if icon_style not in ALLOWED_ICON_STYLES:
+        icon_style = "message"
+
+    chat_theme = cfg.get("chat_theme", "default")
+    if chat_theme not in ALLOWED_THEMES:
+        chat_theme = "default"
+
+    button_shape = cfg.get("button_shape", "circle")
+    if button_shape not in ALLOWED_BUTTON_SHAPES:
+        button_shape = "circle"
+
+    button_size = cfg.get("button_size", "md")
+    if button_size not in ("sm", "md", "lg", "xl"):
+        button_size = "md"
+
     return WidgetConfigOut(
-        bot_name=cfg.get("bot_name", "Assistant"),
-        avatar_url=cfg.get("avatar_url", ""),
-        theme_color=cfg.get("theme_color", "#6366f1"),
-        welcome_message=cfg.get("welcome_message", "Hi! How can I help you today?"),
-        icon_style=cfg.get("icon_style", "message"),
+        bot_name=bot_name,
+        avatar_url=avatar_url,
+        theme_color=_safe_color(cfg.get("theme_color"), "#6366f1"),
+        welcome_message=_safe_str(cfg.get("welcome_message"), "Hi! How can I help you today?", 500),
+        icon_style=icon_style,
         icon_glow=bool(cfg.get("icon_glow", False)),
-        chat_theme=cfg.get("chat_theme", "default"),
-        button_shape=cfg.get("button_shape", "circle"),
-        button_size=cfg.get("button_size", "md"),
-        user_msg_color=cfg.get("user_msg_color", ""),
-        bot_msg_color=cfg.get("bot_msg_color", ""),
-        bg_color=cfg.get("bg_color", ""),
-        text_color=cfg.get("text_color", ""),
+        chat_theme=chat_theme,
+        button_shape=button_shape,
+        button_size=button_size,
+        user_msg_color=_safe_color(cfg.get("user_msg_color"), ""),
+        bot_msg_color=_safe_color(cfg.get("bot_msg_color"), ""),
+        bg_color=_safe_color(cfg.get("bg_color"), ""),
+        text_color=_safe_color(cfg.get("text_color"), ""),
         custom_css=cfg.get("custom_css"),
     )
 
@@ -344,18 +450,56 @@ async def get_widget_config(
     return _widget_from_row(row)
 
 
+_LIMITED_THEMES = {"default", "dark", "ocean"}
+
+
 @router.put("/{project_id}/widget-config", response_model=WidgetConfigOut)
 async def put_widget_config(
     project_id: UUID,
     body: WidgetConfigIn,
     current_user: TokenData = Depends(get_current_user),
 ) -> WidgetConfigOut:
-    """Phase 5: save widget customization (bot name, avatar, color, welcome message)."""
+    """Phase 5: save widget customization (bot name, avatar, color, welcome message).
+
+    Bug 1 fix: server enforces plan-based theme gating. The dashboard now also
+    shows PRO badges, but a hostile/curl-driven request would still bypass UI
+    gating without this check.
+    Bug 2 fix: custom_css requires `allow_custom_css` on the plan; otherwise the
+    field is silently dropped (and an explicit value triggers 403).
+    """
     try:
         pool = await get_pool()
     except RuntimeError:
         raise HTTPException(503, detail="Database not available")
     await check_project_permission(pool, current_user.user_id, project_id, "manage_config")
+
+    # MOCK_BILLING bypass mirrors api_keys/webhooks/custom_actions for dev.
+    import os as _os
+    _mock_billing = _os.getenv("MOCK_BILLING", "false").lower() in ("1", "true", "yes")
+    if _mock_billing:
+        themes_avail, allow_css = "all", True
+    else:
+        plan = await get_plan_for_user(pool, current_user.user_id)
+        themes_avail = (plan.get("themes_available") or "limited") if plan else "limited"
+        allow_css = bool(plan.get("allow_custom_css", False)) if plan else False
+
+    # Bug 1: free users picking a paid theme → 402 with a helpful error
+    if themes_avail == "limited" and body.chat_theme not in _LIMITED_THEMES:
+        raise HTTPException(
+            402,
+            detail=(
+                f"The '{body.chat_theme}' theme requires a paid plan. "
+                "Free plan supports: " + ", ".join(sorted(_LIMITED_THEMES))
+            ),
+        )
+
+    # Bug 2: custom_css requires Enterprise (or any plan with allow_custom_css)
+    if body.custom_css and not allow_css:
+        raise HTTPException(
+            402,
+            detail="Custom CSS requires the Enterprise plan. Upgrade to use this feature.",
+        )
+
     cfg = {
         "bot_name": body.bot_name,
         "avatar_url": body.avatar_url,
@@ -370,7 +514,8 @@ async def put_widget_config(
         "bot_msg_color": body.bot_msg_color,
         "bg_color": body.bg_color,
         "text_color": body.text_color,
-        "custom_css": _sanitize_custom_css(body.custom_css),
+        # Sanitize CSS even when present, then drop if plan doesn't allow.
+        "custom_css": _sanitize_custom_css(body.custom_css) if allow_css else "",
     }
     async with pool.acquire() as conn:
         await conn.execute(
@@ -388,9 +533,95 @@ async def put_widget_config(
         )
     if not row:
         raise HTTPException(404, detail="Project not found")
-    # Invalidate public widget config and query caches for this project
+
+    # Bug 9: scope query-cache invalidation to this project. The previous
+    # `q:` prefix flushed every project's cached RAG answers on any color tweak.
     await widget_config_cache.adelete(str(project_id))
-    await query_cache.adelete_prefix("q:")
+    await query_cache.adelete_prefix(f"q:{project_id}:")
+
+    # Bug 8: audit-log every customization change so a defaced widget is traceable.
+    import asyncio as _asyncio_w
+    _asyncio_w.create_task(log_audit(
+        pool,
+        user_id=current_user.user_id,
+        project_id=project_id,
+        action="widget_config.updated",
+        resource_type="project",
+        resource_id=str(project_id),
+        details={
+            "chat_theme": body.chat_theme,
+            "icon_style": body.icon_style,
+            "button_shape": body.button_shape,
+            "bot_name_changed": True,
+            "has_custom_css": bool(cfg["custom_css"]),
+        },
+    ))
+    return _widget_from_row(row)
+
+
+class WidgetBasicsIn(BaseModel):
+    """Narrow model for the Embed Widget page — only the 4 fields it owns."""
+    bot_name: str = Field(default="Assistant", max_length=64)
+    avatar_url: str = Field(default="")
+    theme_color: str = Field(default="#6366f1", max_length=32)
+    welcome_message: str = Field(default="Hi! How can I help you today?", max_length=500)
+
+    @field_validator("theme_color")
+    @classmethod
+    def _valid_color(cls, v: str) -> str:
+        if not _HEX_COLOR_RE.match(v or ""):
+            raise ValueError("must be empty or a hex color like #6366f1")
+        return v
+
+    @field_validator("avatar_url")
+    @classmethod
+    def _valid_avatar(cls, v: str) -> str:
+        if not _AVATAR_URL_RE.match(v or ""):
+            raise ValueError("avatar_url must be empty, an https:// URL, or a data:image/* base64 URL")
+        return v
+
+
+@router.patch("/{project_id}/widget-basics", response_model=WidgetConfigOut)
+async def patch_widget_basics(
+    project_id: UUID,
+    body: WidgetBasicsIn,
+    current_user: TokenData = Depends(get_current_user),
+) -> WidgetConfigOut:
+    """Patch only the 4 fields managed by the Embed Widget page.
+
+    Unlike the full PUT, this never touches plan-gated fields (chat_theme,
+    custom_css, icon_style, etc.) so it cannot trigger plan-upgrade errors
+    regardless of what the Customization page has set.
+    """
+    try:
+        pool = await get_pool()
+    except RuntimeError:
+        raise HTTPException(503, detail="Database not available")
+    await check_project_permission(pool, current_user.user_id, project_id, "manage_config")
+
+    patch = json.dumps({
+        "bot_name": body.bot_name,
+        "avatar_url": body.avatar_url,
+        "theme_color": body.theme_color,
+        "welcome_message": body.welcome_message,
+    })
+    async with pool.acquire() as conn:
+        await conn.execute(
+            """
+            UPDATE projects
+            SET widget_config = COALESCE(widget_config, '{}'::jsonb) || $1::jsonb,
+                updated_at = now()
+            WHERE id = $2
+            """,
+            patch, project_id,
+        )
+        row = await conn.fetchrow(
+            "SELECT widget_config FROM projects WHERE id = $1", project_id
+        )
+    if not row:
+        raise HTTPException(404, detail="Project not found")
+
+    await widget_config_cache.adelete(str(project_id))
     return _widget_from_row(row)
 
 
@@ -415,22 +646,43 @@ class ChatbotConfigOut(BaseModel):
     moderation_level: str = "off"
 
 
+# Allowlists for enum-shaped chatbot fields. These values flow straight into
+# the system prompt via f-strings, so an unknown string would be a prompt-
+# injection vector. The `role` list mirrors the Embed page UI exactly — keep
+# them in sync.
 class ChatbotConfigIn(BaseModel):
     greeting: str = Field(default="Hi! How can I help you today?", max_length=500)
     fallback_answer: str = Field(default="", max_length=1000)
-    personality: str = Field(default="friendly", max_length=64)
+    personality: Literal["friendly", "formal", "concise", "supportive"] = "friendly"
     language: str = Field(default="en", max_length=16)
-    response_length: str = Field(default="medium", max_length=16)
+    response_length: Literal["short", "medium", "detailed"] = "medium"
     use_emojis: bool = Field(default=False)
     strict_mode: bool = Field(default=False)
     custom_instructions: str = Field(default="", max_length=2000)
     topics_to_avoid: str = Field(default="", max_length=1000)
-    role: str = Field(default="customer_support", max_length=64)
+    role: Literal[
+        "customer_support", "sales_assistant", "knowledge_base", "hr_assistant",
+        "tech_support", "ask_ai", "health_wellness", "business_advisor",
+        "tutor", "custom",
+    ] = "customer_support"
     custom_role_name: str = Field(default="", max_length=100)
     role_description: str = Field(default="", max_length=2000)
     enable_actions: bool = Field(default=False)
-    pii_mode: str = Field(default="off", max_length=16)
-    moderation_level: str = Field(default="off", max_length=16)
+    pii_mode: Literal["off", "detect", "mask", "block"] = "off"
+    moderation_level: Literal["off", "lenient", "standard", "strict"] = "off"
+
+    @field_validator("language")
+    @classmethod
+    def _valid_language(cls, v: str) -> str:
+        # Lazily import to avoid circulars; the canonical names live alongside
+        # the widget's translation prompt.
+        from server.routes.widget_public import _LANG_NAMES
+        v = (v or "en").strip().lower()
+        if v and v not in _LANG_NAMES:
+            raise ValueError(
+                f"language must be a known ISO code (e.g. en, es, fr, hi, zh). Got: {v!r}"
+            )
+        return v or "en"
 
 
 _DEFAULT_FALLBACK = "I don't have enough information to answer that. Please try rephrasing or ask something covered in the uploaded documents."
@@ -439,22 +691,52 @@ _DEFAULT_FALLBACK = "I don't have enough information to answer that. Please try 
 def _chatbot_from_row(row) -> ChatbotConfigOut:
     raw = row.get("chatbot_config")
     cfg = json.loads(raw) if isinstance(raw, str) else (raw or {})
+
+    _VALID_PERSONALITY = {"friendly", "formal", "concise", "supportive"}
+    _VALID_LENGTH = {"short", "medium", "detailed"}
+    _VALID_PII = {"off", "detect", "mask", "block"}
+    _VALID_MOD = {"off", "lenient", "standard", "strict"}
+    _VALID_ROLES = {
+        "customer_support", "sales_assistant", "knowledge_base", "hr_assistant",
+        "tech_support", "ask_ai", "health_wellness", "business_advisor", "tutor", "custom",
+    }
+
+    personality = cfg.get("personality", "friendly")
+    if personality not in _VALID_PERSONALITY:
+        personality = "friendly"
+
+    response_length = cfg.get("response_length", "medium")
+    if response_length not in _VALID_LENGTH:
+        response_length = "medium"
+
+    pii_mode = cfg.get("pii_mode", "off")
+    if pii_mode not in _VALID_PII:
+        pii_mode = "off"
+
+    moderation_level = cfg.get("moderation_level", "off")
+    if moderation_level not in _VALID_MOD:
+        moderation_level = "off"
+
+    role = cfg.get("role", "customer_support")
+    if role not in _VALID_ROLES:
+        role = "customer_support"
+
     return ChatbotConfigOut(
-        greeting=cfg.get("greeting", "Hi! How can I help you today?"),
-        fallback_answer=cfg.get("fallback_answer") or _DEFAULT_FALLBACK,
-        personality=cfg.get("personality", "friendly"),
+        greeting=_safe_str(cfg.get("greeting"), "Hi! How can I help you today?", 500),
+        fallback_answer=_safe_str(cfg.get("fallback_answer"), _DEFAULT_FALLBACK, 1000) or _DEFAULT_FALLBACK,
+        personality=personality,
         language=cfg.get("language", "en"),
-        response_length=cfg.get("response_length", "medium"),
+        response_length=response_length,
         use_emojis=bool(cfg.get("use_emojis", False)),
         strict_mode=bool(cfg.get("strict_mode", False)),
-        custom_instructions=cfg.get("custom_instructions", ""),
-        topics_to_avoid=cfg.get("topics_to_avoid", ""),
-        role=cfg.get("role", "customer_support"),
-        custom_role_name=cfg.get("custom_role_name", ""),
-        role_description=cfg.get("role_description", ""),
+        custom_instructions=_safe_str(cfg.get("custom_instructions"), "", 2000),
+        topics_to_avoid=_safe_str(cfg.get("topics_to_avoid"), "", 1000),
+        role=role,
+        custom_role_name=_safe_str(cfg.get("custom_role_name"), "", 100),
+        role_description=_safe_str(cfg.get("role_description"), "", 2000),
         enable_actions=bool(cfg.get("enable_actions", False)),
-        pii_mode=cfg.get("pii_mode", "off"),
-        moderation_level=cfg.get("moderation_level", "off"),
+        pii_mode=pii_mode,
+        moderation_level=moderation_level,
     )
 
 
@@ -559,9 +841,14 @@ async def put_chatbot_config(
         "moderation_level": body.moderation_level,
     }
     async with pool.acquire() as conn:
+        # Bug 2 fix: merge into existing chatbot_config instead of replacing.
+        # The previous full-replace SQL silently nuked any keys the caller
+        # didn't include (e.g. role/custom_role_name from the Embed page).
         await conn.execute(
             """
-            UPDATE projects SET chatbot_config = $1::jsonb, updated_at = now()
+            UPDATE projects
+            SET chatbot_config = COALESCE(chatbot_config, '{}'::jsonb) || $1::jsonb,
+                updated_at = now()
             WHERE id = $2
             """,
             json.dumps(cfg), project_id,
@@ -572,4 +859,128 @@ async def put_chatbot_config(
         )
     if not row:
         raise HTTPException(404, detail="Project not found")
+
+    # Bug 5 fix: audit-log every behavior change so PII / moderation / strict_mode
+    # toggles are traceable. Fire-and-forget — failure is logged, never raised.
+    import asyncio as _asyncio_b
+    _asyncio_b.create_task(log_audit(
+        pool,
+        user_id=current_user.user_id,
+        project_id=project_id,
+        action="chatbot_config.updated",
+        resource_type="project",
+        resource_id=str(project_id),
+        details={
+            "personality": body.personality,
+            "language": body.language,
+            "response_length": body.response_length,
+            "strict_mode": body.strict_mode,
+            "use_emojis": body.use_emojis,
+            "enable_actions": body.enable_actions,
+            "pii_mode": body.pii_mode,
+            "moderation_level": body.moderation_level,
+            "role": body.role,
+            "custom_instructions_len": len(body.custom_instructions or ""),
+            "topics_to_avoid_len": len(body.topics_to_avoid or ""),
+        },
+    ))
+
+    # Bug 9 fix: invalidate cached widget config + project's RAG cache so the
+    # next message picks up the new behavior immediately.
+    await widget_config_cache.adelete(str(project_id))
+    await query_cache.adelete_prefix(f"q:{project_id}:")
+
     return _chatbot_from_row(row)
+
+
+# ── Embed allowlist (Bug 4 fix) ────────────────────────────────────────────
+# Lets the project owner restrict which domains the widget snippet will work
+# from. Empty list = allow everywhere (back-compat).
+
+class AllowedOriginsOut(BaseModel):
+    allowed_origins: list[str]
+
+
+class AllowedOriginsIn(BaseModel):
+    allowed_origins: list[str] = Field(default_factory=list, max_length=100)
+
+    @field_validator("allowed_origins")
+    @classmethod
+    def _normalize(cls, v: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        for raw in v or []:
+            if not isinstance(raw, str):
+                continue
+            s = raw.strip().lower()
+            # Allow either bare host ("acme.com") or scheme://host[:port]
+            if s.startswith("http://") or s.startswith("https://"):
+                from urllib.parse import urlparse
+                p = urlparse(s)
+                s = (p.hostname or "") + (f":{p.port}" if p.port else "")
+            # Reject empty + obvious junk
+            if not s or " " in s or len(s) > 200:
+                raise ValueError(f"Invalid origin: {raw!r}")
+            cleaned.append(s)
+        # Dedupe, preserve order
+        seen: set[str] = set()
+        out: list[str] = []
+        for s in cleaned:
+            if s not in seen:
+                seen.add(s); out.append(s)
+        return out
+
+
+@router.get("/{project_id}/allowed-origins", response_model=AllowedOriginsOut)
+async def get_allowed_origins(
+    project_id: UUID,
+    current_user: TokenData = Depends(get_current_user),
+) -> AllowedOriginsOut:
+    try:
+        pool = await get_pool()
+    except RuntimeError:
+        raise HTTPException(503, detail="Database not available")
+    await check_project_permission(pool, current_user.user_id, project_id, "manage_config")
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT allowed_origins FROM projects WHERE id = $1", project_id
+        )
+    if not row:
+        raise HTTPException(404, detail="Project not found")
+    return AllowedOriginsOut(allowed_origins=list(row["allowed_origins"] or []))
+
+
+@router.put("/{project_id}/allowed-origins", response_model=AllowedOriginsOut)
+async def put_allowed_origins(
+    project_id: UUID,
+    body: AllowedOriginsIn,
+    current_user: TokenData = Depends(get_current_user),
+) -> AllowedOriginsOut:
+    try:
+        pool = await get_pool()
+    except RuntimeError:
+        raise HTTPException(503, detail="Database not available")
+    await check_project_permission(pool, current_user.user_id, project_id, "manage_config")
+    async with pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE projects SET allowed_origins = $1::text[], updated_at = now() WHERE id = $2",
+            body.allowed_origins, project_id,
+        )
+        row = await conn.fetchrow(
+            "SELECT allowed_origins FROM projects WHERE id = $1", project_id
+        )
+    if not row:
+        raise HTTPException(404, detail="Project not found")
+
+    # Audit-log the change so a snippet hijacking attempt is traceable.
+    import asyncio as _asyncio_o
+    _asyncio_o.create_task(log_audit(
+        pool,
+        user_id=current_user.user_id,
+        project_id=project_id,
+        action="allowed_origins.updated",
+        resource_type="project",
+        resource_id=str(project_id),
+        details={"count": len(body.allowed_origins), "origins": body.allowed_origins[:20]},
+    ))
+    await widget_config_cache.adelete(str(project_id))
+    return AllowedOriginsOut(allowed_origins=list(row["allowed_origins"] or []))

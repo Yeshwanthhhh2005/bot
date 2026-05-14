@@ -54,9 +54,49 @@ async def receive_webhook(tool_id: UUID, request: Request) -> Response:
     spec: dict = json.loads(raw_spec) if isinstance(raw_spec, str) else (raw_spec or {})
     project_id: UUID = tool_row["project_id"]
 
-    # Optional HMAC verification
+    # HMAC verification is REQUIRED. A webhook_receiver tool without a
+    # configured secret is misconfiguration — refuse the request rather than
+    # accept anonymous events that would poison the agent's context.
+    #
+    # Migration grace: if the tool spec carries
+    #   "legacy_unsigned_grace_until": "<iso8601 timestamp>"
+    # AND that timestamp is in the future, we accept anonymous events but
+    # log a deprecation warning. This lets operators ship the
+    # require-HMAC change without breaking existing customer integrations.
     webhook_secret: str = (spec.get("webhook_secret") or "").strip()
-    if webhook_secret:
+    grace_iso: str = (spec.get("legacy_unsigned_grace_until") or "").strip()
+
+    grace_active = False
+    if not webhook_secret and grace_iso:
+        try:
+            from datetime import datetime, timezone
+            grace_dt = datetime.fromisoformat(grace_iso.replace("Z", "+00:00"))
+            if grace_dt.tzinfo is None:
+                grace_dt = grace_dt.replace(tzinfo=timezone.utc)
+            if datetime.now(timezone.utc) < grace_dt:
+                grace_active = True
+        except Exception:
+            grace_active = False
+
+    if not webhook_secret:
+        if not grace_active:
+            logger.warning(
+                "webhook_receiver: tool %s has no webhook_secret configured; refusing event",
+                tool_id,
+            )
+            raise HTTPException(
+                401,
+                detail=(
+                    "This webhook tool has no signing secret configured. "
+                    "Edit the tool and set 'webhook_secret' before posting events."
+                ),
+            )
+        logger.warning(
+            "webhook_receiver: tool %s accepted under legacy_unsigned grace until %s; "
+            "set webhook_secret before grace expires",
+            tool_id, grace_iso,
+        )
+    else:
         sig_header = request.headers.get("X-Hub-Signature-256", "")
         if not sig_header.startswith("sha256="):
             raise HTTPException(401, detail="Missing or malformed X-Hub-Signature-256 header")

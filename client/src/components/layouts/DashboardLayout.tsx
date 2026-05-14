@@ -5,7 +5,7 @@ import {
   CreditCard, Settings as SettingsIcon, Settings, LogOut, Menu,
   MessageSquare, Key, PhoneForwarded, ChevronDown, Plus, Check,
   HelpCircle, BarChart2, User, Users, Webhook, LayoutTemplate, Plug,
-  Lightbulb, TrendingUp, BotIcon, UserCheck,
+  Lightbulb, TrendingUp, BotIcon, UserCheck, MessageCircleQuestion,
 } from "lucide-react";
 import { useState, useEffect, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -22,11 +22,12 @@ import OnboardingWizard from "@/components/OnboardingWizard";
 
 // Items always visible regardless of bot_type
 const BASE_NAV_ITEMS = [
-  { name: "Embedded Widget", href: "/app/widget",        icon: Code },
-  { name: "Customization",   href: "/app/customization", icon: Palette },
-  { name: "Behavior",        href: "/app/behavior",      icon: Brain },
-  { name: "Agentic Bot",     href: "/app/agent",         icon: BotIcon },
-  { name: "Templates",       href: "/app/templates",     icon: LayoutTemplate },
+  { name: "Embedded Widget",   href: "/app/widget",           icon: Code },
+  { name: "Customization",     href: "/app/customization",    icon: Palette },
+  { name: "Behavior",          href: "/app/behavior",         icon: Brain },
+  { name: "Quick Questions",   href: "/app/quick-questions",  icon: MessageCircleQuestion },
+  { name: "Agentic Bot",       href: "/app/agent",            icon: BotIcon },
+  { name: "Templates",         href: "/app/templates",        icon: LayoutTemplate },
   { name: "Integrations",    href: "/app/integrations",  icon: Plug },
   { name: "Query Analytics", href: "/app/analytics",     icon: BarChart },
   { name: "Business Metrics",href: "/app/business",      icon: TrendingUp },

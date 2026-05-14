@@ -112,6 +112,9 @@ def validate_tool_url(url: str, allowed_domains: list[str] | None = None) -> Non
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
+_MULTICAST_V6 = ipaddress.ip_network("ff00::/8")
+
+
 def _is_private_ip(addr: str) -> bool:
     """Return True if *addr* falls in any RFC 1918 / loopback / link-local range."""
     try:
@@ -119,14 +122,23 @@ def _is_private_ip(addr: str) -> bool:
     except ValueError:
         return True  # unparseable — treat as unsafe
 
+    # Unwrap IPv4-mapped IPv6 (e.g. ::ffff:127.0.0.1) before checking
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+
     if isinstance(ip, ipaddress.IPv4Address):
         return (
             any(ip in net for net in _RFC1918_V4)
             or ip in _LOOPBACK_V4
             or ip in _LINK_LOCAL_V4
         )
-    # IPv6
-    return ip in _LOOPBACK_V6 or ip in _LINK_LOCAL_V6 or ip in _UNIQUE_LOCAL_V6
+    # IPv6: also block multicast (ff00::/8)
+    return (
+        ip in _LOOPBACK_V6
+        or ip in _LINK_LOCAL_V6
+        or ip in _UNIQUE_LOCAL_V6
+        or ip in _MULTICAST_V6
+    )
 
 
 def _matches_domain(hostname: str, pattern: str) -> bool:

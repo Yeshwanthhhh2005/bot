@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
-import { useLocation } from "wouter";
+import { Link, useLocation } from "wouter";
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 interface BehaviorConfig {
@@ -403,6 +403,9 @@ export default function Behavior() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [showLangModal, setShowLangModal] = useState(false);
+  // Bug 6 fix: count actions so we can warn when enable_actions is on but the
+  // bot has nothing to call.
+  const [actionCount, setActionCount] = useState<number | null>(null);
   const { toast } = useToast();
   const { projectId, token } = useAuth();
   const pid = projectId ?? "";
@@ -411,7 +414,7 @@ export default function Behavior() {
   const set = <K extends keyof BehaviorConfig>(key: K, val: BehaviorConfig[K]) =>
     setConfig((c) => ({ ...c, [key]: val }));
 
-  // Load both configs on mount
+  // Load both configs + the action count on mount
   useEffect(() => {
     if (!pid) return;
     let cancelled = false;
@@ -419,8 +422,12 @@ export default function Behavior() {
     Promise.all([
       fetch(`/api/projects/${pid}/widget-config`, { headers }).then((r) => (r.ok ? r.json() : null)),
       fetch(`/api/projects/${pid}/chatbot-config`, { headers }).then((r) => (r.ok ? r.json() : null)),
+      // Bug 6 fix: fetch action count so we can warn "enable_actions on but 0 actions"
+      fetch(`/api/projects/${pid}/actions`, { headers })
+        .then((r) => (r.ok ? r.json() : []))
+        .catch(() => []),
     ])
-      .then(([wc, cc]) => {
+      .then(([wc, cc, actions]) => {
         if (cancelled) return;
         setConfig({
           welcome_message: wc?.welcome_message || defaults.welcome_message,
@@ -437,6 +444,7 @@ export default function Behavior() {
           pii_mode:          cc?.pii_mode          ?? defaults.pii_mode,
           moderation_level:  cc?.moderation_level  ?? defaults.moderation_level,
         });
+        setActionCount(Array.isArray(actions) ? actions.length : 0);
       })
       .catch(() => {})
       .finally(() => { if (!cancelled) setLoading(false); });
@@ -484,6 +492,30 @@ export default function Behavior() {
       ]);
 
       if (wcRes.ok && ccRes.ok) {
+        // Bug 10 fix: adopt the authoritative server state so a stale cross-tab
+        // edit gets reconciled on the next save instead of silently overwritten.
+        const [wcData, ccData] = await Promise.all([
+          wcRes.json().catch(() => null),
+          ccRes.json().catch(() => null),
+        ]);
+        if (wcData || ccData) {
+          setConfig((prev) => ({
+            ...prev,
+            welcome_message: wcData?.welcome_message ?? prev.welcome_message,
+            greeting:          ccData?.greeting          ?? prev.greeting,
+            fallback_answer:   ccData?.fallback_answer   ?? prev.fallback_answer,
+            personality:       ccData?.personality       ?? prev.personality,
+            language:          ccData?.language          ?? prev.language,
+            response_length:   ccData?.response_length   ?? prev.response_length,
+            use_emojis:        ccData?.use_emojis        ?? prev.use_emojis,
+            strict_mode:       ccData?.strict_mode       ?? prev.strict_mode,
+            custom_instructions: ccData?.custom_instructions ?? prev.custom_instructions,
+            topics_to_avoid:   ccData?.topics_to_avoid   ?? prev.topics_to_avoid,
+            enable_actions:    ccData?.enable_actions    ?? prev.enable_actions,
+            pii_mode:          ccData?.pii_mode          ?? prev.pii_mode,
+            moderation_level:  ccData?.moderation_level  ?? prev.moderation_level,
+          }));
+        }
         toast({ title: "Saved", description: "Behavior settings saved successfully." });
       } else {
         const errBody = await (wcRes.ok ? ccRes : wcRes).json().catch(() => ({}));
@@ -544,10 +576,16 @@ export default function Behavior() {
             </p>
             <input
               value={config.welcome_message}
-              onChange={(e) => set("welcome_message", e.target.value)}
+              onChange={(e) => set("welcome_message", e.target.value.slice(0, 500))}
+              maxLength={500}
               className="w-full bg-background border border-input rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary/50"
               placeholder="Hi! How can I help you today?"
             />
+            {/* Bug 9 fix: this field is shared with the Customization page —
+                last write wins, so users know to edit it in one place. */}
+            <p className="text-[11px] text-muted-foreground/80 mt-1">
+              Also editable on <Link href="/app/customization"><a className="underline hover:text-foreground">Customization</a></Link> — saving on either page updates the same setting.
+            </p>
           </div>
           <div>
             <Label className="text-xs text-muted-foreground uppercase tracking-wide">Greeting message</Label>
@@ -737,11 +775,27 @@ export default function Behavior() {
             value={config.enable_actions}
             onChange={(v) => set("enable_actions", v)}
           />
+          {/* Bug 6 fix: warn when actions enabled but project has zero custom actions */}
+          {config.enable_actions && actionCount === 0 && (
+            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs">
+              <p className="font-medium text-amber-700 dark:text-amber-400">
+                No custom actions configured yet
+              </p>
+              <p className="text-muted-foreground mt-0.5">
+                The 3 built-in tools below will work, but your bot has no project-specific actions
+                to call. <Link href="/app/actions"><a className="underline hover:text-foreground">Add one on the Actions page</a></Link>.
+              </p>
+            </div>
+          )}
           {config.enable_actions && (
             <div className="rounded-xl border border-border bg-muted/40 p-4 space-y-3">
               <div className="flex items-center gap-2 mb-1">
                 <BrainCircuit className="w-4 h-4 text-primary" />
-                <span className="text-sm font-medium">3 built-in tools are active</span>
+                <span className="text-sm font-medium">
+                  {actionCount !== null && actionCount > 0
+                    ? `3 built-in tools + ${actionCount} custom action${actionCount === 1 ? "" : "s"} are active`
+                    : "3 built-in tools are active"}
+                </span>
               </div>
               {[
                 { name: "Collect Lead Info", desc: "Captures the visitor's name, email, phone, company and intent. Saved to your Leads page." },
@@ -772,11 +826,17 @@ export default function Behavior() {
           </div>
           <textarea
             value={config.topics_to_avoid}
-            onChange={(e) => set("topics_to_avoid", e.target.value)}
+            // Bug 4 companion: enforce the 1000-char cap that the server validates
+            // so users see the limit before they hit a 422.
+            onChange={(e) => set("topics_to_avoid", e.target.value.slice(0, 1000))}
+            maxLength={1000}
             rows={3}
             className="w-full bg-background border border-input rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary/50 resize-none"
             placeholder="e.g. politics, religion, competitor products, pricing discounts"
           />
+          <p className="text-[11px] text-muted-foreground">
+            {config.topics_to_avoid.length} / 1000 characters
+          </p>
         </div>
       </SectionCard>
 
@@ -791,7 +851,8 @@ export default function Behavior() {
           </div>
           <textarea
             value={config.custom_instructions}
-            onChange={(e) => set("custom_instructions", e.target.value)}
+            onChange={(e) => set("custom_instructions", e.target.value.slice(0, 2000))}
+            maxLength={2000}
             rows={5}
             className="w-full bg-background border border-input rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary/50 resize-none font-mono"
             placeholder={"e.g. Always end responses with a follow-up question.\nNever mention pricing unless explicitly asked.\nRefer to the user as 'valued customer'."}

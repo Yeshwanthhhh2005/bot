@@ -529,11 +529,19 @@ async def import_openapi(
     # ── Fetch / parse spec ─────────────────────────────────────────────────────
     raw_text: str
     if body.url:
+        from server.tools.safe_http import SafeHTTPError, safe_request
         try:
-            async with httpx.AsyncClient(timeout=15.0) as client:
-                resp = await client.get(body.url)
-                resp.raise_for_status()
-                raw_text = resp.text
+            resp = await safe_request(
+                "GET",
+                body.url,
+                timeout=15.0,
+                follow_redirects=True,
+                max_body_bytes=2 * 1024 * 1024,  # 2 MB cap for spec
+            )
+            resp.raise_for_status()
+            raw_text = resp.text
+        except SafeHTTPError as exc:
+            raise HTTPException(422, detail=f"URL blocked: {exc}")
         except httpx.HTTPError as exc:
             raise HTTPException(422, detail=f"Failed to fetch OpenAPI spec from URL: {exc}")
     else:

@@ -102,11 +102,25 @@ async def _ensure_session(pool, project_id: UUID, session_id: UUID | None, sourc
     return row["id"]
 
 
-async def _stream_openai(messages: list[dict], model: str, max_tokens: int, timeout: int) -> AsyncGenerator[str, None]:
-    """Stream OpenAI chat completions, yielding SSE lines."""
+async def _stream_openai(
+    messages: list[dict],
+    model: str,
+    max_tokens: int,
+    timeout: int,
+    request=None,
+) -> AsyncGenerator[str, None]:
+    """
+    Stream OpenAI chat completions, yielding SSE lines.
+
+    If ``request`` is provided, every 8 chunks we poll
+    ``request.is_disconnected()`` and abort the upstream stream when the
+    client has disconnected — saves OpenAI tokens and DB pool slots when
+    users close the tab.
+    """
     from openai import AsyncOpenAI
     settings = get_settings()
     client = AsyncOpenAI(api_key=settings.openai_api_key, timeout=timeout)
+    stream = None
     try:
         stream = await client.chat.completions.create(
             model=model,
@@ -115,12 +129,28 @@ async def _stream_openai(messages: list[dict], model: str, max_tokens: int, time
             temperature=0.3,
             stream=True,
         )
+        i = 0
         async for chunk in stream:
+            i += 1
+            if request is not None and (i & 7) == 0:
+                try:
+                    if await request.is_disconnected():
+                        logger.info("stream: client disconnected; aborting OpenAI stream")
+                        break
+                except Exception:
+                    pass
             if chunk.choices and chunk.choices[0].delta and chunk.choices[0].delta.content:
                 yield f"data: {json.dumps({'type': 'token', 'content': chunk.choices[0].delta.content})}\n\n"
     except Exception as e:
         logger.exception("SSE stream error: %s", e)
         yield f"data: {json.dumps({'type': 'error', 'content': 'Stream error. Please try again.'})}\n\n"
+    finally:
+        # Best-effort cleanup of the underlying httpx stream.
+        try:
+            if stream is not None and hasattr(stream, "aclose"):
+                await stream.aclose()
+        except Exception:
+            logger.debug("stream: aclose failed", exc_info=True)
 
 
 async def _build_sse_response(
@@ -129,6 +159,7 @@ async def _build_sse_response(
     session_id: UUID | None,
     pool,
     source: str = "widget",
+    request=None,
 ) -> AsyncGenerator[str, None]:
     """Core SSE generator shared by authenticated and widget endpoints."""
     settings = get_settings()
@@ -220,7 +251,7 @@ async def _build_sse_response(
 
     # Stream tokens
     full_answer = ""
-    async for chunk in _stream_openai(messages_payload, settings.chat_model, max_tokens, settings.openai_timeout):
+    async for chunk in _stream_openai(messages_payload, settings.chat_model, max_tokens, settings.openai_timeout, request=request):
         yield chunk
         # Accumulate answer from token events
         try:

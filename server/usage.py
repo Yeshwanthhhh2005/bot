@@ -504,6 +504,92 @@ async def check_agentic_call_quota(pool, project_id: UUID) -> None:
         )
 
 
+async def check_monthly_usd_budget(pool, project_id: UUID) -> None:
+    """
+    Raise HTTP 402 when the project's *or* the global default monthly USD
+    spend cap has been reached. Aggregates ``cost_usd`` from ``agentic_turns``
+    for the current calendar month.
+
+    Per-project ``projects.monthly_usd_budget`` overrides the global
+    ``DEFAULT_MONTHLY_USD_BUDGET``. 0 = no cap.
+    """
+    if _MOCK_BILLING:
+        return
+
+    from server.config import get_settings
+    default_cap = float(getattr(get_settings(), "default_monthly_usd_budget", 0.0) or 0.0)
+
+    month_start = datetime.now(timezone.utc).replace(
+        day=1, hour=0, minute=0, second=0, microsecond=0
+    )
+
+    # A spend cap that fails open on connectivity blips is no spend cap at
+    # all — a runaway agent could burn through any budget while the DB is
+    # flaky. We therefore split error handling: missing table/column (i.e.
+    # the deployment hasn't applied migration 013 yet) is an explicit
+    # "feature off" path, but every other DB error fails CLOSED with 503 so
+    # the caller has to slow down rather than free-running.
+    try:
+        import asyncpg  # type: ignore
+        _UndefinedTable = asyncpg.exceptions.UndefinedTableError
+        _UndefinedColumn = asyncpg.exceptions.UndefinedColumnError
+    except Exception:
+        _UndefinedTable = _UndefinedColumn = type("_None", (Exception,), {})  # type: ignore
+
+    try:
+        async with pool.acquire() as conn:
+            proj = await conn.fetchrow(
+                """SELECT COALESCE(monthly_usd_budget, 0) AS cap
+                   FROM projects WHERE id = $1""",
+                project_id,
+            )
+            project_cap = float(proj["cap"]) if proj else 0.0
+            cap = project_cap if project_cap > 0 else default_cap
+            if cap <= 0:
+                return
+
+            row = await conn.fetchrow(
+                """SELECT COALESCE(SUM(cost_usd), 0) AS spent
+                   FROM agentic_turns
+                   WHERE project_id = $1 AND created_at >= $2""",
+                project_id, month_start,
+            )
+            spent = float(row["spent"]) if row else 0.0
+    except (_UndefinedTable, _UndefinedColumn) as exc:
+        # Migration 013 not applied yet — feature genuinely unavailable.
+        logger.warning(
+            "check_monthly_usd_budget: schema missing — feature disabled until migration 013 is applied (%s)",
+            exc,
+        )
+        return
+    except Exception as exc:
+        # Connectivity / pool / transient error: refuse to allow further
+        # spend until the DB recovers, rather than silently waiving the cap.
+        logger.error(
+            "check_monthly_usd_budget: DB error while checking project=%s — failing closed: %s",
+            project_id, exc,
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="Spend cap check temporarily unavailable. Please retry in a moment.",
+        )
+
+    if spent >= cap:
+        from server.analytics import log_event
+        log_event(
+            "usd_budget_exceeded",
+            {"project_id": str(project_id), "spent_usd": spent, "cap_usd": cap},
+        )
+        raise HTTPException(
+            status_code=402,
+            detail={
+                "detail": "Monthly spend cap reached for this project",
+                "spent_usd": round(spent, 2),
+                "cap_usd": cap,
+            },
+        )
+
+
 async def increment_document_usage(pool, user_id: UUID) -> None:
     """Upsert document_count for current month (increments by 1)."""
     month = _current_month()

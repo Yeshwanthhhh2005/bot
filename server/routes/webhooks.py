@@ -13,7 +13,6 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
-import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
@@ -334,11 +333,19 @@ async def test_webhook(
 
     t0 = time.monotonic()
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            if row["webhook_method"].upper() == "PUT":
-                resp = await client.put(row["webhook_url"], json=test_payload, headers=headers)
-            else:
-                resp = await client.post(row["webhook_url"], json=test_payload, headers=headers)
+        from server.tools.safe_http import SafeHTTPError, safe_request
+        try:
+            resp = await safe_request(
+                "PUT" if row["webhook_method"].upper() == "PUT" else "POST",
+                row["webhook_url"],
+                json=test_payload,
+                headers=headers,
+                timeout=10.0,
+                follow_redirects=False,
+                max_body_bytes=64 * 1024,
+            )
+        except SafeHTTPError as exc:
+            return WebhookTestOut(success=False, status_code=None, response_time_ms=None, error=f"URL blocked: {exc}")
         elapsed = int((time.monotonic() - t0) * 1000)
         return WebhookTestOut(
             success=resp.is_success,

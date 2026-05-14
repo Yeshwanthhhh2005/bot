@@ -387,6 +387,52 @@ _REMEMBER_OPENAI: dict = {
     },
 }
 
+# escalate_to_human is referenced in STRICT_RULES_TEXT and handled by executor's
+# _execute_builtin, but must also be declared as an OpenAI tool so the model
+# actually knows it can call it. Schema mirrors function_tools.BUILT_IN_TOOLS[0].
+_ESCALATE_TO_HUMAN_OPENAI: dict = {
+    "type": "function",
+    "function": {
+        "name": "escalate_to_human",
+        "description": (
+            "Transfer the conversation to a human support agent. "
+            "Use this when: the user explicitly asks to speak to a person, human, or agent; "
+            "the user is frustrated or upset; or the query is too complex or sensitive "
+            "to handle automatically. Also call this after two consecutive tool errors."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "reason": {
+                    "type": "string",
+                    "description": "Brief reason for escalation (e.g. 'User requested human', 'Complex billing complaint')",
+                },
+                "user_message": {
+                    "type": "string",
+                    "description": "The user's last message that triggered the escalation",
+                },
+            },
+            "required": ["reason"],
+        },
+    },
+}
+
+_ESCALATE_TO_HUMAN_ROW: dict = {
+    "id": None,
+    "name": "escalate_to_human",
+    "kind": "builtin",
+    "spec": {"name": "escalate_to_human"},
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "reason": {"type": "string"},
+            "user_message": {"type": "string"},
+        },
+        "required": ["reason"],
+    },
+    "requires_confirmation": False,
+}
+
 
 async def _load_tools(
     project_id: UUID, pool
@@ -396,8 +442,11 @@ async def _load_tools(
         openai_tools  – list in OpenAI [{type:"function", function:{...}}] format
         tool_rows     – dict[name → row dict] used by execute_tool()
     """
-    openai_tools: list[dict] = [_RAG_SEARCH_OPENAI]
-    tool_rows: dict[str, dict] = {"rag_search": _RAG_SEARCH_ROW}
+    openai_tools: list[dict] = [_RAG_SEARCH_OPENAI, _ESCALATE_TO_HUMAN_OPENAI]
+    tool_rows: dict[str, dict] = {
+        "rag_search": _RAG_SEARCH_ROW,
+        "escalate_to_human": _ESCALATE_TO_HUMAN_ROW,
+    }
 
     try:
         async with pool.acquire() as conn:
@@ -678,7 +727,7 @@ async def _run_loop(
         tool_call_accum: dict[int, dict] = {}
 
         try:
-            async for event in llm_client.stream_turn(messages, openai_tools, model):
+            async for event in llm_client.stream_turn(messages, openai_tools, model, max_tokens=1024):
                 if event["type"] == "usage":
                     if turn_stats is not None:
                         turn_stats["prompt_tokens"] += event.get("prompt_tokens", 0)
@@ -925,7 +974,7 @@ async def run_agentic_turn(
     import asyncio as _asyncio
     from server.config import get_settings
     from server.llm_client import make_llm_client
-    from server.usage import check_agentic_call_quota
+    from server.usage import check_agentic_call_quota, check_monthly_usd_budget
     from server.analytics import log_event
 
     settings = get_settings()
@@ -983,6 +1032,7 @@ async def run_agentic_turn(
     # ── Quota guard (skipped in test mode) ───────────────────────────────────
     if not test_mode:
         await check_agentic_call_quota(pool, project_id)
+        await check_monthly_usd_budget(pool, project_id)
 
     # ── Resume a pending confirmation turn ────────────────────────────────────
     if pending_turn_id is not None:

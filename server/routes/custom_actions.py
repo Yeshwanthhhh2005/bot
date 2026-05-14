@@ -414,8 +414,25 @@ async def test_action(
             payload = body.test_arguments
 
         try:
-            async with httpx.AsyncClient(timeout=15.0) as client:
-                resp = await client.request(method, url, json=payload, headers=headers)
+            from server.tools.safe_http import SafeHTTPError, safe_request
+            try:
+                resp = await safe_request(
+                    method,
+                    url,
+                    json=payload,
+                    headers=headers,
+                    timeout=15.0,
+                    follow_redirects=False,
+                    max_body_bytes=64 * 1024,
+                )
+            except SafeHTTPError as exc:
+                elapsed_ms = int((time.monotonic() - t0) * 1000)
+                return {
+                    "success": False,
+                    "response_code": None,
+                    "response_body": f"URL blocked: {exc}",
+                    "execution_time_ms": elapsed_ms,
+                }
             elapsed_ms = int((time.monotonic() - t0) * 1000)
             try:
                 resp_body = resp.json()

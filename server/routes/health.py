@@ -25,8 +25,48 @@ router = APIRouter(tags=["health"])
 @router.get("/health")
 @router.get("/status")
 def health_simple() -> dict[str, str]:
-    """Simple health check: JSON { status: "ok" }. No DB dependency."""
+    """
+    Liveness probe: returns 200 as long as the process is alive enough to
+    serve HTTP. Use for Kubernetes ``livenessProbe`` / Docker HEALTHCHECK.
+    """
     return {"status": "ok"}
+
+
+@router.get("/ready")
+async def health_ready() -> JSONResponse:
+    """
+    Readiness probe: returns 200 only when the service is actually able to
+    handle traffic — DB pool reachable, critical config present. Returns
+    503 otherwise so orchestrators stop routing requests to a degraded pod.
+    """
+    settings = get_settings()
+    checks: dict[str, str] = {}
+    ok = True
+
+    if not (settings.database_url or "").strip():
+        checks["database"] = "not_configured"
+        ok = False
+    else:
+        try:
+            db_ok = await check_db()
+            checks["database"] = "ok" if db_ok else "unreachable"
+            if not db_ok:
+                ok = False
+        except Exception as exc:
+            logger.error("readiness: db check failed: %s", exc)
+            checks["database"] = "error"
+            ok = False
+
+    if not (settings.openai_api_key or "").strip():
+        checks["openai"] = "key_not_set"
+        ok = False
+    else:
+        checks["openai"] = "ok"
+
+    return JSONResponse(
+        {"ready": ok, "checks": checks},
+        status_code=status.HTTP_200_OK if ok else status.HTTP_503_SERVICE_UNAVAILABLE,
+    )
 
 
 @router.get("/api/health")

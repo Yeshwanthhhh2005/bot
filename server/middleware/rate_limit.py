@@ -22,12 +22,41 @@ logger = logging.getLogger(__name__)
 
 
 def _client_ip(request: Request) -> str:
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    if request.client:
-        return request.client.host or "127.0.0.1"
-    return "127.0.0.1"
+    """
+    Resolve the client IP for rate-limiting.
+
+    NOTE: uvicorn's ``--forwarded-allow-ips '*'`` flag rewrites
+    ``request.client.host`` from ``X-Forwarded-For`` BEFORE this middleware
+    sees the request. Running with that flag *and* relying on this function
+    alone is a spoof vector: every request looks like a fresh IP. The
+    Dockerfile therefore does NOT pass ``--forwarded-allow-ips '*'`` by
+    default; configure ``TRUSTED_PROXIES`` to the IP(s) of your reverse
+    proxy and uvicorn will rewrite only for those.
+
+    Rules here (after uvicorn's rewrite, if any):
+      - If ``TRUSTED_PROXIES`` is set and the immediate peer is on the list:
+        trust the first ``X-Forwarded-For`` hop.
+      - Otherwise: rate-limit by the immediate peer only. ``X-Forwarded-For``
+        is ignored when the peer is untrusted, defeating spoof attempts.
+    """
+    try:
+        from server.config import get_settings
+        trusted_raw = (get_settings().trusted_proxies or "").strip()
+    except Exception:
+        trusted_raw = ""
+    peer = (request.client.host if request.client else "") or ""
+
+    if trusted_raw:
+        trusted = {ip.strip() for ip in trusted_raw.split(",") if ip.strip()}
+        if peer in trusted:
+            forwarded = request.headers.get("x-forwarded-for")
+            if forwarded:
+                return forwarded.split(",")[0].strip()
+        return peer or "127.0.0.1"
+
+    # No TRUSTED_PROXIES configured — never trust X-Forwarded-For.
+    # The immediate peer is the source of truth.
+    return peer or "127.0.0.1"
 
 
 class SlidingWindowLimiter:
@@ -135,32 +164,101 @@ _api_key_limiter = SlidingWindowLimiter(window_secs=60, key_prefix="rl:key")
 
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
-    """Per-IP rate limit for POST /api/query and POST /api/chat.
-    Uses Redis sorted sets (sliding window) with in-memory fallback.
+    """
+    Per-IP rate limit. Two policies are enforced here:
+
+      1. POST to /api/query, /api/chat: ``requests_per_minute`` (authenticated
+         path; defaults to 60).
+      2. ALL requests to /api/widget/* and /widget.v1.js (unauthenticated
+         widget surface): ``widget_rpm`` (defaults to 30/min per
+         (project_id, ip)). The bucket is keyed by *both* project_id and
+         client IP so that a 200-employee corporate NAT sharing one egress
+         IP across multiple BotGPT customers doesn't share a single bucket.
+
+    A global per-IP fallback (``widget_rpm_global_ip``, defaults to 600/min)
+    catches the "no project_id in URL" enumeration cases and prevents abuse
+    if an attacker rotates project_ids on every request.
     """
 
     def __init__(
         self,
         app,
         requests_per_minute: int = 60,
+        widget_rpm: int = 30,
+        widget_rpm_global_ip: int = 600,
         path_patterns: tuple[str, ...] = ("/api/query", "/api/chat"),
     ):
         super().__init__(app)
         self.rpm = requests_per_minute
+        self.widget_rpm = widget_rpm
+        self.widget_rpm_global_ip = widget_rpm_global_ip
         self.paths = path_patterns
 
+    @staticmethod
+    def _extract_project_id(request: Request) -> str:
+        """Best-effort project_id resolution from query / header."""
+        # 1. Query string (widget /config)
+        pid = request.query_params.get("project_id")
+        if pid:
+            return pid[:64]
+        # 2. Custom header used by widget.js for streaming endpoints
+        pid = request.headers.get("x-botgpt-project-id")
+        if pid:
+            return pid[:64]
+        # 3. /api/widget/webhook/{tool_id} doesn't carry project_id;
+        #    fall back to the IP-only bucket above.
+        return ""
+
     async def dispatch(self, request: Request, call_next: Callable) -> Response:
-        # Skip during unit/integration tests to avoid corrupting expected status codes.
         if os.getenv("PYTEST_CURRENT_TEST"):
             return await call_next(request)
 
-        if request.method != "POST":
-            return await call_next(request)
         path = request.scope.get("path", "")
-        if path not in self.paths:
+        ip = _client_ip(request)
+
+        # Widget-surface bucket: ALL methods, every /api/widget/* and the
+        # public widget.js / embed page.
+        if (
+            path.startswith("/api/widget/")
+            or path == "/widget.v1.js"
+            or path.startswith("/widget-preview")
+        ):
+            # Global IP cap first — catches enumeration that rotates project_id.
+            allowed_g, retry_g = await _ip_limiter.is_allowed(
+                f"widget-ip:{ip}", self.widget_rpm_global_ip
+            )
+            if not allowed_g:
+                return JSONResponse(
+                    status_code=429,
+                    content={
+                        "detail": "Too many requests. Please try again later.",
+                        "retry_after": retry_g,
+                    },
+                    headers={"Retry-After": str(retry_g)},
+                )
+
+            # Per-(project_id, ip) bucket. If we can't extract a project_id,
+            # we still enforce the global IP cap above.
+            project_id = self._extract_project_id(request)
+            if project_id:
+                allowed, retry_after = await _ip_limiter.is_allowed(
+                    f"widget:{project_id}:{ip}", self.widget_rpm
+                )
+                if not allowed:
+                    return JSONResponse(
+                        status_code=429,
+                        content={
+                            "detail": "Too many requests. Please try again later.",
+                            "retry_after": retry_after,
+                        },
+                        headers={"Retry-After": str(retry_after)},
+                    )
             return await call_next(request)
 
-        ip = _client_ip(request)
+        # Authenticated query bucket (POST only).
+        if request.method != "POST" or path not in self.paths:
+            return await call_next(request)
+
         allowed, retry_after = await _ip_limiter.is_allowed(ip, self.rpm)
         if not allowed:
             return JSONResponse(

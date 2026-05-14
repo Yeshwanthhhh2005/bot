@@ -21,8 +21,6 @@ import logging
 from datetime import datetime, timezone
 from uuid import UUID
 
-import httpx
-
 logger = logging.getLogger(__name__)
 
 _MAX_ATTEMPTS = 3
@@ -173,12 +171,17 @@ async def _send_delivery(pool, delivery) -> None:
 
     new_attempts = attempts + 1
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            if method.upper() == "PUT":
-                resp = await client.put(url, json=payload, headers=headers)
-            else:
-                resp = await client.post(url, json=payload, headers=headers)
-            resp.raise_for_status()
+        from server.tools.safe_http import safe_request
+        resp = await safe_request(
+            method.upper() if method.upper() in ("PUT", "POST") else "POST",
+            url,
+            json=payload,
+            headers=headers,
+            timeout=10.0,
+            follow_redirects=False,
+            max_body_bytes=256 * 1024,
+        )
+        resp.raise_for_status()
 
         # ── Success ──────────────────────────────────────────────────────────
         async with pool.acquire() as conn:

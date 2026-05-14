@@ -9,12 +9,12 @@ import { metaImagesPlugin } from "./vite-plugin-meta-images";
 export default defineConfig({
   plugins: [
     react(),
-    runtimeErrorOverlay(),
     tailwindcss(),
     metaImagesPlugin(),
     ...(process.env.NODE_ENV !== "production" &&
     process.env.REPL_ID !== undefined
       ? [
+          runtimeErrorOverlay(),
           await import("@replit/vite-plugin-cartographer").then((m) =>
             m.cartographer(),
           ),
@@ -42,6 +42,41 @@ export default defineConfig({
   build: {
     outDir: path.resolve(import.meta.dirname, "dist/public"),
     emptyOutDir: true,
+    // Source maps make it easy to read minified prod errors in Sentry but
+    // also leak source. Use "hidden" so the .map files are produced and
+    // can be uploaded to Sentry, but no //# sourceMappingURL is emitted.
+    sourcemap: "hidden",
+    // Bump from Vite's 500 kB warning. Chunked correctly the main bundle
+    // should still come in well under this.
+    chunkSizeWarningLimit: 800,
+    // Drop debugger statements; keep console.error/warn for prod triage.
+    minify: "esbuild",
+    target: "es2020",
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          react: ["react", "react-dom"],
+          radix: [
+            "@radix-ui/react-dialog",
+            "@radix-ui/react-dropdown-menu",
+            "@radix-ui/react-popover",
+            "@radix-ui/react-select",
+            "@radix-ui/react-tabs",
+            "@radix-ui/react-toast",
+            "@radix-ui/react-tooltip",
+          ],
+          charts: ["recharts"],
+          motion: ["framer-motion"],
+          supabase: ["@supabase/supabase-js"],
+        },
+      },
+    },
+  },
+  esbuild: {
+    // Strip console.debug/log in prod; keep warn/error for production triage.
+    drop: process.env.NODE_ENV === "production" ? ["debugger"] : [],
+    pure: process.env.NODE_ENV === "production" ? ["console.debug", "console.log"] : [],
+    legalComments: "none",
   },
   test: {
     globals: true,
