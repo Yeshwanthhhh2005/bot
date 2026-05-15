@@ -387,12 +387,14 @@ async def erase_customer(
                 user_id=current_user.user_id,
                 project_id=project_id,
                 action="customer.erase",
-                details={"customer_id": str(customer_id)},
+                resource_type="customer",
+                resource_id=str(customer_id),
+                details={"rows": erased},
             ),
             name="audit.customer.erase",
         )
     except Exception:
-        pass
+        _logger.exception("GDPR erase: failed to schedule audit log")
 
     return Response(status_code=204)
 
