@@ -59,19 +59,67 @@ def do_run_migrations(connection: Connection) -> None:
         context.run_migrations()
 
 
+def _normalise_url_for_asyncpg(url: str) -> tuple[str, dict]:
+    """
+    Convert a libpq-style ``postgresql://…?sslmode=require`` URL into a form
+    asyncpg can consume.
+
+    libpq accepts ``sslmode=require`` as a query parameter; asyncpg does NOT —
+    it expects ``ssl=true`` (or an explicit SSL context). Without this
+    conversion, ``alembic upgrade head`` against Neon, Supabase, Heroku, etc.
+    fails with ``TypeError: connect() got an unexpected keyword argument
+    'sslmode'``. This bit us pre-deploy.
+    """
+    from urllib.parse import urlparse, urlunparse, parse_qsl, urlencode
+
+    if url.startswith("postgres://"):
+        url = url.replace("postgres://", "postgresql://", 1)
+    if not url.startswith("postgresql://"):
+        return url, {}
+
+    parsed = urlparse(url)
+    params = dict(parse_qsl(parsed.query, keep_blank_values=True))
+
+    # Translate libpq sslmode → asyncpg ssl flag.
+    sslmode = params.pop("sslmode", "").lower()
+    connect_args: dict = {}
+    if sslmode in ("require", "verify-ca", "verify-full"):
+        connect_args["ssl"] = True
+    elif sslmode in ("disable", ""):
+        # Leave default behaviour to asyncpg.
+        pass
+    elif sslmode == "allow" or sslmode == "prefer":
+        connect_args["ssl"] = True  # tightest interpretation
+
+    # asyncpg also doesn't understand channel_binding / application_name on
+    # the URL — strip and surface via connect_args if present.
+    for libpq_only in ("channel_binding", "gssencmode", "krbsrvname"):
+        params.pop(libpq_only, None)
+    if "application_name" in params:
+        connect_args["server_settings"] = {"application_name": params.pop("application_name")}
+
+    new_query = urlencode(params)
+    new_url = urlunparse((
+        "postgresql+asyncpg",
+        parsed.netloc,
+        parsed.path,
+        parsed.params,
+        new_query,
+        parsed.fragment,
+    ))
+    return new_url, connect_args
+
+
 async def run_async_migrations() -> None:
     """Run migrations using an async engine (asyncpg driver)."""
-    # Convert postgresql:// → postgresql+asyncpg://
-    url = config.get_main_option("sqlalchemy.url", "")
-    if url.startswith("postgresql://"):
-        url = url.replace("postgresql://", "postgresql+asyncpg://", 1)
-    elif url.startswith("postgres://"):
-        url = url.replace("postgres://", "postgresql+asyncpg://", 1)
+    raw_url = config.get_main_option("sqlalchemy.url", "")
+    url, connect_args = _normalise_url_for_asyncpg(raw_url)
 
     connectable = async_engine_from_config(
         {"sqlalchemy.url": url},
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
+        connect_args=connect_args,
     )
 
     async with connectable.connect() as connection:
