@@ -591,16 +591,26 @@ app.include_router(quick_questions_routes.router)
 # ----- Phase 5: Widget (embed script + preview page) -----
 
 _widget_js_path = _project_root() / "server" / "static" / "widget.js"
-_widget_etag: str = ""
+# Cached as a (mtime_ns, size, etag) tuple so we re-hash when the file
+# changes on disk. The old "compute once, cache forever" design meant any
+# update to widget.js was invisible to browsers that had seen the OLD
+# version — they sent If-None-Match and got 304 forever.
+_widget_etag_cache: tuple[int, int, str] | None = None
 
 
 def _get_widget_etag() -> str:
-    """Return a SHA-256 ETag for widget.js, computed once and cached."""
-    global _widget_etag
-    if not _widget_etag and _widget_js_path.exists():
-        digest = hashlib.sha256(_widget_js_path.read_bytes()).hexdigest()
-        _widget_etag = f'"{digest[:32]}"'
-    return _widget_etag
+    """Return a SHA-256 ETag for widget.js, recomputed when the file changes."""
+    global _widget_etag_cache
+    if not _widget_js_path.exists():
+        return ""
+    st = _widget_js_path.stat()
+    key = (st.st_mtime_ns, st.st_size)
+    if _widget_etag_cache and _widget_etag_cache[:2] == key:
+        return _widget_etag_cache[2]
+    digest = hashlib.sha256(_widget_js_path.read_bytes()).hexdigest()
+    etag = f'"{digest[:32]}"'
+    _widget_etag_cache = (key[0], key[1], etag)
+    return etag
 
 
 def _widget_response(request: Request, max_age: int):
