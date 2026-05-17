@@ -1,3 +1,6 @@
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["server/tests"]
+markers = [
+    "no_default_plan: opt out of the auto-mocked Pro plan fixture in conftest",
+]

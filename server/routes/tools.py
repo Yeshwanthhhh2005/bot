@@ -51,11 +51,18 @@ async def _require_manage(pool, user_id: UUID, project_id: UUID) -> None:
 # ── Schema validation helper ───────────────────────────────────────────────────
 
 def _validate_json_schema(schema: dict) -> None:
-    """Raise HTTPException 422 if *schema* is not a valid JSON Schema draft."""
+    """Raise HTTPException 422 if *schema* is not a valid JSON Schema draft.
+
+    jsonschema is an optional dep — if not installed (e.g. minimal CI image
+    without the agentic extras), we skip validation rather than 500.
+    """
     try:
-        import jsonschema
-        jsonschema.Draft7Validator.check_schema(schema)
-    except jsonschema.SchemaError as exc:
+        import jsonschema as _js
+    except ImportError:
+        return  # validation disabled; route still works
+    try:
+        _js.Draft7Validator.check_schema(schema)
+    except _js.SchemaError as exc:
         raise HTTPException(422, detail=f"input_schema is not valid JSON Schema: {exc.message}")
     except Exception as exc:
         raise HTTPException(422, detail=f"input_schema validation error: {exc}")

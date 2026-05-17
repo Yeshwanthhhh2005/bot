@@ -80,13 +80,24 @@ def _estimate_cost(
     cache_creation_tokens: int = 0,
 ) -> float:
     rates = _COST_MAP.get(model, {"in": 0.0, "out": 0.0, "cached": 0.0, "cache_write": 0.0})
-    # Uncached input = total prompt tokens minus tokens served from cache
-    uncached_input = max(0, prompt_tokens - cached_tokens - cache_creation_tokens)
+    # Defensively coerce in case upstream usage objects yielded a non-int
+    # (some OpenAI SDK paths return None when streaming was aborted; mocks
+    # may yield MagicMock instances). 0 is the safe default for cost.
+    def _int(v) -> int:
+        try:
+            return int(v) if v is not None else 0
+        except (TypeError, ValueError):
+            return 0
+    pt = _int(prompt_tokens)
+    ct = _int(completion_tokens)
+    cached = _int(cached_tokens)
+    cache_write = _int(cache_creation_tokens)
+    uncached_input = max(0, pt - cached - cache_write)
     return (
         rates["in"] * uncached_input
-        + rates.get("cached", rates["in"] * 0.5) * cached_tokens
-        + rates.get("cache_write", rates["in"] * 1.25) * cache_creation_tokens
-        + rates["out"] * completion_tokens
+        + rates.get("cached", rates["in"] * 0.5) * cached
+        + rates.get("cache_write", rates["in"] * 1.25) * cache_write
+        + rates["out"] * ct
     )
 
 

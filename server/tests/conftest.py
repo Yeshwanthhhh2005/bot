@@ -25,7 +25,24 @@ os.environ.setdefault("OPENAI_API_KEY", "sk-test-dummy")
 os.environ.setdefault("DATABASE_URL", "postgresql://test:test@localhost/testdb")
 os.environ.setdefault("SUPABASE_JWT_SECRET", "test-jwt-secret-that-is-long-enough")
 
+# Tests of billing / quota gates assume MOCK_BILLING is OFF so the gate
+# actually fires. Override any inherited value from the dev .env.
+os.environ["MOCK_BILLING"] = "false"
+
 from server.main import app  # noqa: E402  (must come after env setup)
+
+# server/config.py calls load_dotenv(override=True) at import which CLOBBERS
+# the env var above with the dev .env's MOCK_BILLING=true. The
+# module-level _MOCK_BILLING in server.usage / server.auth already captured
+# that True value. Force it off so quota gate tests can fire.
+import server.usage as _usage  # noqa: E402
+_usage._MOCK_BILLING = False
+try:
+    import server.auth as _auth  # noqa: E402
+    if hasattr(_auth, "_MOCK_BILLING"):
+        _auth._MOCK_BILLING = False
+except Exception:
+    pass
 
 # ── Fake test user ────────────────────────────────────────────────────────────
 TEST_USER_ID = uuid.UUID("00000000-0000-0000-0000-000000000042")
@@ -66,12 +83,90 @@ async def async_client() -> AsyncGenerator[AsyncClient, None]:
 
 
 # ── Mock asyncpg pool ─────────────────────────────────────────────────────────
+def _smart_fetchrow_default(sql: str, *args):
+    """
+    When a test doesn't override fetchrow_result, return a row shape that
+    keeps the standard auth/permission checks happy.
+
+    Why this exists: ``check_project_permission`` in server/permissions.py
+    reads ``project_row["user_id"]`` to validate ownership. Many tests use
+    the default mock and would otherwise hit ``KeyError: 'user_id'`` (a
+    pre-existing 30+-test failure pattern). We return a row that says
+    "this project is owned by the TEST_USER_ID" so permission passes.
+
+    Tests that explicitly want a different fetchrow_result still override.
+    """
+    sql_low = (sql or "").lower()
+    if "from projects" in sql_low:
+        # Project row — return enough columns to satisfy every reader.
+        return {
+            "id": TEST_PROJECT_ID,
+            "user_id": TEST_USER_ID,
+            "name": "Test Project",
+            "role": "owner",
+            "bot_type": "rag",
+            "allowed_origins": [],
+            "widget_config": "{}",
+            "chatbot_config": "{}",
+            "identity_secret": "",
+            "agentic_model": "gpt-4o-mini",
+            "strict_rules": True,
+            "per_customer_hourly_limit": 30,
+            "pii_mode": "off",
+            "moderation_level": "off",
+            "retention_days": None,
+            "monthly_usd_budget": 0,
+        }
+    if "from team_members" in sql_low:
+        return None  # not a team-member by default
+    if "from users" in sql_low:
+        return {"id": TEST_USER_ID, "email": TEST_EMAIL}
+    if "from api_keys" in sql_low:
+        # api_key auth path reads id, user_id, project_id, email
+        return {
+            "id": TEST_PROJECT_ID,  # any UUID
+            "user_id": TEST_USER_ID,
+            "project_id": None,
+            "email": TEST_EMAIL,
+        }
+    if "from plans" in sql_low:
+        # Fall back to free plan when a route looks up the user's plan.
+        return {
+            "id": "pro", "name": "Pro",
+            "query_limit": 999_999, "document_limit": 999, "project_limit": 99,
+            "max_file_size_mb": 50, "max_api_keys": 10, "max_scrape_pages": 1000,
+            "rate_limit_per_min": 9999, "allow_streaming": True,
+            "allow_handoff": True, "allow_export": True,
+            "allow_remove_branding": True, "allow_custom_css": True,
+            "allow_url_scraping": True, "allow_agentic": True,
+            "max_agentic_tools_per_project": 50,
+            "max_agentic_calls_per_month": 50000,
+            "analytics_level": "advanced", "themes_available": "all",
+            "support_level": "priority", "price_usd_cents": 9900,
+            "price_inr_paise": 0,
+        }
+    return None
+
+
 def _make_mock_conn(rows=None, fetchrow_result=None, execute_result="UPDATE 1"):
     """Build a minimal asyncpg connection mock."""
     conn = MagicMock()
     conn.fetch = AsyncMock(return_value=rows or [])
-    conn.fetchrow = AsyncMock(return_value=fetchrow_result)
+
+    if fetchrow_result is None:
+        # Smart default — SQL-aware fake row that satisfies common checks.
+        async def _smart_fetchrow(sql, *args, **kwargs):
+            return _smart_fetchrow_default(sql, *args)
+        conn.fetchrow = AsyncMock(side_effect=_smart_fetchrow)
+    else:
+        conn.fetchrow = AsyncMock(return_value=fetchrow_result)
+    conn.fetchval = AsyncMock(return_value=None)
     conn.execute = AsyncMock(return_value=execute_result)
+    # asyncpg transactions: `async with conn.transaction():`
+    _tx = MagicMock()
+    _tx.__aenter__ = AsyncMock(return_value=None)
+    _tx.__aexit__ = AsyncMock(return_value=False)
+    conn.transaction = MagicMock(return_value=_tx)
     # Support async context manager: `async with pool.acquire() as conn`
     ctx = MagicMock()
     ctx.__aenter__ = AsyncMock(return_value=conn)
@@ -91,6 +186,65 @@ def make_mock_pool(rows=None, fetchrow_result=None, execute_result="UPDATE 1"):
 @pytest.fixture
 def mock_pool():
     return make_mock_pool()
+
+
+# ── Default plan for quota tests (autouse, low priority) ─────────────────────
+_DEFAULT_TEST_PLAN: dict = {
+    "id": "pro", "name": "Pro",
+    "query_limit": 999_999, "document_limit": 999, "project_limit": 99,
+    "max_file_size_mb": 50, "max_api_keys": 10, "max_scrape_pages": 1000,
+    "rate_limit_per_min": 9999, "allow_streaming": True,
+    "allow_handoff": True, "allow_export": True,
+    "allow_remove_branding": True, "allow_custom_css": True,
+    "allow_url_scraping": True, "allow_agentic": True,
+    "max_agentic_tools_per_project": 50,
+    "max_agentic_calls_per_month": 50000,
+    "analytics_level": "advanced", "themes_available": "all",
+    "support_level": "priority", "price_usd_cents": 9900,
+    "price_inr_paise": 0,
+}
+
+
+@pytest.fixture(autouse=True)
+def _default_plan_lookup(request):
+    """
+    Patch get_plan_for_user across server.usage so route tests that don't
+    explicitly mock plan lookup get a generous Pro plan and quota gates
+    don't fire on incidental dict-shape mismatches.
+
+    Tests that want to test the gate itself (e.g. test_billing.py) opt out
+    via the ``no_default_plan`` marker.
+    """
+    if request.node.get_closest_marker("no_default_plan"):
+        yield
+        return
+
+    from unittest.mock import patch, AsyncMock
+    plan_mock = AsyncMock(return_value=_DEFAULT_TEST_PLAN)
+    with patch("server.usage.get_plan_for_user", plan_mock), \
+         patch("server.usage.get_rag_profile_for_project",
+               AsyncMock(return_value={"top_k": 50, "max_context_chars": 100000,
+                                       "max_tokens": {"short": 500, "medium": 1500, "detailed": 4096}})):
+        yield
+
+
+# ── LLM client cache reset (test isolation) ──────────────────────────────────
+@pytest.fixture(autouse=True)
+def _reset_llm_client_cache():
+    """
+    server.llm_client caches OpenAI/Anthropic client instances per-API-key so
+    we don't pay httpx pool setup on every turn. In tests, the cache holds
+    stale clients across tests and patches to ``openai.AsyncOpenAI`` only
+    affect newly-constructed clients. Clearing the cache before each test
+    forces every test to construct a fresh (mockable) client.
+    """
+    try:
+        from server import llm_client as _lc
+        _lc._openai_clients.clear()
+        _lc._anthropic_clients.clear()
+    except Exception:
+        pass
+    yield
 
 
 # ── Mock OpenAI (no real API calls) ──────────────────────────────────────────

@@ -80,7 +80,12 @@ async def client():
 def _make_conn(**kwargs) -> MagicMock:
     conn = MagicMock()
     conn.fetch = AsyncMock(return_value=kwargs.get("fetch", []))
-    conn.fetchrow = AsyncMock(return_value=kwargs.get("fetchrow", None))
+    # If the caller didn't specify fetchrow, return a default row that
+    # satisfies check_project_permission (added in Phase 5 RBAC).
+    default_row = kwargs.get("fetchrow")
+    if default_row is None:
+        default_row = {"id": PROJECT_A, "user_id": USER_A, "role": "owner"}
+    conn.fetchrow = AsyncMock(return_value=default_row)
     conn.execute = AsyncMock(return_value=kwargs.get("execute", "DELETE 1"))
     return conn
 
@@ -187,7 +192,7 @@ async def test_list_tools_empty(client: AsyncClient):
     pool = _make_pool(conn)
 
     with patch("server.routes.tools.get_pool", AsyncMock(return_value=pool)), \
-         patch("server.permissions.check_project_permission", AsyncMock(return_value="owner")):
+         patch("server.routes.tools.check_project_permission", AsyncMock(return_value="owner")):
         resp = await client.get(f"/api/projects/{PROJECT_A}/tools")
 
     assert resp.status_code == 200
@@ -209,7 +214,7 @@ async def test_create_tool(client: AsyncClient):
     }
 
     with patch("server.routes.tools.get_pool", AsyncMock(return_value=pool)), \
-         patch("server.permissions.check_project_permission", AsyncMock(return_value="owner")):
+         patch("server.routes.tools.check_project_permission", AsyncMock(return_value="owner")):
         resp = await client.post(f"/api/projects/{PROJECT_A}/tools", json=payload)
 
     assert resp.status_code == 201
@@ -229,7 +234,7 @@ async def test_create_tool_invalid_schema(client: AsyncClient):
     }
 
     with patch("server.routes.tools.get_pool", AsyncMock(return_value=_make_pool(_make_conn()))), \
-         patch("server.permissions.check_project_permission", AsyncMock(return_value="owner")):
+         patch("server.routes.tools.check_project_permission", AsyncMock(return_value="owner")):
         resp = await client.post(f"/api/projects/{PROJECT_A}/tools", json=payload)
 
     assert resp.status_code == 422
@@ -246,7 +251,7 @@ async def test_update_tool(client: AsyncClient):
     pool = _make_pool(conn)
 
     with patch("server.routes.tools.get_pool", AsyncMock(return_value=pool)), \
-         patch("server.permissions.check_project_permission", AsyncMock(return_value="owner")):
+         patch("server.routes.tools.check_project_permission", AsyncMock(return_value="owner")):
         resp = await client.patch(
             f"/api/projects/{PROJECT_A}/tools/{TOOL_ID}",
             json={"enabled": False},
@@ -263,7 +268,7 @@ async def test_delete_tool(client: AsyncClient):
     pool = _make_pool(conn)
 
     with patch("server.routes.tools.get_pool", AsyncMock(return_value=pool)), \
-         patch("server.permissions.check_project_permission", AsyncMock(return_value="owner")):
+         patch("server.routes.tools.check_project_permission", AsyncMock(return_value="owner")):
         resp = await client.delete(f"/api/projects/{PROJECT_A}/tools/{TOOL_ID}")
 
     assert resp.status_code == 204
@@ -276,7 +281,7 @@ async def test_delete_nonexistent_tool(client: AsyncClient):
     pool = _make_pool(conn)
 
     with patch("server.routes.tools.get_pool", AsyncMock(return_value=pool)), \
-         patch("server.permissions.check_project_permission", AsyncMock(return_value="owner")):
+         patch("server.routes.tools.check_project_permission", AsyncMock(return_value="owner")):
         resp = await client.delete(f"/api/projects/{PROJECT_A}/tools/{TOOL_ID}")
 
     assert resp.status_code == 404
@@ -326,7 +331,7 @@ async def test_import_openapi_petstore(client: AsyncClient):
     pool = _make_pool(conn)
 
     with patch("server.routes.tools.get_pool", AsyncMock(return_value=pool)), \
-         patch("server.permissions.check_project_permission", AsyncMock(return_value="owner")):
+         patch("server.routes.tools.check_project_permission", AsyncMock(return_value="owner")):
         resp = await client.post(
             f"/api/projects/{PROJECT_A}/tools/import-openapi",
             json={"raw_yaml": petstore_yaml},
@@ -343,7 +348,7 @@ async def test_import_openapi_petstore(client: AsyncClient):
 async def test_import_openapi_missing_body(client: AsyncClient):
     """import-openapi with neither url nor raw_yaml returns 400."""
     with patch("server.routes.tools.get_pool", AsyncMock(return_value=_make_pool(_make_conn()))), \
-         patch("server.permissions.check_project_permission", AsyncMock(return_value="owner")):
+         patch("server.routes.tools.check_project_permission", AsyncMock(return_value="owner")):
         resp = await client.post(
             f"/api/projects/{PROJECT_A}/tools/import-openapi",
             json={},
@@ -355,7 +360,7 @@ async def test_import_openapi_missing_body(client: AsyncClient):
 async def test_import_openapi_invalid_yaml(client: AsyncClient):
     """import-openapi with broken YAML returns 422."""
     with patch("server.routes.tools.get_pool", AsyncMock(return_value=_make_pool(_make_conn()))), \
-         patch("server.permissions.check_project_permission", AsyncMock(return_value="owner")):
+         patch("server.routes.tools.check_project_permission", AsyncMock(return_value="owner")):
         resp = await client.post(
             f"/api/projects/{PROJECT_A}/tools/import-openapi",
             json={"raw_yaml": "not: valid: openapi: yaml: [[["},
@@ -385,7 +390,7 @@ async def test_create_and_list_secret(client: AsyncClient):
     pool = _make_pool(conn)
 
     with patch("server.routes.secrets.get_pool", AsyncMock(return_value=pool)), \
-         patch("server.permissions.check_project_permission", AsyncMock(return_value="owner")):
+         patch("server.routes.tools.check_project_permission", AsyncMock(return_value="owner")):
         post_resp = await client.post(
             f"/api/projects/{PROJECT_A}/secrets",
             json={"name": "MY_API_KEY", "value": "sk-supersecret"},
@@ -401,7 +406,7 @@ async def test_create_and_list_secret(client: AsyncClient):
     pool2 = _make_pool(conn2)
 
     with patch("server.routes.secrets.get_pool", AsyncMock(return_value=pool2)), \
-         patch("server.permissions.check_project_permission", AsyncMock(return_value="owner")):
+         patch("server.routes.tools.check_project_permission", AsyncMock(return_value="owner")):
         list_resp = await client.get(f"/api/projects/{PROJECT_A}/secrets")
 
     assert list_resp.status_code == 200
@@ -420,7 +425,7 @@ async def test_delete_secret(client: AsyncClient):
     pool = _make_pool(conn)
 
     with patch("server.routes.secrets.get_pool", AsyncMock(return_value=pool)), \
-         patch("server.permissions.check_project_permission", AsyncMock(return_value="owner")):
+         patch("server.routes.tools.check_project_permission", AsyncMock(return_value="owner")):
         resp = await client.delete(f"/api/projects/{PROJECT_A}/secrets/MY_API_KEY")
 
     assert resp.status_code == 204
@@ -436,7 +441,7 @@ async def test_create_duplicate_secret_returns_409(client: AsyncClient):
     pool = _make_pool(conn)
 
     with patch("server.routes.secrets.get_pool", AsyncMock(return_value=pool)), \
-         patch("server.permissions.check_project_permission", AsyncMock(return_value="owner")):
+         patch("server.routes.tools.check_project_permission", AsyncMock(return_value="owner")):
         resp = await client.post(
             f"/api/projects/{PROJECT_A}/secrets",
             json={"name": "DUPE_KEY", "value": "value1"},
@@ -477,7 +482,7 @@ async def test_tool_test_mocked_http(client: AsyncClient):
     mock_http.__aexit__ = AsyncMock(return_value=False)
 
     with patch("server.routes.tools.get_pool", AsyncMock(return_value=pool)), \
-         patch("server.permissions.check_project_permission", AsyncMock(return_value="owner")), \
+         patch("server.routes.tools.check_project_permission", AsyncMock(return_value="owner")), \
          patch("server.tools.executor.httpx.AsyncClient", return_value=mock_http):
         resp = await client.post(
             f"/api/projects/{PROJECT_A}/tools/{TOOL_ID}/test",
@@ -505,7 +510,7 @@ async def test_tool_test_argument_validation_error(client: AsyncClient):
     pool = _make_pool(conn)
 
     with patch("server.routes.tools.get_pool", AsyncMock(return_value=pool)), \
-         patch("server.permissions.check_project_permission", AsyncMock(return_value="owner")):
+         patch("server.routes.tools.check_project_permission", AsyncMock(return_value="owner")):
         resp = await client.post(
             f"/api/projects/{PROJECT_A}/tools/{TOOL_ID}/test",
             json={"arguments": {}},  # missing required 'query'

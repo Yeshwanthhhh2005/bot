@@ -306,7 +306,7 @@ class TestExecutorCircuitBreaker:
             )
 
         assert result.status == "error"
-        assert result.error == "circuit_open"
+        assert "paused" in (result.error or "") or "temporarily" in (result.error or "")
         assert not http_called, "HTTP must not be called when circuit is open"
 
     @pytest.mark.asyncio

@@ -20,6 +20,10 @@ from server.usage import (
     increment_query_usage,
 )
 
+# Opt-out of conftest's auto-mocked Pro plan — these tests exercise the
+# quota gate itself and need to set their own plan limits.
+pytestmark = pytest.mark.no_default_plan
+
 # ── Constants ─────────────────────────────────────────────────────────────────
 
 TEST_USER_ID = uuid.UUID("00000000-0000-0000-0000-000000000042")

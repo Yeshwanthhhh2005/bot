@@ -38,6 +38,8 @@ def override_auth():
 
 def _make_project_row(cfg: dict | None = None):
     return {
+        "id": uuid.UUID("00000000-0000-0000-0000-000000000001"),
+        "user_id": TEST_USER_ID,  # required by check_project_permission
         "chatbot_config": cfg or {},
         "widget_config": {"bot_name": "TestBot"},
     }
@@ -57,10 +59,13 @@ def _build_mock_pool(project_row=None, chunk_rows=None):
     chunk_rows = chunk_rows or _make_chunk_rows()
 
     conn = MagicMock()
+    # Ownership check row needs user_id (Phase 5 RBAC).
+    ownership_row = {"id": TEST_PROJECT_ID, "user_id": TEST_USER_ID, "role": "owner"}
     conn.fetchrow = AsyncMock(side_effect=[
-        {"id": TEST_PROJECT_ID},  # ownership check
+        ownership_row,            # ownership check (RBAC)
         project_row,              # project config
         session_row,              # session creation
+        session_row, session_row, session_row,  # padding for extra reads
     ])
     conn.fetch = AsyncMock(side_effect=[
         [],            # history fetch (empty for new session)
@@ -167,16 +172,31 @@ def _build_widget_pool():
     proj_row = {
         "widget_config": {"bot_name": "WidgetBot"},
         "chatbot_config": {},
+        # Post-hardening columns the widget route reads:
+        "user_id": TEST_USER_ID,
+        "allowed_origins": [],
+        "bot_type": "rag",
+        "identity_secret": "",
+        "agentic_model": "gpt-4o-mini",
+        "strict_rules": True,
+        "per_customer_hourly_limit": 30,
+        "pii_mode": "off",
+        "moderation_level": "off",
     }
     budget_row = {"query_limit": 500, "query_count": 0}
 
     conn = MagicMock()
+    # Post-hardening: route reads the owner_row (user_id + allowed_origins)
+    # FIRST for the per-IP rate-limit gate, then the project config row,
+    # then session creation.
     conn.fetchrow = AsyncMock(side_effect=[
-        budget_row,    # budget check
+        proj_row,      # owner_row (user_id + allowed_origins)
         proj_row,      # project config
+        budget_row,    # budget check
         None,          # session validation (new session)
         session_row,   # session creation
         msg_row,       # assistant message insert
+        proj_row, proj_row, proj_row,  # padding
     ])
     conn.fetch = AsyncMock(side_effect=[
         [],                    # history (empty)

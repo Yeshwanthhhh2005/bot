@@ -58,12 +58,17 @@ async def _as_async_gen(*items):
 
 
 def _summarize_client(summary_text: str = "Brief prior-conversation summary."):
-    """openai_client mock whose completions.create returns *summary_text*."""
+    """
+    LLM client mock with both APIs:
+      - chat.completions.create (legacy direct call)
+      - summarize(text, model) — used by the post-hardening LLM client wrapper
+    """
     client = AsyncMock()
     resp = MagicMock()
     resp.choices = [MagicMock()]
     resp.choices[0].message.content = summary_text
     client.chat.completions.create = AsyncMock(return_value=resp)
+    client.summarize = AsyncMock(return_value=summary_text)
     return client
 
 
@@ -126,7 +131,7 @@ class TestEnforceTokenBudget:
         result, _ = await _enforce_token_budget(messages, [], client, _PID)
 
         assert _count_tokens(result, []) < _TOKEN_BUDGET
-        client.chat.completions.create.assert_called_once()
+        client.summarize.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_system_messages_preserved_after_summarisation(self):
@@ -199,7 +204,7 @@ class TestRunLoopTokenBudget:
             pass
 
         # Fake enforcement: strip tool messages and signal dropped=True
-        async def _fake_enforce(messages, _tools, _client, _project_id):
+        async def _fake_enforce(messages, _tools, _client, _project_id, model=None):
             trimmed = [m for m in messages if m.get("role") != "tool"]
             return trimmed, True
 
@@ -231,7 +236,7 @@ class TestRunLoopTokenBudget:
                 conversation_id=None,
                 pool=MagicMock(),
                 emit=_noop,
-                openai_client=mock_client,
+                llm_client=mock_client,
                 fallback="fallback",
             )
 
@@ -307,7 +312,7 @@ class TestRunLoopTokenBudget:
                 conversation_id=None,
                 pool=MagicMock(),
                 emit=_noop,
-                openai_client=mock_client,
+                llm_client=mock_client,
                 fallback="fallback",
             )
 

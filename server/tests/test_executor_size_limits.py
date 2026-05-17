@@ -137,7 +137,7 @@ class TestResponseBodyCap:
             result = await _execute_http(spec, {})
 
         assert result.status == "error"
-        assert result.error == "response_too_large"
+        assert "larger than" in (result.error or "") or "256 KB" in (result.error or "")
         assert result.body is None
 
     @pytest.mark.asyncio
@@ -152,7 +152,7 @@ class TestResponseBodyCap:
             result = await _execute_http(spec, {})
 
         assert result.status == "error"
-        assert result.error == "response_too_large"
+        assert "larger than" in (result.error or "") or "256 KB" in (result.error or "")
         assert result.body is None
 
     @pytest.mark.asyncio

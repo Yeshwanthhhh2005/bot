@@ -195,9 +195,10 @@ _PLACEHOLDER_PATTERNS = (
     "xxxx", "dummy", "fill-me", "fill_me", "<your",
 )
 # Exact-match-only placeholders (won't false-positive on real secrets).
+# Stored lowercase since _looks_like_placeholder lowercases its input.
 _PLACEHOLDER_EXACT = frozenset({
     "test", "example", "test-secret", "test-key", "example-key",
-    "sk-...", "sk-proj-...", "whsec_...", "price_...", "eyJ...",
+    "sk-...", "sk-proj-...", "whsec_...", "price_...", "eyj...",
 })
 
 

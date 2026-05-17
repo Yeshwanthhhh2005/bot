@@ -108,11 +108,6 @@ def test_parse_csv_header_only(tmp_path: Path):
 
 # ── PDF (skip if PyMuPDF not installed) ──────────────────────────────────────
 
-fitz_available = pytest.mark.skipif(
-    not _fitz_ok(),
-    reason="PyMuPDF (fitz) not installed",
-)
-
 
 def _fitz_ok() -> bool:
     try:
@@ -120,6 +115,12 @@ def _fitz_ok() -> bool:
         return True
     except ImportError:
         return False
+
+
+fitz_available = pytest.mark.skipif(
+    not _fitz_ok(),
+    reason="PyMuPDF (fitz) not installed",
+)
 
 
 @pytest.mark.skipif(not _fitz_ok(), reason="PyMuPDF (fitz) not installed")

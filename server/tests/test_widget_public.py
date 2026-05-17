@@ -109,9 +109,17 @@ async def test_widget_query_returns_answer(async_client: AsyncClient):
     session_id = uuid.uuid4()
     message_id = uuid.uuid4()
 
-    conn = _make_conn(fetchrow_side_effect=[
-        {"user_id": TEST_USER_ID, "chatbot_config": {}},  # owner row
-    ])
+    # Owner row must carry every column the widget route reads.
+    owner_row = {
+        "user_id": TEST_USER_ID,
+        "chatbot_config": {},
+        "allowed_origins": [],
+        "bot_type": "rag",
+        "identity_secret": "",
+        "agentic_model": "gpt-4o-mini",
+        "strict_rules": True,
+    }
+    conn = _make_conn(fetchrow_side_effect=[owner_row])
     pool = _make_pool(conn)
 
     process_result = {

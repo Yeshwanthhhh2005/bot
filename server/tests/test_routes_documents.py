@@ -52,11 +52,21 @@ def fake_pool():
         "reprocess_count": 0,
         "embedded_chunks": 0,
     }
-    project_row = {"id": TEST_PROJECT_ID}
+    # user_id required by check_project_permission (Phase 5 RBAC).
+    # Include enough columns to cover whatever other code paths read.
+    project_row = {
+        "id": TEST_PROJECT_ID,
+        "user_id": TEST_USER_ID,
+        "role": "owner",
+        "bot_type": "rag",
+        "allowed_origins": [],
+        "widget_config": "{}",
+        "chatbot_config": "{}",
+    }
 
     conn = MagicMock()
     # fetchrow returns a project row for ownership checks, then a doc row
-    conn.fetchrow = AsyncMock(side_effect=[project_row, default_doc_row])
+    conn.fetchrow = AsyncMock(side_effect=[project_row, default_doc_row, default_doc_row, default_doc_row, default_doc_row, default_doc_row, default_doc_row])
     conn.fetch = AsyncMock(return_value=[])
     conn.execute = AsyncMock(return_value="INSERT 1")
 
@@ -76,10 +86,20 @@ async def test_upload_txt(async_client: AsyncClient, fake_pool, tmp_path):
     """POST a .txt file → 200 with document id and status 'processing'."""
     now = datetime.now(timezone.utc)
     insert_row = {"id": TEST_DOC_ID, "created_at": now}
-    project_row = {"id": TEST_PROJECT_ID}
+    # user_id required by check_project_permission (Phase 5 RBAC).
+    # Include enough columns to cover whatever other code paths read.
+    project_row = {
+        "id": TEST_PROJECT_ID,
+        "user_id": TEST_USER_ID,
+        "role": "owner",
+        "bot_type": "rag",
+        "allowed_origins": [],
+        "widget_config": "{}",
+        "chatbot_config": "{}",
+    }
 
     conn = MagicMock()
-    conn.fetchrow = AsyncMock(side_effect=[project_row, insert_row])
+    conn.fetchrow = AsyncMock(side_effect=[project_row, insert_row, insert_row, insert_row, insert_row, insert_row, insert_row])
     conn.fetch = AsyncMock(return_value=[])
     conn.execute = AsyncMock(return_value="INSERT 1")
     ctx = MagicMock()
@@ -108,12 +128,13 @@ async def test_upload_txt(async_client: AsyncClient, fake_pool, tmp_path):
     assert data[0]["status"] == "processing"
 
 
-async def test_upload_invalid_extension(async_client: AsyncClient, tmp_path):
-    """POST an .exe file → 400 bad request."""
+async def test_upload_invalid_extension(async_client: AsyncClient, fake_pool, tmp_path):
+    """POST an .exe file → 400 bad request (post-RBAC: permission passes first,
+    then the extension check fires)."""
     upload_root = tmp_path / "uploads"
     upload_root.mkdir()
 
-    with patch("server.routes.documents.get_pool", AsyncMock(return_value=MagicMock())), \
+    with patch("server.routes.documents.get_pool", AsyncMock(return_value=fake_pool)), \
          patch("server.routes.documents._upload_root", return_value=upload_root):
 
         files = {"files": ("malware.exe", io.BytesIO(b"MZ"), "application/octet-stream")}
@@ -133,10 +154,20 @@ async def test_upload_too_large(async_client: AsyncClient, tmp_path):
     upload_root.mkdir()
     now = datetime.now(timezone.utc)
     insert_row = {"id": TEST_DOC_ID, "created_at": now}
-    project_row = {"id": TEST_PROJECT_ID}
+    # user_id required by check_project_permission (Phase 5 RBAC).
+    # Include enough columns to cover whatever other code paths read.
+    project_row = {
+        "id": TEST_PROJECT_ID,
+        "user_id": TEST_USER_ID,
+        "role": "owner",
+        "bot_type": "rag",
+        "allowed_origins": [],
+        "widget_config": "{}",
+        "chatbot_config": "{}",
+    }
 
     conn = MagicMock()
-    conn.fetchrow = AsyncMock(side_effect=[project_row, insert_row])
+    conn.fetchrow = AsyncMock(side_effect=[project_row, insert_row, insert_row, insert_row, insert_row, insert_row, insert_row])
     conn.fetch = AsyncMock(return_value=[])
     conn.execute = AsyncMock(return_value="INSERT 1")
     ctx = MagicMock()
@@ -166,7 +197,17 @@ async def test_upload_too_large(async_client: AsyncClient, tmp_path):
 async def test_list_documents(async_client: AsyncClient):
     """GET /api/documents → 200 with items list."""
     now = datetime.now(timezone.utc)
-    project_row = {"id": TEST_PROJECT_ID}
+    # user_id required by check_project_permission (Phase 5 RBAC).
+    # Include enough columns to cover whatever other code paths read.
+    project_row = {
+        "id": TEST_PROJECT_ID,
+        "user_id": TEST_USER_ID,
+        "role": "owner",
+        "bot_type": "rag",
+        "allowed_origins": [],
+        "widget_config": "{}",
+        "chatbot_config": "{}",
+    }
     count_row = {"n": 1}
     doc_rows = [{
         "id": TEST_DOC_ID,
@@ -178,7 +219,7 @@ async def test_list_documents(async_client: AsyncClient):
     chunk_rows = [{"document_id": TEST_DOC_ID, "total": 5, "embedded": 5}]
 
     conn = MagicMock()
-    conn.fetchrow = AsyncMock(side_effect=[project_row, count_row])
+    conn.fetchrow = AsyncMock(side_effect=[project_row, count_row, count_row, count_row, count_row, count_row, count_row])
     conn.fetch = AsyncMock(side_effect=[doc_rows, chunk_rows])
     conn.execute = AsyncMock(return_value="")
     ctx = MagicMock()

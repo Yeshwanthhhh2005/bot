@@ -103,7 +103,7 @@ async def test_api_key_valid():
     mock_pool = MagicMock()
     mock_pool.acquire = MagicMock(return_value=ctx)
 
-    with patch("server.auth.get_pool", AsyncMock(return_value=mock_pool)):
+    with patch("server.database.get_pool", AsyncMock(return_value=mock_pool)):
         creds = HTTPAuthorizationCredentials(scheme="Bearer", credentials=key)
         result = await get_current_user(credentials=creds)
 
@@ -121,7 +121,7 @@ async def test_api_key_invalid():
     mock_pool = MagicMock()
     mock_pool.acquire = MagicMock(return_value=ctx)
 
-    with patch("server.auth.get_pool", AsyncMock(return_value=mock_pool)):
+    with patch("server.database.get_pool", AsyncMock(return_value=mock_pool)):
         creds = HTTPAuthorizationCredentials(scheme="Bearer", credentials="sk-bg-wrongkey")
         with pytest.raises(HTTPException) as exc_info:
             await get_current_user(credentials=creds)
@@ -131,7 +131,7 @@ async def test_api_key_invalid():
 
 async def test_api_key_no_db_pool():
     """DB pool unavailable → raises HTTPException 401."""
-    with patch("server.auth.get_pool", AsyncMock(side_effect=RuntimeError("no pool"))):
+    with patch("server.database.get_pool", AsyncMock(side_effect=RuntimeError("no pool"))):
         creds = HTTPAuthorizationCredentials(scheme="Bearer", credentials="sk-bg-anything")
         with pytest.raises(HTTPException) as exc_info:
             await get_current_user(credentials=creds)
