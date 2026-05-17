@@ -613,18 +613,25 @@ def _get_widget_etag() -> str:
     return etag
 
 
-def _widget_response(request: Request, max_age: int):
-    """Shared handler: returns 304 on ETag match, otherwise FileResponse."""
+def _widget_response(request: Request):
+    """Shared handler: returns 304 on ETag match, otherwise FileResponse.
+
+    Cache policy: ``no-cache`` (NOT "don't cache" — means "cache, but
+    revalidate via ETag on every request"). Combined with the mtime-keyed
+    ETag, this gives us:
+      - one tiny 304 round-trip per page load (no full re-download)
+      - widget updates propagate immediately when the file changes
+    """
     if not _widget_js_path.exists():
         return JSONResponse({"error": "Widget not found"}, status_code=404)
     etag = _get_widget_etag()
     if request.headers.get("if-none-match") == etag:
-        return StarletteResponse(status_code=304)
+        return StarletteResponse(status_code=304, headers={"ETag": etag, "Cache-Control": "no-cache"})
     return FileResponse(
         str(_widget_js_path),
         media_type="application/javascript",
         headers={
-            "Cache-Control": f"public, max-age={max_age}",
+            "Cache-Control": "no-cache, must-revalidate",
             "ETag": etag,
         },
     )
@@ -632,14 +639,14 @@ def _widget_response(request: Request, max_age: int):
 
 @app.get("/widget.js")
 def serve_widget_js(request: Request):
-    """Serve the latest widget — short cache so updates propagate within 5 minutes."""
-    return _widget_response(request, max_age=300)
+    """Serve the latest widget; revalidate every request via ETag."""
+    return _widget_response(request)
 
 
 @app.get("/widget.v1.js")
 def serve_widget_v1_js(request: Request):
-    """Pinned widget route for embed snippets — longer cache, stable URL."""
-    return _widget_response(request, max_age=3600)
+    """Pinned widget route for embed snippets; revalidate every request via ETag."""
+    return _widget_response(request)
 
 
 @app.get("/embed/{project_id}")

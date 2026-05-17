@@ -90,6 +90,9 @@ export default defineConfig({
     proxy: {
       "/api": { target: "http://127.0.0.1:5055", changeOrigin: true },
       "/widget.js": { target: "http://127.0.0.1:5055", changeOrigin: true },
+      "/widget.v1.js": { target: "http://127.0.0.1:5055", changeOrigin: true },
+      "/widget-preview": { target: "http://127.0.0.1:5055", changeOrigin: true },
+      "/embed": { target: "http://127.0.0.1:5055", changeOrigin: true },
     },
     fs: {
       strict: true,
