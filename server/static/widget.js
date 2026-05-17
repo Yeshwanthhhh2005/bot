@@ -96,6 +96,7 @@
   var btn = null;
   var panel = null;
   var messagesEl = null;
+  var startersEl = null;
   var inputEl = null;
   var root = null;
   var btnWrap = null;
@@ -226,9 +227,12 @@
       "#botgpt-root .botgpt-messages::-webkit-scrollbar-thumb:hover{background:rgba(0,0,0,.65)}" +
 
       /* ── STARTER QUESTIONS ── */
-      "#botgpt-root .botgpt-starters{display:flex;flex-direction:column;gap:6px;padding:4px 0 8px;margin:0}" +
-      "#botgpt-root .botgpt-starter-btn{background:transparent;border:1px solid rgba(99,102,241,.3);border-radius:12px;padding:8px 12px;font-size:13px;cursor:pointer;text-align:left;font-family:inherit;transition:background .15s,border-color .15s;line-height:1.4;margin:0}" +
-      "#botgpt-root .botgpt-starter-btn:hover{background:rgba(99,102,241,.08);border-color:rgba(99,102,241,.5)}" +
+      // Starter questions bar — pinned just above the input, pill-shaped buttons
+      "#botgpt-root .botgpt-starters{display:flex;flex-direction:column;gap:6px;padding:8px 14px 4px;margin:0;flex-shrink:0;max-height:40vh;overflow-y:auto}" +
+      "#botgpt-root .botgpt-starters:empty{display:none}" +
+      "#botgpt-root .botgpt-starter-btn{background:transparent;border:1.5px solid rgba(99,102,241,.4);color:#6366f1;border-radius:9999px;padding:8px 16px;font-size:13px;cursor:pointer;text-align:center;font-family:inherit;transition:background .18s,border-color .18s,color .18s,transform .12s;line-height:1.4;margin:0;font-weight:500;white-space:normal;word-break:break-word}" +
+      "#botgpt-root .botgpt-starter-btn:hover{background:rgba(99,102,241,.10);transform:translateY(-1px)}" +
+      "#botgpt-root .botgpt-starter-btn:active{transform:translateY(0)}" +
 
       /* ── MESSAGE BUBBLES ── */
       "@keyframes botgpt-msg-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}" +
@@ -373,8 +377,11 @@
       "#botgpt-root .botgpt-btn svg{width:" + sz.icon + "px!important;height:" + sz.icon + "px!important}" +
       "#botgpt-root .botgpt-btn img{width:" + sz.icon + "px!important;height:" + sz.icon + "px!important}" +
       "#botgpt-root .botgpt-name-label{color:" + hdr + "!important}" +
-      "#botgpt-root .botgpt-starter-btn{border-color:" + starterClr + "!important;color:" + botTxt + "!important}" +
-      "#botgpt-root .botgpt-starter-btn:hover{background:" + starterHov + "!important;border-color:" + hexToRgba(hdr,.5) + "!important}" +
+      // Starter bar inherits the panel background so it sits flush with the form.
+      "#botgpt-root .botgpt-starters{background:" + panelBg + "!important;border-top:1px solid " + formBdr + "!important}" +
+      // Pill buttons in the theme color — outlined by default, filled on hover.
+      "#botgpt-root .botgpt-starter-btn{border-color:" + hexToRgba(hdr,.55) + "!important;color:" + hdr + "!important;background:" + hexToRgba(hdr,.04) + "!important}" +
+      "#botgpt-root .botgpt-starter-btn:hover{background:" + hexToRgba(hdr,.14) + "!important;border-color:" + hdr + "!important;color:" + hdr + "!important}" +
       "#botgpt-root .botgpt-handoff{background:" + handoffBg + "!important;color:" + botTxt + "!important}" +
       "#botgpt-root .botgpt-copy{border-color:" + copyBdr + "!important;color:" + botTxt + "!important}" +
       "#botgpt-root .botgpt-ts{color:" + botTxt + "!important}";
@@ -616,11 +623,8 @@
   function sendMessage(question) {
     messages.push({ role: "user", content: question });
 
-    // Remove starter questions if still showing
-    if (messagesEl) {
-      var starters = messagesEl.querySelector(".botgpt-starters");
-      if (starters) starters.remove();
-    }
+    // Clear the starter-question pills once the user has sent anything.
+    hideStarterQuestions();
 
     var userParts = appendMessage("user", question, false);
     if (userParts) userParts.tsEl.textContent = formatTime(Date.now());
@@ -897,28 +901,34 @@
   }
 
   // ── Starter questions ────────────────────────────────────────────────────────
+  // Rendered into the pinned bar just above the input (NOT in the messages
+  // scroll area). One pill button per question, stacked one-per-row,
+  // styled in the project's theme color.
   function renderStarterQuestions() {
-    if (!messagesEl || starterQuestionsShown) return;
+    if (!startersEl || starterQuestionsShown) return;
     var qs = config.starter_questions;
     if (!qs || !qs.length) return;
     starterQuestionsShown = true;
-    var wrap = document.createElement("div");
-    wrap.className = "botgpt-starters";
+    // Clear any leftover content (e.g. from a previous open/close cycle).
+    while (startersEl.firstChild) startersEl.removeChild(startersEl.firstChild);
     qs.slice(0, 4).forEach(function (q) {
       var b = document.createElement("button");
+      b.type = "button";
       b.className = "botgpt-starter-btn";
       b.textContent = q;
       b.addEventListener("click", function () {
-        if (inputEl) {
-          inputEl.value = q;
-          sendMessage(q);
-          inputEl.value = "";
-        }
+        sendMessage(q);
       });
-      wrap.appendChild(b);
+      startersEl.appendChild(b);
     });
-    messagesEl.appendChild(wrap);
-    messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
+
+  // Hide the starter bar once the user has interacted (avoid clutter once
+  // a real conversation is underway). The bar can be re-shown on a fresh
+  // session via renderStarterQuestions if we ever reset.
+  function hideStarterQuestions() {
+    if (!startersEl) return;
+    while (startersEl.firstChild) startersEl.removeChild(startersEl.firstChild);
   }
 
   function renderWelcome() {
@@ -982,6 +992,11 @@
     messagesDiv.className = "botgpt-messages";
     messagesDiv.setAttribute("role", "log");
 
+    // Starter-question bar — pinned just above the input. Filled in by
+    // renderStarterQuestions() once the panel is open and config has loaded.
+    var startersBar = document.createElement("div");
+    startersBar.className = "botgpt-starters";
+
     // Form with textarea
     var form = document.createElement("form");
     form.className = "botgpt-form";
@@ -1023,6 +1038,7 @@
     form.appendChild(sendBtnEl);
     wrap.appendChild(header);
     wrap.appendChild(messagesDiv);
+    wrap.appendChild(startersBar);   // pinned above the form
     wrap.appendChild(form);
     if (config.show_powered_by) {
       var footer = document.createElement("div");
@@ -1038,6 +1054,7 @@
 
     panel = wrap;
     messagesEl = messagesDiv;
+    startersEl = startersBar;
     inputEl = textarea;
 
     closeBtn.addEventListener("click", toggle);
