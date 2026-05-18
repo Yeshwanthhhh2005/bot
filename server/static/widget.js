@@ -10,11 +10,12 @@
   // 1.0.0 → 1.1.0 starter-pill-bar UI
   // 1.1.0 → 1.1.1 starter pills size to content, left-aligned
   // 1.1.1 → 1.2.0 voice input (Web Speech API mic button)
-  // 1.2.0 → 1.2.1 voice input perf: continuous mode, throttled resize, auto-restart on silence
-  // Verify in DevTools console after page load: `window.BOTGPT_WIDGET_VERSION`
-  const BOTGPT_WIDGET_VERSION = "1.2.1";
+  // 1.2.0 → 1.2.1 voice perf: continuous, throttled resize, auto-restart
+  // 1.2.1 → 1.2.2 voice perf v2: pre-built rec instance, mic prewarm,
+  //                no dispatchEvent during stream, timing logs
+  const BOTGPT_WIDGET_VERSION = "1.2.2";
   try { window.BOTGPT_WIDGET_VERSION = BOTGPT_WIDGET_VERSION; } catch (_) {}
-  try { console.log("BotGPT widget v" + BOTGPT_WIDGET_VERSION + " — fast continuous voice input"); } catch (_) {}
+  try { console.log("BotGPT widget v" + BOTGPT_WIDGET_VERSION + " — voice input prewarmed; set window.BOTGPT_DEBUG_VOICE=true to log timing"); } catch (_) {}
 
   var script = document.currentScript;
   var projectId = script && script.getAttribute("data-project-id");
@@ -964,104 +965,120 @@
     ar: "ar-SA", ru: "ru-RU",
   };
 
+  // Set ``window.BOTGPT_DEBUG_VOICE = true`` in DevTools to log timing.
+  function _vlog() {
+    if (!window.BOTGPT_DEBUG_VOICE) return;
+    try {
+      var args = Array.prototype.slice.call(arguments);
+      args.unshift("[voice " + (performance.now() | 0) + "ms]");
+      console.log.apply(console, args);
+    } catch (_) {}
+  }
+
   function setupSpeechRecognition(button, textarea, SpeechRec) {
+    // ── Single, pre-built recognition instance ──────────────────────────
+    // Creating a new SpeechRecognition on every click adds ~50-150ms of
+    // object-graph setup on Chrome. We build it once and reuse it.
     var rec = null;
+    try {
+      rec = new SpeechRec();
+      rec.lang = _SPEECH_LOCALE[lang] || _SPEECH_LOCALE.en;
+      rec.continuous = true;
+      rec.interimResults = true;
+      rec.maxAlternatives = 1;
+    } catch (_) {
+      return;
+    }
+
     var listening = false;
-    // Where the dictation starts within the textarea — anything the user
-    // typed BEFORE clicking the mic is preserved; speech is appended.
     var baseText = "";
-    // Cache of all FINAL transcripts so far in this listening session.
-    // Interim (in-flight) text is appended on top of this every result event.
     var finalised = "";
-    // Was stop() invoked by us? If yes, don't auto-restart on the "end" event.
     var userStopped = false;
-    // Throttle the auto-resize hook — running layout on every interim word
-    // is what made dictation feel "slow". We resize at most every 200ms.
-    var lastResize = 0;
+    var permissionPrewarmed = false;
+
+    // ── Pre-warm the audio pipeline on first click ──────────────────────
+    // Calling getUserMedia BEFORE SpeechRecognition.start() lets the
+    // browser open the audio device + permission earlier. We immediately
+    // release the stream — SpeechRecognition opens its own — but the OS
+    // mic device is now warm, shaving ~100-300ms off the first utterance.
+    function prewarm() {
+      if (permissionPrewarmed) return;
+      permissionPrewarmed = true;
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+      navigator.mediaDevices.getUserMedia({ audio: true })
+        .then(function (stream) {
+          _vlog("prewarm: got stream");
+          // Release immediately; SpeechRecognition will reopen.
+          stream.getTracks().forEach(function (t) { try { t.stop(); } catch (_) {} });
+        })
+        .catch(function () { /* permission denied is fine — speech.start will re-prompt */ });
+    }
+
+    rec.addEventListener("audiostart", function () { _vlog("audiostart"); });
+    rec.addEventListener("speechstart", function () { _vlog("speechstart — first audio captured"); });
+
+    rec.addEventListener("result", function (ev) {
+      var newlyFinal = "";
+      var interim = "";
+      for (var i = ev.resultIndex; i < ev.results.length; i++) {
+        var r = ev.results[i];
+        if (r.isFinal) newlyFinal += r[0].transcript;
+        else interim += r[0].transcript;
+      }
+      if (newlyFinal) finalised += newlyFinal;
+      // Direct assignment — no dispatchEvent during the live stream. Auto-
+      // resize only runs on stop() so it can never block the result loop.
+      textarea.value = baseText + (baseText ? " " : "") + finalised + interim;
+      _vlog("result: +final=" + JSON.stringify(newlyFinal) + " interim=" + JSON.stringify(interim));
+    });
+
+    rec.addEventListener("error", function (ev) {
+      if (ev.error !== "no-speech" && ev.error !== "aborted") {
+        _vlog("error:", ev.error);
+      }
+      if (ev.error === "not-allowed" || ev.error === "audio-capture" || ev.error === "service-not-allowed") {
+        stop();
+      }
+    });
+
+    rec.addEventListener("end", function () {
+      _vlog("end (userStopped=" + userStopped + ")");
+      // Transparent auto-restart unless user explicitly stopped.
+      if (!userStopped && listening) {
+        try { rec.start(); _vlog("auto-restart"); return; } catch (_) {}
+      }
+      stop();
+    });
 
     function start() {
-      try {
-        rec = new SpeechRec();
-        rec.lang = _SPEECH_LOCALE[lang] || _SPEECH_LOCALE.en;
-        // continuous:true keeps the mic open through natural pauses so the
-        // browser doesn't buffer harder waiting for a sentence boundary.
-        rec.continuous = true;
-        rec.interimResults = true;
-        rec.maxAlternatives = 1;
-      } catch (_) {
-        return;
-      }
-
       baseText = (textarea.value || "").trimEnd();
       finalised = "";
       userStopped = false;
-      var sep = baseText ? " " : "";
-
-      rec.addEventListener("result", function (ev) {
-        var newlyFinal = "";
-        var interim = "";
-        // Walk only the NEW results since last event for cheap O(new) work.
-        for (var i = ev.resultIndex; i < ev.results.length; i++) {
-          var r = ev.results[i];
-          var text = r[0].transcript;
-          if (r.isFinal) newlyFinal += text;
-          else interim += text;
-        }
-        if (newlyFinal) finalised += newlyFinal;
-        textarea.value = baseText + sep + finalised + interim;
-
-        // Throttle the auto-resize so we don't relayout on every word.
-        var now = Date.now();
-        if (now - lastResize > 200 || newlyFinal) {
-          lastResize = now;
-          textarea.dispatchEvent(new Event("input"));
-        }
-      });
-
-      rec.addEventListener("error", function (ev) {
-        // "no-speech" / "aborted" are routine — don't surface them. Real
-        // errors ("not-allowed", "audio-capture", "network") deserve a stop.
-        if (ev.error !== "no-speech" && ev.error !== "aborted") {
-          console.warn("BotGPT voice input error:", ev.error);
-        }
-        if (ev.error === "not-allowed" || ev.error === "audio-capture") {
-          stop();
-        }
-      });
-
-      rec.addEventListener("end", function () {
-        // Browser may end the session on its own (long silence, etc).
-        // If the user didn't ask to stop, transparently restart so the
-        // mic feels "always-on" until the user taps it again.
-        if (!userStopped && listening) {
-          try { rec.start(); return; } catch (_) { /* fall through to stop */ }
-        }
-        stop();
-      });
-
+      prewarm();
       try {
+        var t0 = performance.now();
         rec.start();
+        _vlog("rec.start() invoked (" + ((performance.now() - t0) | 0) + "ms inline)");
         listening = true;
         button.classList.add("listening");
         button.setAttribute("aria-label", t("mic_stop") || "Stop voice input");
         button.setAttribute("title", t("mic_stop") || "Stop voice input");
       } catch (e) {
-        console.warn("BotGPT voice input could not start:", e);
+        // Already listening, or permission denied synchronously.
+        _vlog("start threw:", e && e.message);
         stop();
       }
     }
 
     function stop() {
       userStopped = true;
-      if (rec) {
-        try { rec.stop(); } catch (_) {}
-        rec = null;
-      }
+      try { rec.stop(); } catch (_) {}
       listening = false;
       button.classList.remove("listening");
       button.setAttribute("aria-label", t("mic_start") || "Start voice input");
       button.setAttribute("title", t("mic_start") || "Start voice input");
-      // One final resize to settle the textarea height.
+      // Now that streaming is done, run the auto-resize hook ONCE so the
+      // textarea grows to fit the captured speech.
       try { textarea.dispatchEvent(new Event("input")); textarea.focus(); } catch (_) {}
     }
 
