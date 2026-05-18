@@ -4,7 +4,7 @@ import {
   Copy, CheckCircle2, Globe, Sparkles, MessageSquare, Loader2,
   Palette, Brain, Upload, ArrowRight, Bot, Headphones,
   ShoppingCart, BookOpen, Briefcase, Users, Zap, Heart, Star,
-  Wand2, Radio, Smartphone,
+  Wand2, Radio, Smartphone, Mic, MicOff,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
@@ -1567,7 +1567,56 @@ function InlineChatPreview({
   const [sessionId, setSessionId] = useState<string | null>(null);
   // Hide starter pills the moment the user sends anything.
   const [startersDismissed, setStartersDismissed] = useState(false);
+  const [listening, setListening] = useState(false);
   const endRef = { current: null as HTMLDivElement | null };
+
+  // ── Voice input (Web Speech API) ────────────────────────────────────────
+  // Browser exposes either SpeechRecognition (Edge/Safari) or webkitSpeechRecognition (Chrome).
+  type SR = typeof window extends { SpeechRecognition: infer T } ? T : unknown;
+  const SpeechRec: SR | null = typeof window !== "undefined"
+    ? ((window as unknown as { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown }).SpeechRecognition
+        ?? (window as unknown as { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown }).webkitSpeechRecognition
+        ?? null) as SR | null
+    : null;
+  const voiceSupported = !!SpeechRec;
+  // Hold the active recognition instance + the text we had when listening started,
+  // so multiple results append rather than overwrite the user's existing input.
+  const recRef = { current: null as null | { stop: () => void; abort: () => void } };
+  const baseTextRef = { current: "" };
+
+  function toggleListening() {
+    if (listening) {
+      recRef.current?.stop();
+      setListening(false);
+      return;
+    }
+    if (!SpeechRec) return;
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const rec: any = new (SpeechRec as any)();
+      rec.lang = "en-US";
+      rec.continuous = false;
+      rec.interimResults = true;
+      rec.maxAlternatives = 1;
+      baseTextRef.current = input.trimEnd();
+      const sep = baseTextRef.current ? " " : "";
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      rec.onresult = (ev: any) => {
+        let transcript = "";
+        for (let i = ev.resultIndex; i < ev.results.length; i++) {
+          transcript += ev.results[i][0].transcript;
+        }
+        setInput(baseTextRef.current + sep + transcript);
+      };
+      rec.onerror = () => { setListening(false); };
+      rec.onend = () => { setListening(false); };
+      rec.start();
+      recRef.current = rec;
+      setListening(true);
+    } catch {
+      setListening(false);
+    }
+  }
 
   // Reset conversation when project changes
   useEffect(() => {
@@ -1756,12 +1805,27 @@ function InlineChatPreview({
       <div className="px-4 py-3 border-t border-border bg-card flex items-center gap-2">
         <input
           className="flex-1 bg-muted/50 rounded-xl px-3.5 py-2 text-sm outline-none focus:ring-2 focus:ring-ring placeholder:text-muted-foreground/50"
-          placeholder="Type a message…"
+          placeholder={listening ? "Listening…" : "Type a message…"}
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}
           disabled={sending || !projectId}
         />
+        {voiceSupported && (
+          <button
+            type="button"
+            onClick={toggleListening}
+            disabled={sending || !projectId}
+            aria-label={listening ? "Stop voice input" : "Start voice input"}
+            title={listening ? "Stop voice input" : "Start voice input"}
+            className={`w-9 h-9 rounded-xl flex items-center justify-center border transition-all disabled:opacity-40 ${listening ? "text-white animate-pulse" : "border-input text-muted-foreground hover:text-foreground"}`}
+            style={listening
+              ? { backgroundColor: themeColor, borderColor: themeColor }
+              : undefined}
+          >
+            {listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+          </button>
+        )}
         <button
           onClick={() => send()}
           disabled={sending || !input.trim() || !projectId}

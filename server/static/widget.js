@@ -8,11 +8,12 @@
   "use strict";
 
   // 1.0.0 → 1.1.0 starter-pill-bar UI
-  // 1.1.0 → 1.1.1 starter pills now size to content, left-aligned (chips, not blocks)
+  // 1.1.0 → 1.1.1 starter pills size to content, left-aligned
+  // 1.1.1 → 1.2.0 voice input (Web Speech API mic button)
   // Verify in DevTools console after page load: `window.BOTGPT_WIDGET_VERSION`
-  const BOTGPT_WIDGET_VERSION = "1.1.1";
+  const BOTGPT_WIDGET_VERSION = "1.2.0";
   try { window.BOTGPT_WIDGET_VERSION = BOTGPT_WIDGET_VERSION; } catch (_) {}
-  try { console.log("BotGPT widget v" + BOTGPT_WIDGET_VERSION + " — starter pills (left-aligned, content-width) above input"); } catch (_) {}
+  try { console.log("BotGPT widget v" + BOTGPT_WIDGET_VERSION + " — voice input + pinned starter pills"); } catch (_) {}
 
   var script = document.currentScript;
   var projectId = script && script.getAttribute("data-project-id");
@@ -39,7 +40,7 @@
 
   // ── i18n ─────────────────────────────────────────────────────────────────────
   var I18N = {
-    en: { placeholder: "Type a message…", send: "Send", powered: "Powered by BotGPT", typing: "Typing…", copy: "Copy", copied: "Copied!", helpful: "Helpful", not_helpful: "Not helpful", handoff_prompt: "Would you like to speak with a human agent?", handoff_yes: "Yes, connect me", handoff_no: "No thanks", handoff_email_label: "Your email address", handoff_email_placeholder: "you@example.com", handoff_submit: "Submit", handoff_confirm: "A human agent will reach out to you shortly.", handoff_skip: "Skip" },
+    en: { placeholder: "Type a message…", send: "Send", powered: "Powered by BotGPT", typing: "Typing…", copy: "Copy", copied: "Copied!", helpful: "Helpful", not_helpful: "Not helpful", handoff_prompt: "Would you like to speak with a human agent?", handoff_yes: "Yes, connect me", handoff_no: "No thanks", handoff_email_label: "Your email address", handoff_email_placeholder: "you@example.com", handoff_submit: "Submit", handoff_confirm: "A human agent will reach out to you shortly.", handoff_skip: "Skip", mic_start: "Start voice input", mic_stop: "Stop voice input" },
     es: { placeholder: "Escribe un mensaje…", send: "Enviar", powered: "Desarrollado por BotGPT", typing: "Escribiendo…", copy: "Copiar", copied: "¡Copiado!", helpful: "Útil", not_helpful: "No útil", handoff_prompt: "¿Deseas hablar con un agente humano?", handoff_yes: "Sí, conéctame", handoff_no: "No, gracias", handoff_email_label: "Tu correo electrónico", handoff_email_placeholder: "tu@ejemplo.com", handoff_submit: "Enviar", handoff_confirm: "Un agente humano se pondrá en contacto contigo pronto.", handoff_skip: "Omitir" },
     fr: { placeholder: "Tapez un message…", send: "Envoyer", powered: "Propulsé par BotGPT", typing: "En train d'écrire…", copy: "Copier", copied: "Copié !", helpful: "Utile", not_helpful: "Pas utile", handoff_prompt: "Souhaitez-vous parler à un agent humain ?", handoff_yes: "Oui, connectez-moi", handoff_no: "Non merci", handoff_email_label: "Votre adresse e-mail", handoff_email_placeholder: "vous@exemple.fr", handoff_submit: "Envoyer", handoff_confirm: "Un agent humain vous contactera sous peu.", handoff_skip: "Ignorer" },
     de: { placeholder: "Nachricht eingeben…", send: "Senden", powered: "Bereitgestellt von BotGPT", typing: "Tippt…", copy: "Kopieren", copied: "Kopiert!", helpful: "Hilfreich", not_helpful: "Nicht hilfreich", handoff_prompt: "Möchten Sie mit einem menschlichen Agenten sprechen?", handoff_yes: "Ja, verbinden", handoff_no: "Nein danke", handoff_email_label: "Ihre E-Mail-Adresse", handoff_email_placeholder: "sie@beispiel.de", handoff_submit: "Senden", handoff_confirm: "Ein menschlicher Agent wird sich in Kürze bei Ihnen melden.", handoff_skip: "Überspringen" },
@@ -282,6 +283,13 @@
       "#botgpt-root .botgpt-send{width:40px;height:40px;border:none;border-radius:50%;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0;color:#fff;transition:transform .15s,box-shadow .15s,opacity .15s;padding:0;margin:0}" +
       "#botgpt-root .botgpt-send:hover{transform:scale(1.08);box-shadow:0 4px 14px rgba(0,0,0,.22)}" +
       "#botgpt-root .botgpt-send:active{transform:scale(.91)}" +
+      // Voice-input (microphone) button — outlined idle, filled while listening.
+      // Visible only when window.SpeechRecognition is available; hidden otherwise.
+      "#botgpt-root .botgpt-mic{width:40px;height:40px;border:1.5px solid rgba(0,0,0,.12);border-radius:50%;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0;background:transparent;color:inherit;transition:transform .15s,background .15s,border-color .15s,box-shadow .15s,color .15s;padding:0;margin:0;opacity:.7}" +
+      "#botgpt-root .botgpt-mic:hover{opacity:1;transform:scale(1.06)}" +
+      "#botgpt-root .botgpt-mic:disabled{opacity:.35;cursor:not-allowed;transform:none}" +
+      "@keyframes botgpt-mic-pulse{0%{box-shadow:0 0 0 0 currentColor}70%{box-shadow:0 0 0 8px transparent}100%{box-shadow:0 0 0 0 transparent}}" +
+      "#botgpt-root .botgpt-mic.listening{color:#fff!important;opacity:1;animation:botgpt-mic-pulse 1.4s ease-out infinite;border-color:transparent}" +
       "#botgpt-root .botgpt-send:disabled{opacity:.35;cursor:not-allowed;transform:none;box-shadow:none}" +
 
       /* ── FOOTER ── */
@@ -384,6 +392,10 @@
       "#botgpt-root .botgpt-input{background:" + inputBg + "!important;color:" + inputTxt + "!important;border-color:" + inputBdr + "!important}" +
       "#botgpt-root .botgpt-input:focus{border-color:" + hexToRgba(hdr,.5) + "!important;box-shadow:0 0 0 3px " + hexToRgba(hdr,.1) + "!important}" +
       "#botgpt-root .botgpt-send{background:" + userBg + "!important}" +
+      // Mic button picks up the theme: outlined idle, theme-filled while listening.
+      "#botgpt-root .botgpt-mic{border-color:" + inputBdr + "!important;color:" + botTxt + "!important}" +
+      "#botgpt-root .botgpt-mic:hover{background:" + hexToRgba(hdr,.08) + "!important}" +
+      "#botgpt-root .botgpt-mic.listening{background:" + hdr + "!important;color:#fff!important}" +
       "#botgpt-root .botgpt-btn{border-radius:" + shapeR + "!important;clip-path:" + shapeClip + "!important;width:" + sz.btn + "px!important;height:" + sz.btn + "px!important}" +
       "#botgpt-root .botgpt-btn svg{width:" + sz.icon + "px!important;height:" + sz.icon + "px!important}" +
       "#botgpt-root .botgpt-btn img{width:" + sz.icon + "px!important;height:" + sz.icon + "px!important}" +
@@ -942,6 +954,91 @@
     while (startersEl.firstChild) startersEl.removeChild(startersEl.firstChild);
   }
 
+  // ── Voice input (Web Speech API) ──────────────────────────────────────────
+  // Map widget UI language → BCP-47 locale tag for SpeechRecognition.
+  // Falls back to en-US for languages without a sensible default mapping.
+  var _SPEECH_LOCALE = {
+    en: "en-US", es: "es-ES", fr: "fr-FR", de: "de-DE", pt: "pt-PT",
+    it: "it-IT", nl: "nl-NL", hi: "hi-IN", ja: "ja-JP", zh: "zh-CN",
+    ar: "ar-SA", ru: "ru-RU",
+  };
+
+  function setupSpeechRecognition(button, textarea, SpeechRec) {
+    var rec = null;
+    var listening = false;
+    // Snapshot of textarea value when listening starts, so multiple speech
+    // results append rather than overwrite anything the user already typed.
+    var baseText = "";
+
+    function start() {
+      try {
+        rec = new SpeechRec();
+        rec.lang = _SPEECH_LOCALE[lang] || _SPEECH_LOCALE.en;
+        rec.continuous = false;       // single utterance; user taps again to dictate more
+        rec.interimResults = true;    // stream partial transcripts to the textarea live
+        rec.maxAlternatives = 1;
+      } catch (_) {
+        return;
+      }
+
+      baseText = (textarea.value || "").trimEnd();
+      var sep = baseText ? " " : "";
+
+      rec.addEventListener("result", function (ev) {
+        var transcript = "";
+        for (var i = ev.resultIndex; i < ev.results.length; i++) {
+          transcript += ev.results[i][0].transcript;
+        }
+        textarea.value = baseText + sep + transcript;
+        // Auto-resize hook needs an input event to trigger
+        textarea.dispatchEvent(new Event("input"));
+      });
+
+      rec.addEventListener("error", function (ev) {
+        console.warn("BotGPT voice input error:", ev.error);
+        stop();
+      });
+
+      rec.addEventListener("end", function () {
+        // Mic released by the browser (either user spoke, then paused, OR we called stop()).
+        stop();
+      });
+
+      try {
+        rec.start();
+        listening = true;
+        button.classList.add("listening");
+        button.setAttribute("aria-label", t("mic_stop") || "Stop voice input");
+        button.setAttribute("title", t("mic_stop") || "Stop voice input");
+      } catch (e) {
+        // start() throws if already started or permission denied synchronously
+        console.warn("BotGPT voice input could not start:", e);
+        stop();
+      }
+    }
+
+    function stop() {
+      if (rec) {
+        try { rec.stop(); } catch (_) {}
+        rec = null;
+      }
+      listening = false;
+      button.classList.remove("listening");
+      button.setAttribute("aria-label", t("mic_start") || "Start voice input");
+      button.setAttribute("title", t("mic_start") || "Start voice input");
+      // Send focus back to the textarea so the user can edit / submit.
+      try { textarea.focus(); } catch (_) {}
+    }
+
+    button.addEventListener("click", function (e) {
+      e.preventDefault();
+      if (listening) stop(); else start();
+    });
+
+    // Stop dictation if the widget closes mid-listen.
+    window.addEventListener("botgpt:closed", function () { if (listening) stop(); });
+  }
+
   function renderWelcome() {
     if (!messagesEl) return;
     if (config.welcome_message && messagesEl.children.length === 0)
@@ -1045,7 +1142,24 @@
     sendBtnEl.style.background = config.theme_color || (th ? th.userMsgBg : "#6366f1");
     sendBtnEl.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2L11 13"/><path d="M22 2L15 22 11 13 2 9z"/></svg>';
 
+    // ── Voice input (Web Speech API) ──────────────────────────────────────
+    // Mic button only injected if SpeechRecognition is available. Currently
+    // supported in Chrome, Edge, Opera, Safari (iOS 14.5+); not Firefox.
+    var micBtnEl = null;
+    var SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition || null;
+    if (SpeechRec) {
+      micBtnEl = document.createElement("button");
+      micBtnEl.type = "button";
+      micBtnEl.className = "botgpt-mic";
+      micBtnEl.setAttribute("aria-label", t("mic_start") || "Start voice input");
+      micBtnEl.setAttribute("title", t("mic_start") || "Start voice input");
+      // Lucide-style microphone icon
+      micBtnEl.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="11" rx="3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/><line x1="8" y1="22" x2="16" y2="22"/></svg>';
+      setupSpeechRecognition(micBtnEl, textarea, SpeechRec);
+    }
+
     form.appendChild(textarea);
+    if (micBtnEl) form.appendChild(micBtnEl);
     form.appendChild(sendBtnEl);
     wrap.appendChild(header);
     wrap.appendChild(messagesDiv);
