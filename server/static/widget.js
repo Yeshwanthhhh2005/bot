@@ -1,13 +1,18 @@
 /**
- * BotGPT Embeddable Chat Widget (vanilla JS). v3.0
+ * BotGPT Embeddable Chat Widget (vanilla JS). v3.1
  * Features: SSE streaming, textarea input, timestamps, copy button,
- *   mobile full-screen, starter questions, i18n (9 langs + RTL), handoff UI.
+ *   mobile full-screen, starter-question PILL BAR (above input), i18n (9 langs + RTL), handoff UI.
  * Load via: <script src="https://your-api.com/widget.js" data-project-id="UUID" data-api-base="https://your-api.com"></script>
  */
 (function () {
   "use strict";
 
-  const BOTGPT_WIDGET_VERSION = "1.0.0";
+  // Bumped from 1.0.0 → 1.1.0 with the starter-pill-bar UI change.
+  // Verify in DevTools console after page load: `window.BOTGPT_WIDGET_VERSION`
+  // — anything < "1.1.0" means the browser is still serving a cached old build.
+  const BOTGPT_WIDGET_VERSION = "1.1.0";
+  try { window.BOTGPT_WIDGET_VERSION = BOTGPT_WIDGET_VERSION; } catch (_) {}
+  try { console.log("BotGPT widget v" + BOTGPT_WIDGET_VERSION + " — starter questions render in a pill bar above the input"); } catch (_) {}
 
   var script = document.currentScript;
   var projectId = script && script.getAttribute("data-project-id");

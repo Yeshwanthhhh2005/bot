@@ -16,6 +16,7 @@ interface WidgetConfig {
   avatar_url: string;
   theme_color: string;
   welcome_message: string;
+  starter_questions: string[];
 }
 
 const defaultConfig: WidgetConfig = {
@@ -23,6 +24,7 @@ const defaultConfig: WidgetConfig = {
   avatar_url: "",
   theme_color: "#6366f1",
   welcome_message: "Hi! How can I help you today?",
+  starter_questions: [],
 };
 
 const ROLE_DESCRIPTIONS: Record<string, string> = {
@@ -127,6 +129,7 @@ export default function EmbedWidget() {
             avatar_url: typeof data.avatar_url === "string" ? data.avatar_url : "",
             theme_color: safeHex(data.theme_color),
             welcome_message: (typeof data.welcome_message === "string" && data.welcome_message.trim()) ? data.welcome_message.trim() : defaultConfig.welcome_message,
+            starter_questions: Array.isArray(data.starter_questions) ? data.starter_questions.filter((q: unknown) => typeof q === "string") : [],
           });
         }
         if (chatbotRes?.ok) {
@@ -270,6 +273,7 @@ export default function EmbedWidget() {
             avatar_url: typeof wcData.avatar_url === "string" ? wcData.avatar_url : "",
             theme_color: safeHex(wcData.theme_color),
             welcome_message: (typeof wcData.welcome_message === "string" && wcData.welcome_message.trim()) ? wcData.welcome_message.trim() : defaultConfig.welcome_message,
+            starter_questions: Array.isArray(wcData.starter_questions) ? wcData.starter_questions.filter((q: unknown) => typeof q === "string") : [],
           });
         }
         if (ccData) {
@@ -1528,6 +1532,7 @@ class _ChatBubbleState extends State<ChatBubble> {
             welcomeMessage={config.welcome_message}
             themeColor={config.theme_color}
             embedActive={embedActive}
+            starterQuestions={config.starter_questions || []}
           />
         </div>
       </div>
@@ -1547,17 +1552,21 @@ interface ChatMsg {
 
 function InlineChatPreview({
   projectId, botName, welcomeMessage, themeColor, embedActive,
+  starterQuestions = [],
 }: {
   projectId: string;
   botName: string;
   welcomeMessage: string;
   themeColor: string;
   embedActive: boolean;
+  starterQuestions?: string[];
 }) {
   const [messages, setMessages] = useState<ChatMsg[]>([]);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [sessionId, setSessionId] = useState<string | null>(null);
+  // Hide starter pills the moment the user sends anything.
+  const [startersDismissed, setStartersDismissed] = useState(false);
   const endRef = { current: null as HTMLDivElement | null };
 
   // Reset conversation when project changes
@@ -1580,10 +1589,11 @@ function InlineChatPreview({
     endRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, sending]);
 
-  async function send() {
-    const q = input.trim();
+  async function send(overrideText?: string) {
+    const q = (overrideText ?? input).trim();
     if (!q || sending || !projectId) return;
     setInput("");
+    setStartersDismissed(true);  // hide the pill bar after first send
     setMessages((m) => [...m, { role: "user", text: q }]);
     setSending(true);
     try {
@@ -1711,6 +1721,34 @@ function InlineChatPreview({
         <div ref={(el) => { endRef.current = el; }} />
       </div>
 
+      {/* Starter-question pills — pinned just above the input. Theme-coloured,
+          stacked one-per-row. Disappears the moment the user sends anything. */}
+      {!startersDismissed && starterQuestions.length > 0 && (
+        <div
+          className="px-4 pt-3 pb-1 flex flex-col gap-1.5 border-t border-border bg-card"
+          style={{ maxHeight: "40vh", overflowY: "auto" }}
+        >
+          {starterQuestions.slice(0, 4).map((q) => (
+            <button
+              key={q}
+              type="button"
+              onClick={() => send(q)}
+              disabled={sending || !projectId}
+              className="px-4 py-1.5 rounded-full text-xs font-medium border transition-all hover:-translate-y-0.5 disabled:opacity-40 disabled:hover:translate-y-0 text-center"
+              style={{
+                borderColor: themeColor,
+                color: themeColor,
+                background: `${themeColor}0d`,
+              }}
+              onMouseEnter={(e) => { e.currentTarget.style.background = `${themeColor}24`; }}
+              onMouseLeave={(e) => { e.currentTarget.style.background = `${themeColor}0d`; }}
+            >
+              {q}
+            </button>
+          ))}
+        </div>
+      )}
+
       {/* Input */}
       <div className="px-4 py-3 border-t border-border bg-card flex items-center gap-2">
         <input
@@ -1722,7 +1760,7 @@ function InlineChatPreview({
           disabled={sending || !projectId}
         />
         <button
-          onClick={send}
+          onClick={() => send()}
           disabled={sending || !input.trim() || !projectId}
           className="w-9 h-9 rounded-xl flex items-center justify-center text-white transition-opacity disabled:opacity-40"
           style={{ backgroundColor: themeColor }}
