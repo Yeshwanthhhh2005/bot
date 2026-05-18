@@ -1572,44 +1572,68 @@ function InlineChatPreview({
 
   // ── Voice input (Web Speech API) ────────────────────────────────────────
   // Browser exposes either SpeechRecognition (Edge/Safari) or webkitSpeechRecognition (Chrome).
-  type SR = typeof window extends { SpeechRecognition: infer T } ? T : unknown;
-  const SpeechRec: SR | null = typeof window !== "undefined"
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const SpeechRec: any = typeof window !== "undefined"
     ? ((window as unknown as { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown }).SpeechRecognition
         ?? (window as unknown as { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown }).webkitSpeechRecognition
-        ?? null) as SR | null
+        ?? null)
     : null;
   const voiceSupported = !!SpeechRec;
-  // Hold the active recognition instance + the text we had when listening started,
-  // so multiple results append rather than overwrite the user's existing input.
-  const recRef = { current: null as null | { stop: () => void; abort: () => void } };
+  // Refs avoid the re-render hops that made dictation feel laggy.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const recRef = { current: null as any };
   const baseTextRef = { current: "" };
+  const finalisedRef = { current: "" };
+  const userStoppedRef = { current: false };
 
   function toggleListening() {
     if (listening) {
-      recRef.current?.stop();
+      userStoppedRef.current = true;
+      try { recRef.current?.stop(); } catch { /* ignore */ }
       setListening(false);
       return;
     }
     if (!SpeechRec) return;
     try {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const rec: any = new (SpeechRec as any)();
+      const rec: any = new SpeechRec();
       rec.lang = "en-US";
-      rec.continuous = false;
+      // continuous:true keeps the mic open through natural pauses so the
+      // browser doesn't buffer waiting for a sentence boundary.
+      rec.continuous = true;
       rec.interimResults = true;
       rec.maxAlternatives = 1;
       baseTextRef.current = input.trimEnd();
+      finalisedRef.current = "";
+      userStoppedRef.current = false;
       const sep = baseTextRef.current ? " " : "";
+
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       rec.onresult = (ev: any) => {
-        let transcript = "";
+        let newlyFinal = "";
+        let interim = "";
         for (let i = ev.resultIndex; i < ev.results.length; i++) {
-          transcript += ev.results[i][0].transcript;
+          const r = ev.results[i];
+          if (r.isFinal) newlyFinal += r[0].transcript;
+          else interim += r[0].transcript;
         }
-        setInput(baseTextRef.current + sep + transcript);
+        if (newlyFinal) finalisedRef.current += newlyFinal;
+        setInput(baseTextRef.current + sep + finalisedRef.current + interim);
       };
-      rec.onerror = () => { setListening(false); };
-      rec.onend = () => { setListening(false); };
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      rec.onerror = (ev: any) => {
+        if (ev?.error === "not-allowed" || ev?.error === "audio-capture") {
+          userStoppedRef.current = true;
+          setListening(false);
+        }
+      };
+      rec.onend = () => {
+        // Transparent restart on browser-initiated end (silence timeout etc).
+        if (!userStoppedRef.current) {
+          try { rec.start(); return; } catch { /* fall through */ }
+        }
+        setListening(false);
+      };
       rec.start();
       recRef.current = rec;
       setListening(true);

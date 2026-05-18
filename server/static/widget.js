@@ -10,10 +10,11 @@
   // 1.0.0 → 1.1.0 starter-pill-bar UI
   // 1.1.0 → 1.1.1 starter pills size to content, left-aligned
   // 1.1.1 → 1.2.0 voice input (Web Speech API mic button)
+  // 1.2.0 → 1.2.1 voice input perf: continuous mode, throttled resize, auto-restart on silence
   // Verify in DevTools console after page load: `window.BOTGPT_WIDGET_VERSION`
-  const BOTGPT_WIDGET_VERSION = "1.2.0";
+  const BOTGPT_WIDGET_VERSION = "1.2.1";
   try { window.BOTGPT_WIDGET_VERSION = BOTGPT_WIDGET_VERSION; } catch (_) {}
-  try { console.log("BotGPT widget v" + BOTGPT_WIDGET_VERSION + " — voice input + pinned starter pills"); } catch (_) {}
+  try { console.log("BotGPT widget v" + BOTGPT_WIDGET_VERSION + " — fast continuous voice input"); } catch (_) {}
 
   var script = document.currentScript;
   var projectId = script && script.getAttribute("data-project-id");
@@ -966,41 +967,75 @@
   function setupSpeechRecognition(button, textarea, SpeechRec) {
     var rec = null;
     var listening = false;
-    // Snapshot of textarea value when listening starts, so multiple speech
-    // results append rather than overwrite anything the user already typed.
+    // Where the dictation starts within the textarea — anything the user
+    // typed BEFORE clicking the mic is preserved; speech is appended.
     var baseText = "";
+    // Cache of all FINAL transcripts so far in this listening session.
+    // Interim (in-flight) text is appended on top of this every result event.
+    var finalised = "";
+    // Was stop() invoked by us? If yes, don't auto-restart on the "end" event.
+    var userStopped = false;
+    // Throttle the auto-resize hook — running layout on every interim word
+    // is what made dictation feel "slow". We resize at most every 200ms.
+    var lastResize = 0;
 
     function start() {
       try {
         rec = new SpeechRec();
         rec.lang = _SPEECH_LOCALE[lang] || _SPEECH_LOCALE.en;
-        rec.continuous = false;       // single utterance; user taps again to dictate more
-        rec.interimResults = true;    // stream partial transcripts to the textarea live
+        // continuous:true keeps the mic open through natural pauses so the
+        // browser doesn't buffer harder waiting for a sentence boundary.
+        rec.continuous = true;
+        rec.interimResults = true;
         rec.maxAlternatives = 1;
       } catch (_) {
         return;
       }
 
       baseText = (textarea.value || "").trimEnd();
+      finalised = "";
+      userStopped = false;
       var sep = baseText ? " " : "";
 
       rec.addEventListener("result", function (ev) {
-        var transcript = "";
+        var newlyFinal = "";
+        var interim = "";
+        // Walk only the NEW results since last event for cheap O(new) work.
         for (var i = ev.resultIndex; i < ev.results.length; i++) {
-          transcript += ev.results[i][0].transcript;
+          var r = ev.results[i];
+          var text = r[0].transcript;
+          if (r.isFinal) newlyFinal += text;
+          else interim += text;
         }
-        textarea.value = baseText + sep + transcript;
-        // Auto-resize hook needs an input event to trigger
-        textarea.dispatchEvent(new Event("input"));
+        if (newlyFinal) finalised += newlyFinal;
+        textarea.value = baseText + sep + finalised + interim;
+
+        // Throttle the auto-resize so we don't relayout on every word.
+        var now = Date.now();
+        if (now - lastResize > 200 || newlyFinal) {
+          lastResize = now;
+          textarea.dispatchEvent(new Event("input"));
+        }
       });
 
       rec.addEventListener("error", function (ev) {
-        console.warn("BotGPT voice input error:", ev.error);
-        stop();
+        // "no-speech" / "aborted" are routine — don't surface them. Real
+        // errors ("not-allowed", "audio-capture", "network") deserve a stop.
+        if (ev.error !== "no-speech" && ev.error !== "aborted") {
+          console.warn("BotGPT voice input error:", ev.error);
+        }
+        if (ev.error === "not-allowed" || ev.error === "audio-capture") {
+          stop();
+        }
       });
 
       rec.addEventListener("end", function () {
-        // Mic released by the browser (either user spoke, then paused, OR we called stop()).
+        // Browser may end the session on its own (long silence, etc).
+        // If the user didn't ask to stop, transparently restart so the
+        // mic feels "always-on" until the user taps it again.
+        if (!userStopped && listening) {
+          try { rec.start(); return; } catch (_) { /* fall through to stop */ }
+        }
         stop();
       });
 
@@ -1011,13 +1046,13 @@
         button.setAttribute("aria-label", t("mic_stop") || "Stop voice input");
         button.setAttribute("title", t("mic_stop") || "Stop voice input");
       } catch (e) {
-        // start() throws if already started or permission denied synchronously
         console.warn("BotGPT voice input could not start:", e);
         stop();
       }
     }
 
     function stop() {
+      userStopped = true;
       if (rec) {
         try { rec.stop(); } catch (_) {}
         rec = null;
@@ -1026,8 +1061,8 @@
       button.classList.remove("listening");
       button.setAttribute("aria-label", t("mic_start") || "Start voice input");
       button.setAttribute("title", t("mic_start") || "Start voice input");
-      // Send focus back to the textarea so the user can edit / submit.
-      try { textarea.focus(); } catch (_) {}
+      // One final resize to settle the textarea height.
+      try { textarea.dispatchEvent(new Event("input")); textarea.focus(); } catch (_) {}
     }
 
     button.addEventListener("click", function (e) {
