@@ -1721,11 +1721,12 @@ function InlineChatPreview({
         <div ref={(el) => { endRef.current = el; }} />
       </div>
 
-      {/* Starter-question pills — pinned just above the input. Theme-coloured,
-          stacked one-per-row. Disappears the moment the user sends anything. */}
+      {/* Starter-question pills — pinned above the input. Each pill is
+          content-width and left-aligned (items-start prevents the default
+          flex-stretch behaviour from making them full-width). */}
       {!startersDismissed && starterQuestions.length > 0 && (
         <div
-          className="px-4 pt-3 pb-1 flex flex-col gap-1.5 border-t border-border bg-card"
+          className="px-4 pt-3 pb-1 flex flex-col items-start gap-1.5 border-t border-border bg-card"
           style={{ maxHeight: "40vh", overflowY: "auto" }}
         >
           {starterQuestions.slice(0, 4).map((q) => (
@@ -1734,8 +1735,10 @@ function InlineChatPreview({
               type="button"
               onClick={() => send(q)}
               disabled={sending || !projectId}
-              className="px-4 py-1.5 rounded-full text-xs font-medium border transition-all hover:-translate-y-0.5 disabled:opacity-40 disabled:hover:translate-y-0 text-center"
+              className="self-start px-3 py-1.5 rounded-full text-xs font-medium border transition-all hover:-translate-y-0.5 disabled:opacity-40 disabled:hover:translate-y-0 text-left whitespace-normal break-words"
               style={{
+                width: "max-content",
+                maxWidth: "90%",
                 borderColor: themeColor,
                 color: themeColor,
                 background: `${themeColor}0d`,

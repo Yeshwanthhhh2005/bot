@@ -7,12 +7,12 @@
 (function () {
   "use strict";
 
-  // Bumped from 1.0.0 → 1.1.0 with the starter-pill-bar UI change.
+  // 1.0.0 → 1.1.0 starter-pill-bar UI
+  // 1.1.0 → 1.1.1 starter pills now size to content, left-aligned (chips, not blocks)
   // Verify in DevTools console after page load: `window.BOTGPT_WIDGET_VERSION`
-  // — anything < "1.1.0" means the browser is still serving a cached old build.
-  const BOTGPT_WIDGET_VERSION = "1.1.0";
+  const BOTGPT_WIDGET_VERSION = "1.1.1";
   try { window.BOTGPT_WIDGET_VERSION = BOTGPT_WIDGET_VERSION; } catch (_) {}
-  try { console.log("BotGPT widget v" + BOTGPT_WIDGET_VERSION + " — starter questions render in a pill bar above the input"); } catch (_) {}
+  try { console.log("BotGPT widget v" + BOTGPT_WIDGET_VERSION + " — starter pills (left-aligned, content-width) above input"); } catch (_) {}
 
   var script = document.currentScript;
   var projectId = script && script.getAttribute("data-project-id");
@@ -232,10 +232,16 @@
       "#botgpt-root .botgpt-messages::-webkit-scrollbar-thumb:hover{background:rgba(0,0,0,.65)}" +
 
       /* ── STARTER QUESTIONS ── */
-      // Starter questions bar — pinned just above the input, pill-shaped buttons
-      "#botgpt-root .botgpt-starters{display:flex;flex-direction:column;gap:6px;padding:8px 14px 4px;margin:0;flex-shrink:0;max-height:40vh;overflow-y:auto}" +
+      // Starter questions bar — pinned just above the input.
+      // align-items:flex-start prevents flex children from stretching to row
+      // width (default would be 'stretch', producing full-width pills).
+      "#botgpt-root .botgpt-starters{display:flex;flex-direction:column;align-items:flex-start;gap:6px;padding:8px 14px 4px;margin:0;flex-shrink:0;max-height:40vh;overflow-y:auto}" +
       "#botgpt-root .botgpt-starters:empty{display:none}" +
-      "#botgpt-root .botgpt-starter-btn{background:transparent;border:1.5px solid rgba(99,102,241,.4);color:#6366f1;border-radius:9999px;padding:8px 16px;font-size:13px;cursor:pointer;text-align:center;font-family:inherit;transition:background .18s,border-color .18s,color .18s,transform .12s;line-height:1.4;margin:0;font-weight:500;white-space:normal;word-break:break-word}" +
+      // Buttons size to content. width:max-content + align-self:flex-start +
+      // text-align:left guarantee left-aligned, content-width chips even if
+      // the host page later imposes its own button styling. max-width caps
+      // the pill so a long question wraps inside instead of overflowing.
+      "#botgpt-root .botgpt-starter-btn{display:inline-block;align-self:flex-start;width:max-content;max-width:90%;background:transparent;border:1.5px solid rgba(99,102,241,.4);color:#6366f1;border-radius:9999px;padding:6px 14px;font-size:13px;cursor:pointer;text-align:left;font-family:inherit;transition:background .18s,border-color .18s,color .18s,transform .12s;line-height:1.4;margin:0;font-weight:500;white-space:normal;word-break:break-word}" +
       "#botgpt-root .botgpt-starter-btn:hover{background:rgba(99,102,241,.10);transform:translateY(-1px)}" +
       "#botgpt-root .botgpt-starter-btn:active{transform:translateY(0)}" +
 
