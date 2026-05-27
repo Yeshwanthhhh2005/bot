@@ -389,8 +389,12 @@ async def test_create_and_list_secret(client: AsyncClient):
     conn = _make_conn(fetchrow=created_row, fetch=[list_row])
     pool = _make_pool(conn)
 
+    # ``server.routes.secrets`` imports check_project_permission directly from
+    # server.permissions — it has its own binding. Patching the tools route's
+    # binding doesn't affect it; patch the secrets route's namespace.
     with patch("server.routes.secrets.get_pool", AsyncMock(return_value=pool)), \
-         patch("server.routes.tools.check_project_permission", AsyncMock(return_value="owner")):
+         patch("server.routes.secrets.check_project_permission",
+               AsyncMock(return_value="owner")):
         post_resp = await client.post(
             f"/api/projects/{PROJECT_A}/secrets",
             json={"name": "MY_API_KEY", "value": "sk-supersecret"},
@@ -406,7 +410,8 @@ async def test_create_and_list_secret(client: AsyncClient):
     pool2 = _make_pool(conn2)
 
     with patch("server.routes.secrets.get_pool", AsyncMock(return_value=pool2)), \
-         patch("server.routes.tools.check_project_permission", AsyncMock(return_value="owner")):
+         patch("server.routes.secrets.check_project_permission",
+               AsyncMock(return_value="owner")):
         list_resp = await client.get(f"/api/projects/{PROJECT_A}/secrets")
 
     assert list_resp.status_code == 200
@@ -425,7 +430,8 @@ async def test_delete_secret(client: AsyncClient):
     pool = _make_pool(conn)
 
     with patch("server.routes.secrets.get_pool", AsyncMock(return_value=pool)), \
-         patch("server.routes.tools.check_project_permission", AsyncMock(return_value="owner")):
+         patch("server.routes.secrets.check_project_permission",
+               AsyncMock(return_value="owner")):
         resp = await client.delete(f"/api/projects/{PROJECT_A}/secrets/MY_API_KEY")
 
     assert resp.status_code == 204
@@ -441,7 +447,8 @@ async def test_create_duplicate_secret_returns_409(client: AsyncClient):
     pool = _make_pool(conn)
 
     with patch("server.routes.secrets.get_pool", AsyncMock(return_value=pool)), \
-         patch("server.routes.tools.check_project_permission", AsyncMock(return_value="owner")):
+         patch("server.routes.secrets.check_project_permission",
+               AsyncMock(return_value="owner")):
         resp = await client.post(
             f"/api/projects/{PROJECT_A}/secrets",
             json={"name": "DUPE_KEY", "value": "value1"},
@@ -468,7 +475,10 @@ async def test_tool_test_mocked_http(client: AsyncClient):
     conn.fetch = AsyncMock(return_value=[])
     pool = _make_pool(conn)
 
-    # Mock httpx response
+    # Mock httpx response. The executor now uses ``client.stream(...)``
+    # (returns an async context manager that yields a response with
+    # ``aiter_bytes``) instead of ``client.request(...)``. Build a mock
+    # that satisfies both the response surface and the streaming protocol.
     mock_resp = MagicMock()
     mock_resp.content = b'{"result": "ok"}'
     mock_resp.status_code = 200
@@ -476,13 +486,32 @@ async def test_tool_test_mocked_http(client: AsyncClient):
     mock_resp.headers = {"content-type": "application/json"}
     mock_resp.json = MagicMock(return_value={"result": "ok"})
 
-    mock_http = AsyncMock()
-    mock_http.request = AsyncMock(return_value=mock_resp)
+    async def _aiter_bytes(chunk_size=None):
+        yield b'{"result": "ok"}'
+    mock_resp.aiter_bytes = _aiter_bytes
+    mock_resp.aread = AsyncMock(return_value=b'{"result": "ok"}')
+
+    # client.stream(method, url, ...) must return an async-context-manager —
+    # use a MagicMock with __aenter__/__aexit__ wired to AsyncMock.
+    stream_ctx = MagicMock()
+    stream_ctx.__aenter__ = AsyncMock(return_value=mock_resp)
+    stream_ctx.__aexit__ = AsyncMock(return_value=False)
+
+    mock_http = MagicMock()
+    mock_http.stream = MagicMock(return_value=stream_ctx)
+    mock_http.request = AsyncMock(return_value=mock_resp)  # back-compat
     mock_http.__aenter__ = AsyncMock(return_value=mock_http)
     mock_http.__aexit__ = AsyncMock(return_value=False)
 
+    # The URL guard does DNS resolution + RFC1918 / metadata-IP checks.
+    # In CI/sandboxed test environments DNS often returns nothing for the
+    # synthetic test URLs, which makes the executor return status="denied"
+    # before the mocked HTTP client ever fires. Bypass with a no-op so
+    # this test focuses purely on the success-path executor wiring.
     with patch("server.routes.tools.get_pool", AsyncMock(return_value=pool)), \
-         patch("server.routes.tools.check_project_permission", AsyncMock(return_value="owner")), \
+         patch("server.routes.tools.check_project_permission",
+               AsyncMock(return_value="owner")), \
+         patch("server.tools.url_guard.validate_tool_url", lambda *a, **k: None), \
          patch("server.tools.executor.httpx.AsyncClient", return_value=mock_http):
         resp = await client.post(
             f"/api/projects/{PROJECT_A}/tools/{TOOL_ID}/test",
@@ -528,14 +557,19 @@ async def test_tool_test_argument_validation_error(client: AsyncClient):
 
 @pytest.mark.asyncio
 async def test_project_b_cannot_see_project_a_tools(client: AsyncClient):
-    """User B is denied access to project A's tools (403)."""
+    """User B is denied access to project A's tools (403).
+
+    The route does ``from server.permissions import check_project_permission``
+    at import time, so patching ``server.permissions.check_project_permission``
+    does NOT redirect the route's local binding. Patch the route namespace
+    instead, where the route actually reads the symbol from.
+    """
     app.dependency_overrides[get_current_user] = _auth_b
 
-    # check_project_permission raises 403 for non-member
     from fastapi import HTTPException as _HTTPException
     with patch("server.routes.tools.get_pool",
                AsyncMock(return_value=_make_pool(_make_conn()))), \
-         patch("server.permissions.check_project_permission",
+         patch("server.routes.tools.check_project_permission",
                AsyncMock(side_effect=_HTTPException(403, detail="access denied"))):
         resp = await client.get(f"/api/projects/{PROJECT_A}/tools")
 
@@ -544,13 +578,17 @@ async def test_project_b_cannot_see_project_a_tools(client: AsyncClient):
 
 @pytest.mark.asyncio
 async def test_project_b_cannot_read_project_a_secrets(client: AsyncClient):
-    """User B is denied access to project A's secrets (403)."""
+    """User B is denied access to project A's secrets (403).
+
+    See the comment on the sibling test above for why we patch the route
+    namespace rather than ``server.permissions``.
+    """
     app.dependency_overrides[get_current_user] = _auth_b
 
     from fastapi import HTTPException as _HTTPException
     with patch("server.routes.secrets.get_pool",
                AsyncMock(return_value=_make_pool(_make_conn()))), \
-         patch("server.permissions.check_project_permission",
+         patch("server.routes.secrets.check_project_permission",
                AsyncMock(side_effect=_HTTPException(403, detail="access denied"))):
         resp = await client.get(f"/api/projects/{PROJECT_A}/secrets")
 
@@ -597,7 +635,16 @@ async def test_executor_http_timeout():
         "input_schema": json.dumps({"type": "object", "properties": {}}),
     }
 
-    mock_http = AsyncMock()
+    # The executor uses ``client.stream(...)``; raising on __aenter__ is what
+    # propagates the timeout up to the executor's except branch.
+    stream_ctx = MagicMock()
+    stream_ctx.__aenter__ = AsyncMock(
+        side_effect=_httpx.ReadTimeout("timed out", request=MagicMock())
+    )
+    stream_ctx.__aexit__ = AsyncMock(return_value=False)
+
+    mock_http = MagicMock()
+    mock_http.stream = MagicMock(return_value=stream_ctx)
     mock_http.request = AsyncMock(
         side_effect=_httpx.ReadTimeout("timed out", request=MagicMock())
     )
@@ -606,7 +653,10 @@ async def test_executor_http_timeout():
 
     pool = _make_pool(_make_conn())
 
-    with patch("server.tools.executor.httpx.AsyncClient", return_value=mock_http):
+    # URL guard bypassed — see comment in test_tool_test_mocked_http above.
+    # We're isolating the HTTP timeout handling, not URL validation here.
+    with patch("server.tools.url_guard.validate_tool_url", lambda *a, **k: None), \
+         patch("server.tools.executor.httpx.AsyncClient", return_value=mock_http):
         result = await execute_tool(tool, {}, PROJECT_A, pool, dry_run=True)
 
     assert result.status == "timeout"

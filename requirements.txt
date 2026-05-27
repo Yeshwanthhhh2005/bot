@@ -78,6 +78,10 @@ bleach>=6.1.0
 # Defence against XML parser attacks (billion-laughs, external entities)
 defusedxml>=0.7.1
 
+# Admin console: password hashing (bcrypt) + TOTP 2FA
+passlib[bcrypt]>=1.7.4
+pyotp>=2.9.0
+
 # Tests
 pytest>=8.0.0
 pytest-asyncio>=0.24.0

@@ -26,6 +26,10 @@ interface WidgetAppearance {
   bot_msg_color: string;
   bg_color: string;
   text_color: string;
+  // Bottom typing-panel background (textarea + send-button strip)
+  input_bg_color: string;
+  // Secondary UI elements (timestamps, copy button, footer, feedback icons)
+  ui_accent_color: string;
   custom_css: string;
 }
 
@@ -47,6 +51,8 @@ const defaultAppearance: WidgetAppearance = {
   bot_msg_color: "",
   bg_color: "",
   text_color: "",
+  input_bg_color: "",
+  ui_accent_color: "",
   custom_css: "",
 };
 
@@ -156,6 +162,10 @@ function LivePreview({ appearance }: { appearance: WidgetAppearance }) {
   const botMsgBg  = appearance.bot_msg_color  || theme.botMsg;
   const panelBg   = appearance.bg_color       || theme.bg;
   const msgText   = appearance.text_color     || theme.text;
+  // New: typing-panel background falls back to panelBg if not set
+  const inputBg   = appearance.input_bg_color || panelBg;
+  // New: UI accent (timestamps / copy / footer) defaults to the bot-text color
+  const uiAccent  = appearance.ui_accent_color || theme.text;
 
   const isIconOnly = shapeObj.iconOnly;
 
@@ -206,11 +216,19 @@ function LivePreview({ appearance }: { appearance: WidgetAppearance }) {
         </div>
         {/* Messages */}
         <div className="p-2.5 space-y-2">
-          <div
-            className="rounded-xl rounded-tl-sm px-3 py-2 text-xs max-w-[85%]"
-            style={{ background: botMsgBg, color: msgText }}
-          >
-            {appearance.welcome_message.slice(0, 48) || "Hi! How can I help?"}
+          <div>
+            <div
+              className="rounded-xl rounded-tl-sm px-3 py-2 text-xs max-w-[85%]"
+              style={{ background: botMsgBg, color: msgText }}
+            >
+              {appearance.welcome_message.slice(0, 48) || "Hi! How can I help?"}
+            </div>
+            {/* Timestamp + copy stub — uses the new ui_accent_color */}
+            <div className="flex items-center gap-2 mt-0.5 ml-1 text-[8px]" style={{ color: uiAccent }}>
+              <span>9:41 AM</span>
+              <span className="opacity-50">·</span>
+              <span className="opacity-80">⧉ Copy</span>
+            </div>
           </div>
           <div
             className="rounded-xl rounded-tr-sm px-3 py-2 text-xs max-w-[75%] ml-auto text-white"
@@ -219,11 +237,14 @@ function LivePreview({ appearance }: { appearance: WidgetAppearance }) {
             Sure, thanks!
           </div>
         </div>
-        {/* Input bar */}
-        <div className="px-2.5 pb-2.5 pt-1">
+        {/* Input bar — the input_bg_color tints ONLY the inner input field,
+            not the surrounding form padding/buttons. The wrapper keeps the
+            chat-panel background so the typing color is scoped exactly to
+            "where you actually type", matching the embedded widget. */}
+        <div className="px-2.5 pb-2.5 pt-1" style={{ background: panelBg }}>
           <div
             className="rounded-full h-7 text-xs flex items-center px-3 border"
-            style={{ background: panelBg, color: msgText, borderColor: "rgba(0,0,0,.1)" }}
+            style={{ background: inputBg, color: msgText, borderColor: "rgba(0,0,0,.1)" }}
           >
             <span className="opacity-50">Type a message…</span>
           </div>
@@ -611,10 +632,24 @@ export default function Customization() {
                           });
                           return;
                         }
+                        // Switching themes is a hard reset of the entire theme
+                        // palette: header color + every Message Colors override
+                        // is wiped so the new theme's defaults take effect.
+                        // Without this, customizations from a prior theme bled
+                        // into the new theme and produced an inconsistent look.
+                        // Non-palette settings (bot name, welcome message,
+                        // avatar, icon, button shape/size, custom CSS) stay
+                        // intact — they're content, not theme.
                         setAppearance((a) => ({
                           ...a,
                           chat_theme: theme.id,
-                          theme_color: theme.id === "default" ? a.theme_color : theme.header,
+                          theme_color: theme.header,
+                          user_msg_color: "",
+                          bot_msg_color: "",
+                          bg_color: "",
+                          text_color: "",
+                          input_bg_color: "",
+                          ui_accent_color: "",
                         }));
                       }}
                       title={locked ? "Requires a paid plan" : undefined}
@@ -645,7 +680,7 @@ export default function Customization() {
                 })}
               </div>
               <p className="text-xs text-muted-foreground mt-4 px-1">
-                <span className="font-medium text-foreground/80">Tip:</span> Custom color overrides (below) are layered on top of the theme. Clear them to use the theme's defaults.
+                <span className="font-medium text-foreground/80">Tip:</span> Selecting a theme resets every Message Color override below. Tweak the colors after picking your theme to fine-tune.
               </p>
             </div>
           </div>
@@ -790,6 +825,20 @@ export default function Customization() {
                 value={appearance.text_color}
                 placeholder={activeTheme.text}
                 onChange={(v) => setAppearance((a) => ({ ...a, text_color: v }))}
+              />
+              <ColorRow
+                label="Typing panel color"
+                hint="Background of the message input row at the bottom of the chatbot."
+                value={appearance.input_bg_color}
+                placeholder={activeTheme.bg}
+                onChange={(v) => setAppearance((a) => ({ ...a, input_bg_color: v }))}
+              />
+              <ColorRow
+                label="UI elements color"
+                hint="Timestamps, copy button, footer, feedback icons. Independent from message text."
+                value={appearance.ui_accent_color}
+                placeholder={activeTheme.text}
+                onChange={(v) => setAppearance((a) => ({ ...a, ui_accent_color: v }))}
               />
             </div>
           </div>

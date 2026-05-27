@@ -311,12 +311,40 @@ async def _embed_document_task(doc_id: UUID) -> None:
                 "done",
                 doc_id,
             )
-            # Fetch project_id so we can invalidate the query cache for this project
-            proj_row = await conn.fetchrow("SELECT project_id FROM documents WHERE id = $1", doc_id)
+            # Fetch project_id + filename so we can invalidate the cache and
+            # tell the owner which file finished training.
+            proj_row = await conn.fetchrow(
+                "SELECT project_id, filename FROM documents WHERE id = $1", doc_id,
+            )
         if proj_row:
             # Scope the wipe to this project's cached answers — the global "q:"
             # prefix used to nuke every project's cache on any doc embed.
             await query_cache.adelete_prefix(f"q:{proj_row['project_id']}:")
+            # Also bump the semantic-cache KB version so embedding-keyed
+            # cached answers are invalidated on the next lookup. Cheap
+            # in-process counter bump.
+            try:
+                from server.semantic_cache import bump_kb_version
+                bump_kb_version(proj_row["project_id"])
+            except Exception:
+                logger.exception("embed_document: failed to bump semantic cache KB version")
+            try:
+                from server.notifications import notify_project_owner
+                await notify_project_owner(
+                    pool,
+                    proj_row["project_id"],
+                    category="training",
+                    severity="success",
+                    title="Training complete",
+                    description=(
+                        f"'{proj_row['filename']}' has been processed and added "
+                        f"to your knowledge base."
+                    ),
+                    link="/app/upload",
+                    metadata={"document_id": str(doc_id)},
+                )
+            except Exception:
+                logger.exception("notify_project_owner: training-done failed doc_id=%s", doc_id)
         elapsed = time.monotonic() - t0
         logger.info("embed_document done: doc_id=%s chunks=%s elapsed=%.2fs", doc_id, len(rows), elapsed)
     except Exception as e:
@@ -327,6 +355,29 @@ async def _embed_document_task(doc_id: UUID) -> None:
         reprocess_count = rc_row["reprocess_count"] if rc_row else 0
         final_status = "failed" if reprocess_count >= 3 else "error"
         await _set_status(pool, doc_id, final_status, "Embedding failed")
+        # Tell the owner the training failed.
+        try:
+            async with pool.acquire() as conn:
+                proj_row = await conn.fetchrow(
+                    "SELECT project_id, filename FROM documents WHERE id = $1", doc_id,
+                )
+            if proj_row:
+                from server.notifications import notify_project_owner
+                await notify_project_owner(
+                    pool,
+                    proj_row["project_id"],
+                    category="training",
+                    severity="error",
+                    title="Training failed",
+                    description=(
+                        f"We couldn't finish training on '{proj_row['filename']}'. "
+                        f"Open the Train page to retry."
+                    ),
+                    link="/app/upload",
+                    metadata={"document_id": str(doc_id)},
+                )
+        except Exception:
+            logger.exception("notify_project_owner: training-error failed doc_id=%s", doc_id)
 
 
 class DocumentOut(BaseModel):

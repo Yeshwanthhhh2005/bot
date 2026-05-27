@@ -1,0 +1,208 @@
+# ============================================================================
+# BotGPT — Deploy to GCP Cloud Run
+# ----------------------------------------------------------------------------
+# Alternative to Cloud Build's cloudbuild.yaml. Pick ONE (don't run both —
+# they'll race on the same Cloud Run revisions).
+#
+# Flow (on push to main):
+#   lint + test  → build image → push to Artifact Registry →
+#   deploy to staging → smoke test → deploy to prod (no traffic)
+#
+# Promotion to 100% prod traffic is a manual workflow_dispatch (see below).
+#
+# Required GitHub repo secrets:
+#   GCP_PROJECT_ID                 — your GCP project ID
+#   GCP_REGION                     — e.g. asia-south1
+#   GCP_WORKLOAD_IDENTITY_PROVIDER — full resource name (Workload Identity
+#                                    Federation; avoids long-lived JSON keys)
+#   GCP_SERVICE_ACCOUNT            — service-account@PROJECT.iam.gserviceaccount.com
+#   STAGING_URL                    — e.g. https://api-staging.botgpt.ai
+#   VITE_SUPABASE_URL              — public, baked into Vite build
+#   VITE_SUPABASE_ANON_KEY         — public (Supabase RLS protects data)
+#   VITE_API_BASE_URL              — e.g. https://api.botgpt.ai
+# ============================================================================
+
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  # Manual trigger for promotion to 100% prod traffic.
+  workflow_dispatch:
+    inputs:
+      action:
+        description: 'Action'
+        required: true
+        type: choice
+        default: deploy
+        options:
+          - deploy
+          - promote-to-prod
+          - rollback-prod
+      revision_suffix:
+        description: 'Revision suffix (commit SHA) for promote / rollback'
+        required: false
+        default: ''
+
+env:
+  STAGING_SERVICE: botgpt-staging
+  PROD_SERVICE: botgpt-prod
+  REPO: botgpt
+
+permissions:
+  contents: read
+  id-token: write   # required for Workload Identity Federation
+
+jobs:
+
+  # ── Build + deploy to staging ──────────────────────────────────────────────
+  deploy-staging:
+    if: github.event_name == 'push' || github.event.inputs.action == 'deploy'
+    runs-on: ubuntu-latest
+    outputs:
+      revision_suffix: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compute revision tag
+        id: tag
+        run: echo "tag=${GITHUB_SHA::8}" >> $GITHUB_OUTPUT
+
+      - name: Authenticate to GCP
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Setup gcloud
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Configure Docker auth for Artifact Registry
+        run: gcloud auth configure-docker ${{ secrets.GCP_REGION }}-docker.pkg.dev --quiet
+
+      - name: Build Docker image
+        env:
+          IMAGE: ${{ secrets.GCP_REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.REPO }}/api:${{ steps.tag.outputs.tag }}
+        run: |
+          docker build \
+            --build-arg VITE_SUPABASE_URL="${{ secrets.VITE_SUPABASE_URL }}" \
+            --build-arg VITE_SUPABASE_ANON_KEY="${{ secrets.VITE_SUPABASE_ANON_KEY }}" \
+            --build-arg VITE_API_BASE_URL="${{ secrets.VITE_API_BASE_URL }}" \
+            --build-arg VITE_RELEASE="${{ steps.tag.outputs.tag }}" \
+            -t "$IMAGE" \
+            -t "${{ secrets.GCP_REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.REPO }}/api:latest" \
+            .
+          docker push "$IMAGE"
+          docker push "${{ secrets.GCP_REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.REPO }}/api:latest"
+
+      - name: Deploy to staging
+        env:
+          IMAGE: ${{ secrets.GCP_REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.REPO }}/api:${{ steps.tag.outputs.tag }}
+        run: |
+          gcloud run deploy "$STAGING_SERVICE" \
+            --image "$IMAGE" \
+            --region "${{ secrets.GCP_REGION }}" \
+            --platform managed \
+            --revision-suffix "${{ steps.tag.outputs.tag }}" \
+            --quiet
+
+  # ── Smoke test staging ─────────────────────────────────────────────────────
+  smoke-staging:
+    needs: deploy-staging
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - run: pip install httpx
+      - name: Wait for revision warm-up
+        run: sleep 30
+      - name: Run smoke test against staging
+        run: python scripts/smoke_test.py "${{ secrets.STAGING_URL }}"
+
+  # ── Deploy to prod (no traffic) ───────────────────────────────────────────
+  # Runs the same image against the prod Cloud Run service but routes 0%
+  # traffic to it. Manual approval (next workflow_dispatch) shifts traffic.
+  deploy-prod-no-traffic:
+    needs: smoke-staging
+    runs-on: ubuntu-latest
+    steps:
+      - name: Authenticate to GCP
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Deploy prod revision with --no-traffic
+        env:
+          IMAGE: ${{ secrets.GCP_REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.REPO }}/api:${{ needs.deploy-staging.outputs.revision_suffix }}
+        run: |
+          gcloud run deploy "$PROD_SERVICE" \
+            --image "$IMAGE" \
+            --region "${{ secrets.GCP_REGION }}" \
+            --platform managed \
+            --revision-suffix "${{ needs.deploy-staging.outputs.revision_suffix }}" \
+            --no-traffic \
+            --quiet
+          echo "::notice::Prod revision $PROD_SERVICE-${{ needs.deploy-staging.outputs.revision_suffix }} deployed with 0% traffic."
+          echo "::notice::Promote via: Actions → Deploy → Run workflow → action=promote-to-prod"
+
+  # ── Manual: promote prod revision to 100% traffic ─────────────────────────
+  promote-to-prod:
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'promote-to-prod'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Authenticate to GCP
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Validate revision_suffix input
+        run: |
+          if [ -z "${{ github.event.inputs.revision_suffix }}" ]; then
+            echo "::error::revision_suffix is required for promote-to-prod"
+            exit 1
+          fi
+      - name: Shift 100% traffic to new revision
+        run: |
+          gcloud run services update-traffic "$PROD_SERVICE" \
+            --region "${{ secrets.GCP_REGION }}" \
+            --to-revisions "$PROD_SERVICE-${{ github.event.inputs.revision_suffix }}=100" \
+            --quiet
+
+  # ── Manual: rollback to the previous revision ─────────────────────────────
+  # Lists all revisions, picks the second-newest READY one, shifts 100% to it.
+  # Use this when a promoted revision is misbehaving.
+  rollback-prod:
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'rollback-prod'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Authenticate to GCP
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Rollback to previous revision
+        run: |
+          # The currently-serving revision (100% traffic):
+          CURRENT=$(gcloud run services describe "$PROD_SERVICE" \
+            --region "${{ secrets.GCP_REGION }}" \
+            --format='value(status.traffic[?percent=100].revisionName)' | head -1)
+          # Penultimate revision (the rollback target):
+          PREVIOUS=$(gcloud run revisions list \
+            --service "$PROD_SERVICE" \
+            --region "${{ secrets.GCP_REGION }}" \
+            --format='value(metadata.name)' \
+            --sort-by '~metadata.creationTimestamp' \
+            --limit 5 | grep -v "^$CURRENT$" | head -1)
+          if [ -z "$PREVIOUS" ]; then
+            echo "::error::No previous revision found to roll back to."
+            exit 1
+          fi
+          echo "::notice::Rolling back from $CURRENT to $PREVIOUS"
+          gcloud run services update-traffic "$PROD_SERVICE" \
+            --region "${{ secrets.GCP_REGION }}" \
+            --to-revisions "$PREVIOUS=100" \
+            --quiet

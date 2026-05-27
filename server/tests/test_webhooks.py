@@ -126,20 +126,19 @@ async def test_webhook_test_fires_outbound_request(async_client: AsyncClient, au
     ])
     pool = _make_pool(conn)
 
-    # Mock the outbound HTTP call that the test endpoint makes
+    # Post-hardening, the route uses ``safe_request`` from server.tools.safe_http
+    # (which wraps httpx.AsyncClient.stream with SSRF + body-size guards).
+    # Patching httpx.AsyncClient directly no longer captures the call — patch
+    # ``safe_request`` instead and return an httpx-like response object.
     mock_response = MagicMock()
     mock_response.status_code = 200
     mock_response.is_success = True
 
-    mock_http_client = AsyncMock()
-    mock_http_client.post = AsyncMock(return_value=mock_response)
-    mock_http_client.__aenter__ = AsyncMock(return_value=mock_http_client)
-    mock_http_client.__aexit__ = AsyncMock(return_value=False)
-
     with patch("server.routes.webhooks.get_pool", AsyncMock(return_value=pool)), \
          patch("server.url_validation.socket.getaddrinfo",
                return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))]), \
-         patch("httpx.AsyncClient", return_value=mock_http_client):
+         patch("server.tools.safe_http.safe_request",
+               AsyncMock(return_value=mock_response)):
         response = await async_client.post(
             f"/api/projects/{TEST_PROJECT_ID}/webhooks/{WEBHOOK_ID}/test",
             headers=auth_headers,

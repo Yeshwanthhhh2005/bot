@@ -17,8 +17,9 @@ export interface Plan {
   name: string;
   price: number;
   price_display: string;
-  period: string;
-  query_limit: number;
+  period: string;          // "one-time" for query packs, kept flexible
+  queries_included: number; // queries delivered per purchase
+  query_limit: number;      // legacy alias, equals queries_included
   document_limit: number;
   project_limit: number;
   max_file_size_mb: number;
@@ -26,36 +27,26 @@ export interface Plan {
 }
 
 export interface PlansResponse {
-  region: string;
+  region: string;                // legacy: "in" | "global"
+  country: string | null;        // ISO 3166-1 alpha-2
   currency: string;
   currency_symbol: string;
+  gateway: "stripe" | "phonepe";
   plans: Plan[];
+  supports_upi: boolean;
 }
 
-export function detectRegion(): string {
-  try {
-    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
-    if (
-      tz.includes("Calcutta") ||
-      tz.includes("Kolkata") ||
-      tz.includes("Asia/Colombo")
-    )
-      return "in";
-    const lang = navigator.language || "";
-    if (
-      lang.startsWith("hi") ||
-      lang.startsWith("ta") ||
-      lang.startsWith("te") ||
-      lang.startsWith("mr") ||
-      lang.startsWith("bn") ||
-      lang.startsWith("gu") ||
-      lang.startsWith("kn") ||
-      lang.startsWith("ml")
-    )
-      return "in";
-  } catch {}
-  return "global";
+export interface QueryBalance {
+  remaining: number;
+  purchased: number;
+  used: number;
+  current_bundle?: number;
 }
+
+// `detectRegion()` (timezone/language heuristic) was removed in favor of
+// server-side IP geolocation. Import `useDetectedRegion` from `@/lib/region`
+// instead — the result is shared across the session via sessionStorage so
+// the user sees the same currency from pricing page through checkout.
 
 export function formatQueryLimit(limit: number): string {
   if (limit >= 999999999) return "Unlimited";

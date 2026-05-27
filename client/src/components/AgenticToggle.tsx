@@ -11,6 +11,8 @@ import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
 } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
+import { ComingSoonBanner } from "@/components/ComingSoonGate";
+import { isComingSoon } from "@/config/featureFlags";
 
 type AgTab = "tools" | "secrets" | "guardrails";
 interface AgTool { id: string; name: string; kind: string; requires_confirmation: boolean; }
@@ -105,6 +107,17 @@ export function AgenticToggle({ token, projectId }: Props) {
 
   const toggleBot = async () => {
     if (!projectId) return;
+    // Belt-and-braces: the switch + button are already `disabled` while
+    // the agentic feature is flagged off, but if a handler somehow fires
+    // (e.g. programmatic click) refuse the network call here too. Once
+    // FEATURE_FLAGS.agenticBot flips on this branch becomes dead code.
+    if (isComingSoon("agenticBot")) {
+      toast({
+        title: "Coming Soon",
+        description: "Agentic mode is launching very soon — stay tuned!",
+      });
+      return;
+    }
     const newType = botType === "rag_faq" ? "agentic" : "rag_faq";
     setToggling(true);
     try {
@@ -196,6 +209,12 @@ export function AgenticToggle({ token, projectId }: Props) {
   };
 
   const isActive = botType === "agentic";
+  // Agentic feature is currently flagged off. The toggle is still visible so
+  // users discover it, but the switch, "Activate" button, and the tool /
+  // secret / guardrail editors inside the dropdown are all disabled while
+  // the flag is false. Flipping FEATURE_FLAGS.agenticBot → true in
+  // [config/featureFlags.ts](src/config/featureFlags.ts) restores everything.
+  const agenticGated = isComingSoon("agenticBot");
 
   return (
     <div className="relative" ref={panelRef}>
@@ -214,12 +233,28 @@ export function AgenticToggle({ token, projectId }: Props) {
           <Bot size={13} className={isActive ? "text-primary" : ""} />
         )}
         <span className="hidden sm:block">{isActive ? "Agentic" : "FAQ Bot"}</span>
+        {agenticGated && (
+          <span
+            className="hidden sm:inline text-[9px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded-md border border-amber-300/60 bg-amber-100 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/40"
+            aria-label="Agentic mode coming soon"
+          >
+            Soon
+          </span>
+        )}
         <ChevronDown size={11} className={`transition-transform ${open ? "rotate-180" : ""}`} />
       </button>
 
-      {/* Dropdown panel */}
+      {/* Dropdown panel — anchored to the LEFT edge of the trigger button so
+          it opens AWAY from the sidebar. Previously used `right-0` which
+          made the panel extend leftward and slide under the fixed sidebar
+          when the button sat on the left side of the header. */}
       {open && (
-        <div className="absolute right-0 top-full mt-2 w-80 bg-popover border border-border rounded-2xl shadow-xl z-50 flex flex-col overflow-hidden">
+        <div className="absolute left-0 top-full mt-2 w-80 bg-popover border border-border rounded-2xl shadow-xl z-50 flex flex-col overflow-hidden">
+          {agenticGated && (
+            <div className="px-3 pt-3">
+              <ComingSoonBanner />
+            </div>
+          )}
           {/* Header */}
           <div className={`px-4 py-3 border-b border-border flex items-center justify-between ${isActive ? "bg-primary/10" : "bg-muted/40"}`}>
             <div className="flex items-center gap-2">
@@ -237,8 +272,12 @@ export function AgenticToggle({ token, projectId }: Props) {
               ) : (
                 <Switch
                   checked={isActive}
-                  onCheckedChange={toggleBot}
-                  disabled={toggling}
+                  // While the feature is flagged off, the switch is purely a
+                  // visual indicator — clicking it is suppressed at the
+                  // handler level (toggleBot also bails out below) and the
+                  // disabled attr stops keyboard activation.
+                  onCheckedChange={agenticGated ? undefined : toggleBot}
+                  disabled={toggling || agenticGated}
                   className="data-[state=checked]:bg-primary scale-90"
                 />
               )}
@@ -258,7 +297,12 @@ export function AgenticToggle({ token, projectId }: Props) {
                 <p className="text-sm font-medium">Enable Agentic Mode</p>
                 <p className="text-xs text-muted-foreground mt-1">Give your bot tools, API access, and the ability to take real actions.</p>
               </div>
-              <Button size="sm" onClick={toggleBot} disabled={toggling} className="gap-2 rounded-full">
+              <Button
+                size="sm"
+                onClick={toggleBot}
+                disabled={toggling || agenticGated}
+                className="gap-2 rounded-full"
+              >
                 {toggling ? <Loader2 size={13} className="animate-spin" /> : <Unlock size={13} />}
                 Activate Agentic Bot
               </Button>

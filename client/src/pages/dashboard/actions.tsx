@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { ComingSoonGate } from "@/components/ComingSoonGate";
 import {
   Zap, Plus, Trash2, Edit2, Play, CheckCircle2, XCircle,
   Loader2, ChevronRight, ChevronLeft, ToggleLeft, ToggleRight,
@@ -769,7 +770,7 @@ function IntegrationHubCard({
 
 // ── Main page ─────────────────────────────────────────────────────────────────
 
-export default function Actions() {
+function ActionsInner() {
   const { token, projectId } = useAuth();
   const { toast } = useToast();
   const qc = useQueryClient();
@@ -1015,5 +1016,13 @@ export default function Actions() {
         onClose={() => setTestAction(null)}
       />
     </div>
+  );
+}
+
+export default function Actions() {
+  return (
+    <ComingSoonGate flag="actions">
+      <ActionsInner />
+    </ComingSoonGate>
   );
 }

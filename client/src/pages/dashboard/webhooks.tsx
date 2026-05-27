@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
+import { ComingSoonGate } from "@/components/ComingSoonGate";
 import {
   Zap, Plus, Trash2, Edit2, Play, CheckCircle2, XCircle,
   Loader2, AlertCircle, ToggleLeft, ToggleRight, X, Info,
@@ -72,7 +73,7 @@ const blankForm = () => ({
 });
 
 // ── Main component ─────────────────────────────────────────────────────────────
-export default function Webhooks() {
+function WebhooksInner() {
   const { token, projectId } = useAuth();
   const { toast } = useToast();
   const [webhooks, setWebhooks] = useState<Webhook[]>([]);
@@ -561,5 +562,13 @@ export default function Webhooks() {
         )}
       </AnimatePresence>
     </motion.div>
+  );
+}
+
+export default function Webhooks() {
+  return (
+    <ComingSoonGate flag="webhooks">
+      <WebhooksInner />
+    </ComingSoonGate>
   );
 }

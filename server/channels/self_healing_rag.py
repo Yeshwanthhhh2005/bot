@@ -186,29 +186,29 @@ async def generate_node(state: SelfHealingState) -> dict:
     client = AsyncOpenAI(api_key=settings.openai_api_key)
 
     chunks = state.get("chunks") or []
+    # Cache-friendly layout: keep system prompt stable, put chunks in user msg.
     if chunks:
         context = "\n\n".join(chunks)
-        max_chars = state.get("max_context_chars", 15_000)
+        max_chars = state.get("max_context_chars", 6_000)
         if len(context) > max_chars:
             context = context[:max_chars]
-        system_content = (
-            state["system_prompt"]
-            + "\n\nRELEVANT INFORMATION:\n" + context
-            + "\n\nIMPORTANT: Answer ONLY using the RELEVANT INFORMATION above. "
-              "If the information does not contain the answer, say so plainly — "
-              "do NOT invent details, numbers, names, or policies."
+        user_content = (
+            "RELEVANT INFORMATION (answer ONLY from this; don't invent facts):\n"
+            f"{context}\n\n"
+            f"QUESTION: {state['original_question']}"
         )
     else:
-        system_content = (
-            state["system_prompt"]
-            + "\n\nNo relevant information was retrieved. Tell the user you don't "
-              "have that information rather than guessing."
+        user_content = (
+            "No relevant information was retrieved. If you can't answer from "
+            "general knowledge appropriate to this assistant, tell the user "
+            "you don't have that information rather than guessing.\n\n"
+            f"QUESTION: {state['original_question']}"
         )
 
     messages = [
-        {"role": "system", "content": system_content},
+        {"role": "system", "content": state["system_prompt"]},
         *(state.get("history") or []),
-        {"role": "user", "content": state["original_question"]},
+        {"role": "user", "content": user_content},
     ]
 
     try:
@@ -229,17 +229,83 @@ async def generate_node(state: SelfHealingState) -> dict:
     }
 
 
+# ── Stopwords for the heuristic critic ─────────────────────────────────────
+_CRITIC_STOPWORDS: frozenset[str] = frozenset({
+    "a", "an", "and", "are", "as", "at", "be", "by", "do", "does", "did",
+    "for", "from", "had", "has", "have", "i", "if", "in", "is", "it", "its",
+    "me", "my", "of", "on", "or", "our", "the", "to", "we", "what", "when",
+    "where", "which", "who", "why", "with", "you", "your", "this", "that",
+    "these", "those", "how", "can", "could", "would", "should", "will",
+    "about", "into", "out", "up", "down", "us", "they", "them", "their",
+    "not", "but", "so", "also", "more", "than", "then", "there", "here",
+    "any", "all", "some", "no", "yes",
+})
+
+# Phrases the model uses when it correctly says "I don't know". These are
+# auto-PASS — the generator declined rather than hallucinating, which is
+# exactly what we want, so spending another LLM call to confirm is waste.
+_DECLINED_PHRASES: tuple[str, ...] = (
+    "i don't have that information",
+    "i don't have that",
+    "i don't know",
+    "i'm not sure",
+    "not covered in",
+    "no information about",
+    "not available in",
+    "couldn't find",
+    "i don't have enough information",
+)
+
+# Heuristic thresholds tuned empirically:
+#   overlap ≥ 0.5  → answer is well-grounded; skip the LLM call → PASS
+#   overlap < 0.15 → answer is almost certainly hallucinating  → skip LLM → FAIL
+#   in-between     → ambiguous; defer to the LLM critic
+_OVERLAP_PASS_THRESHOLD = 0.5
+_OVERLAP_FAIL_THRESHOLD = 0.15
+
+
+def _tokenize_for_critic(text: str) -> set[str]:
+    import re as _re
+    return {
+        t for t in _re.findall(r"[a-z0-9]{3,}", text.lower())
+        if t not in _CRITIC_STOPWORDS
+    }
+
+
+def _claim_overlap_score(answer: str, chunks: list[str]) -> tuple[float, set[str]]:
+    """Return (overlap_ratio, unsupported_tokens).
+
+    overlap_ratio = |answer_tokens ∩ chunks_tokens| / |answer_tokens|
+    unsupported_tokens = answer tokens not present in any chunk (proxy for
+    fabricated claims). Numbers/dates/identifiers are weighted because those
+    are the high-stakes facts the critic must catch.
+    """
+    a_tokens = _tokenize_for_critic(answer)
+    if not a_tokens:
+        return 1.0, set()
+    c_tokens: set[str] = set()
+    for c in chunks:
+        c_tokens |= _tokenize_for_critic(c)
+    supported = a_tokens & c_tokens
+    unsupported = a_tokens - c_tokens
+    overlap = len(supported) / max(len(a_tokens), 1)
+    return overlap, unsupported
+
+
 # ── Node: critique ──────────────────────────────────────────────────────────
 async def critique_node(state: SelfHealingState) -> dict:
-    """A separate LLM call that audits groundedness AND relevance."""
-    settings = get_settings()
-    client = AsyncOpenAI(api_key=settings.openai_api_key)
+    """Audit groundedness + relevance.
 
+    Cost-optimised: a cheap claim-overlap heuristic decides PASS/FAIL on the
+    clear-cut cases (most queries) and only escalates to an LLM critic when
+    the overlap lands in the ambiguous middle band. The critic also no longer
+    re-sends every chunk verbatim — when it does run, we pass tokenised
+    "supported" + "unsupported" sets, cutting input tokens by ~80%.
+    """
     chunks = state.get("chunks") or []
     answer = state.get("answer") or ""
 
-    # Short-circuit on degenerate cases: empty answer is auto-FAIL; no chunks
-    # AND no answer text is also FAIL. Saves an LLM call.
+    # Degenerate case: empty answer → auto-FAIL, no LLM call.
     if not answer:
         return {
             "verdict": "FAIL",
@@ -247,20 +313,69 @@ async def critique_node(state: SelfHealingState) -> dict:
             "history_trace": [{"step": "critique", "attempt": state.get("attempt"), "verdict": "FAIL", "reason": "empty answer"}],
         }
 
-    chunks_block = "\n---\n".join(f"[chunk {i+1}] {c}" for i, c in enumerate(chunks)) or "(no chunks retrieved)"
+    # If the answer says "I don't know" — that's grounded by definition.
+    answer_lower = answer.lower()
+    if any(phrase in answer_lower for phrase in _DECLINED_PHRASES):
+        return {
+            "verdict": "PASS",
+            "critic_reason": "Generator correctly declined.",
+            "history_trace": [{"step": "critique", "attempt": state.get("attempt"), "verdict": "PASS", "reason": "declined"}],
+        }
+
+    # No chunks + non-declined answer → almost certainly hallucinated. FAIL
+    # without the LLM call.
+    if not chunks:
+        return {
+            "verdict": "FAIL",
+            "critic_reason": "Answer makes claims with no retrieved chunks.",
+            "history_trace": [{"step": "critique", "attempt": state.get("attempt"), "verdict": "FAIL", "reason": "no chunks"}],
+        }
+
+    overlap, unsupported = _claim_overlap_score(answer, chunks)
     max_sim = state.get("max_similarity")
-    sim_hint = ""
-    if max_sim is not None:
-        sim_hint = (
-            f"\n\nRETRIEVAL CONFIDENCE: max cosine similarity = {max_sim:.2f} "
-            "(0 = unrelated, 1 = identical). Below ~0.35 means the chunks may "
-            "not actually answer the question — be MORE willing to FAIL when "
-            "this is low AND the answer makes specific factual claims."
-        )
+
+    # FAST PATH 1: high overlap + decent retrieval similarity → PASS, no LLM.
+    if overlap >= _OVERLAP_PASS_THRESHOLD and (max_sim is None or max_sim >= 0.25):
+        return {
+            "verdict": "PASS",
+            "critic_reason": f"Heuristic PASS (overlap={overlap:.2f}).",
+            "history_trace": [{
+                "step": "critique", "attempt": state.get("attempt"),
+                "verdict": "PASS", "reason": f"overlap={overlap:.2f}",
+                "skipped_llm": True,
+            }],
+        }
+
+    # FAST PATH 2: very low overlap → FAIL, no LLM (almost certainly hallucinating).
+    if overlap < _OVERLAP_FAIL_THRESHOLD:
+        return {
+            "verdict": "FAIL",
+            "critic_reason": f"Heuristic FAIL (overlap={overlap:.2f}); answer not grounded in chunks.",
+            "history_trace": [{
+                "step": "critique", "attempt": state.get("attempt"),
+                "verdict": "FAIL", "reason": f"overlap={overlap:.2f}",
+                "skipped_llm": True,
+            }],
+        }
+
+    # AMBIGUOUS BAND: defer to a cheap LLM critic. Pass tokenised supported/
+    # unsupported sets instead of full chunks — cuts critic input by ~80%.
+    settings = get_settings()
+    client = AsyncOpenAI(api_key=settings.openai_api_key)
+    unsupported_list = ", ".join(sorted(unsupported)[:30]) or "(none)"
+    sim_hint = (
+        f" Retrieval max-sim was {max_sim:.2f}." if max_sim is not None else ""
+    )
     user_block = (
         f"QUESTION:\n{state['original_question']}\n\n"
-        f"CHUNKS:\n{chunks_block}\n\n"
-        f"ANSWER:\n{answer}{sim_hint}"
+        f"ANSWER:\n{answer}\n\n"
+        f"GROUNDING SUMMARY:\n"
+        f"- Token-overlap with chunks: {overlap:.2f}\n"
+        f"- Answer tokens NOT found in any chunk: {unsupported_list}\n"
+        f"- Chunks retrieved: {len(chunks)}.{sim_hint}\n\n"
+        "Decide PASS or FAIL based on whether the unsupported tokens look "
+        "like material factual claims (numbers, names, dates, policies) "
+        "or just connective language."
     )
 
     try:
@@ -289,7 +404,11 @@ async def critique_node(state: SelfHealingState) -> dict:
     return {
         "verdict": verdict,
         "critic_reason": reason,
-        "history_trace": [{"step": "critique", "attempt": state.get("attempt"), "verdict": verdict, "reason": reason}],
+        "history_trace": [{
+            "step": "critique", "attempt": state.get("attempt"),
+            "verdict": verdict, "reason": reason,
+            "overlap": overlap, "skipped_llm": False,
+        }],
     }
 
 

@@ -65,29 +65,45 @@ def _make_pool(fetchrow_side_effect=None, fetchrow_return=None):
 
 
 # ── check_query_limit ─────────────────────────────────────────────────────────
+# Query-pack model: a user is blocked when subscriptions.remaining_queries
+# hits 0. There is no per-month rollup any more — every successful chat turn
+# atomically debits one unit from a lifetime balance.
+
+# Shape of the row that ``check_query_limit`` reads from ``subscriptions``.
+def _sub_row(remaining: int, purchased: int = 0) -> dict:
+    return {"remaining_queries": remaining, "total_queries_purchased": purchased}
+
+
+# ``_has_unlimited_access`` runs before the balance check; it reads
+# ``users.is_admin``. Return False so the gate isn't bypassed.
+_NON_ADMIN_USER_ROW = {"is_admin": False}
+
 
 @pytest.mark.asyncio
 async def test_query_limit_raises_402_when_at_limit():
-    """check_query_limit raises HTTP 402 when monthly usage equals the plan limit."""
-    usage_row = {"query_count": 10}   # at the free-plan limit of 10
-
-    pool, _ = _make_pool(fetchrow_side_effect=[usage_row])
+    """check_query_limit raises HTTP 402 when remaining_queries hits zero."""
+    pool, _ = _make_pool(fetchrow_side_effect=[
+        _NON_ADMIN_USER_ROW,        # _has_unlimited_access lookup
+        _sub_row(remaining=0, purchased=15),
+    ])
 
     with patch("server.usage.get_plan_for_user", AsyncMock(return_value=_FREE_PLAN)):
         with pytest.raises(HTTPException) as exc_info:
             await check_query_limit(pool, TEST_USER_ID)
 
     assert exc_info.value.status_code == 402
-    # Response body should point to /pricing
-    assert exc_info.value.detail["upgrade_url"] == "/pricing"
+    assert exc_info.value.detail["upgrade_url"] == "/app/pricing"
 
 
 @pytest.mark.asyncio
 async def test_query_limit_raises_402_when_over_limit():
-    """check_query_limit raises HTTP 402 when usage exceeds the plan limit."""
-    usage_row = {"query_count": 15}   # over the free-plan limit of 10
-
-    pool, _ = _make_pool(fetchrow_side_effect=[usage_row])
+    """check_query_limit still raises if the balance somehow went negative."""
+    # Defence-in-depth: the guarded UPDATE in increment_query_usage prevents
+    # this, but the read path should treat <0 the same as 0.
+    pool, _ = _make_pool(fetchrow_side_effect=[
+        _NON_ADMIN_USER_ROW,
+        _sub_row(remaining=-3, purchased=15),
+    ])
 
     with patch("server.usage.get_plan_for_user", AsyncMock(return_value=_FREE_PLAN)):
         with pytest.raises(HTTPException) as exc_info:
@@ -98,24 +114,31 @@ async def test_query_limit_raises_402_when_over_limit():
 
 @pytest.mark.asyncio
 async def test_query_limit_allows_when_under_limit():
-    """check_query_limit does not raise when usage is below the plan limit."""
-    usage_row = {"query_count": 50}   # well under the 1000-query starter limit
-
-    pool, _ = _make_pool(fetchrow_side_effect=[usage_row])
+    """check_query_limit does not raise when remaining_queries > 0."""
+    pool, _ = _make_pool(fetchrow_side_effect=[
+        _NON_ADMIN_USER_ROW,
+        _sub_row(remaining=950, purchased=1000),
+    ])
 
     with patch("server.usage.get_plan_for_user", AsyncMock(return_value=_STARTER_PLAN)):
-        # Should complete without raising
         await check_query_limit(pool, TEST_USER_ID)
 
 
 @pytest.mark.asyncio
 async def test_query_limit_allows_when_no_usage_row():
-    """check_query_limit treats a missing usage row as zero usage."""
-    pool, _ = _make_pool(fetchrow_side_effect=[None])  # no usage row yet
+    """First-time users get the 15-query free bonus auto-seeded; no 402."""
+    pool, conn = _make_pool(fetchrow_side_effect=[
+        _NON_ADMIN_USER_ROW,
+        None,   # subscriptions.fetchrow returns nothing — auto-seed path
+    ])
 
     with patch("server.usage.get_plan_for_user", AsyncMock(return_value=_FREE_PLAN)):
-        # 0 < 10 → should not raise
         await check_query_limit(pool, TEST_USER_ID)
+
+    # And the auto-seed INSERT should have fired.
+    insert_call = conn.execute.call_args
+    assert insert_call is not None
+    assert "INSERT INTO subscriptions" in insert_call[0][0]
 
 
 # ── check_document_limit ──────────────────────────────────────────────────────
@@ -149,17 +172,31 @@ async def test_document_limit_allows_when_under_limit():
 
 @pytest.mark.asyncio
 async def test_increment_query_usage_executes_upsert():
-    """increment_query_usage calls conn.execute with the upsert SQL once."""
-    pool, conn = _make_pool()
+    """increment_query_usage runs the guarded debit and mirrors to usage_tracking.
+
+    After the Phase Query-Packs migration the function does TWO writes per
+    call: a guarded UPDATE on subscriptions.remaining_queries (via fetchval)
+    and an analytics mirror INSERT into usage_tracking.
+    """
+    # _has_unlimited_access reads users.is_admin first.
+    pool, conn = _make_pool(fetchrow_return=_NON_ADMIN_USER_ROW)
+    conn.fetchval = AsyncMock(return_value=9)  # remaining after debit
 
     await increment_query_usage(pool, TEST_USER_ID)
 
+    # The guarded UPDATE on subscriptions (fetchval).
+    conn.fetchval.assert_called_once()
+    update_sql = conn.fetchval.call_args[0][0]
+    assert "UPDATE subscriptions" in update_sql
+    assert "remaining_queries = remaining_queries - 1" in update_sql
+    assert "remaining_queries > 0" in update_sql  # the guard
+    assert conn.fetchval.call_args[0][1] == TEST_USER_ID
+
+    # The analytics mirror INSERT into usage_tracking.
     conn.execute.assert_called_once()
-    sql, *args = conn.execute.call_args[0]
-    assert "usage_tracking" in sql
-    assert "query_count" in sql
-    # First positional arg after the SQL should be the user_id
-    assert args[0] == TEST_USER_ID
+    mirror_sql = conn.execute.call_args[0][0]
+    assert "usage_tracking" in mirror_sql
+    assert "query_count" in mirror_sql
 
 
 @pytest.mark.asyncio

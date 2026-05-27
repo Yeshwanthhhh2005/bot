@@ -18,7 +18,7 @@ from server.cache import query_cache, widget_config_cache
 from server.css_sanitizer import sanitize_css as _sanitize_custom_css
 from server.database import get_pool
 from server.permissions import check_project_permission
-from server.usage import check_agentic_allowed, check_project_limit, get_plan_for_user
+from server.usage import check_agentic_allowed, check_feature_access, check_project_limit, get_plan_for_user
 
 # Bug 3 fix: tight color validator. Empty string = "use the theme's default";
 # otherwise must be a 3/4/6/8-digit hex (#abc, #abcd, #aabbcc, #aabbccdd).
@@ -73,6 +73,10 @@ class WidgetConfigOut(BaseModel):
     bot_msg_color: str = ""
     bg_color: str = ""
     text_color: str = ""
+    # New: typing-area panel background (overrides theme's inputBg)
+    input_bg_color: str = ""
+    # New: secondary UI color — timestamps, copy button, footer, feedback icons
+    ui_accent_color: str = ""
     custom_css: Optional[str] = None
 
 
@@ -93,9 +97,16 @@ class WidgetConfigIn(BaseModel):
     bot_msg_color: str = Field(default="", max_length=32)
     bg_color: str = Field(default="", max_length=32)
     text_color: str = Field(default="", max_length=32)
+    # Typing panel background (input row at the bottom of the chatbot)
+    input_bg_color: str = Field(default="", max_length=32)
+    # Secondary UI elements color (timestamps, copy button, footer text, feedback icons)
+    ui_accent_color: str = Field(default="", max_length=32)
     custom_css: Optional[str] = Field(default=None, max_length=50000)
 
-    @field_validator("theme_color", "user_msg_color", "bot_msg_color", "bg_color", "text_color")
+    @field_validator(
+        "theme_color", "user_msg_color", "bot_msg_color", "bg_color", "text_color",
+        "input_bg_color", "ui_accent_color",
+    )
     @classmethod
     def _valid_hex(cls, v: str) -> str:
         if not _HEX_COLOR_RE.match(v or ""):
@@ -188,6 +199,8 @@ def _widget_from_row(row) -> WidgetConfigOut:
         bot_msg_color=_safe_color(cfg.get("bot_msg_color"), ""),
         bg_color=_safe_color(cfg.get("bg_color"), ""),
         text_color=_safe_color(cfg.get("text_color"), ""),
+        input_bg_color=_safe_color(cfg.get("input_bg_color"), ""),
+        ui_accent_color=_safe_color(cfg.get("ui_accent_color"), ""),
         custom_css=cfg.get("custom_css"),
     )
 
@@ -514,6 +527,8 @@ async def put_widget_config(
         "bot_msg_color": body.bot_msg_color,
         "bg_color": body.bg_color,
         "text_color": body.text_color,
+        "input_bg_color": body.input_bg_color,
+        "ui_accent_color": body.ui_accent_color,
         # Sanitize CSS even when present, then drop if plan doesn't allow.
         "custom_css": _sanitize_custom_css(body.custom_css) if allow_css else "",
     }
@@ -556,6 +571,28 @@ async def put_widget_config(
             "has_custom_css": bool(cfg["custom_css"]),
         },
     ))
+
+    # Dashboard notification — customization changes saved.
+    try:
+        from server.notifications import create_notification
+        await create_notification(
+            pool,
+            user_id=current_user.user_id,
+            project_id=project_id,
+            category="customization",
+            severity="success",
+            title="Customization saved",
+            description=(
+                f"Theme set to '{body.chat_theme}'. Bot name, colors and "
+                f"layout have been updated for your widget."
+            ),
+            link="/app/customization",
+            metadata={"chat_theme": body.chat_theme, "icon_style": body.icon_style},
+            dedupe_key=f"customization:saved:{project_id}",
+        )
+    except Exception:
+        import logging as _l
+        _l.getLogger(__name__).exception("widget_config notification failed")
     return _widget_from_row(row)
 
 
@@ -622,6 +659,24 @@ async def patch_widget_basics(
         raise HTTPException(404, detail="Project not found")
 
     await widget_config_cache.adelete(str(project_id))
+
+    # Dashboard notification — widget settings saved.
+    try:
+        from server.notifications import create_notification
+        await create_notification(
+            pool,
+            user_id=current_user.user_id,
+            project_id=project_id,
+            category="widget",
+            severity="success",
+            title="Widget settings saved",
+            description="Your embed widget configuration has been updated.",
+            link="/app/widget",
+            dedupe_key=f"widget:saved:{project_id}",
+        )
+    except Exception:
+        import logging as _l
+        _l.getLogger(__name__).exception("widget-basics notification failed")
     return _widget_from_row(row)
 
 
@@ -984,3 +1039,138 @@ async def put_allowed_origins(
     ))
     await widget_config_cache.adelete(str(project_id))
     return AllowedOriginsOut(allowed_origins=list(row["allowed_origins"] or []))
+
+
+# ── Handoff settings ─────────────────────────────────────────────────────────
+# Per-project toggle + natural-language trigger use-cases. When the toggle is
+# off, the chatbot will never initiate a handoff. When on, the trigger list is
+# injected into the system prompt and the LLM signals a match via a `[[HANDOFF]]`
+# sentinel that widget_public.py intercepts and converts into a `handoff` SSE
+# event. The fallback_message is what the bot says when a trigger fires
+# (current platform is async-only — there is no live agent presence concept).
+
+
+class HandoffSettingsIn(BaseModel):
+    enabled: bool = False
+    # No pydantic-level max_length on triggers — the validator below trims
+    # silently to 20 so an honest mis-count from a non-dashboard caller (a
+    # curl script or third-party SDK) doesn't become a 422.
+    triggers: list[str] = Field(default_factory=list)
+    fallback_message: Optional[str] = Field(default=None, max_length=500)
+
+    @field_validator("triggers")
+    @classmethod
+    def _clean_triggers(cls, v: list[str]) -> list[str]:
+        seen: set[str] = set()
+        out: list[str] = []
+        for raw in v:
+            s = (raw or "").strip()
+            if not s:
+                continue
+            if len(s) > 200:
+                s = s[:200]
+            key = s.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(s)
+            if len(out) >= 20:
+                break
+        return out
+
+    @field_validator("fallback_message")
+    @classmethod
+    def _clean_fallback(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        s = v.strip()
+        return s or None
+
+
+class HandoffSettingsOut(BaseModel):
+    enabled: bool
+    triggers: list[str]
+    fallback_message: Optional[str]
+
+
+@router.get("/{project_id}/handoff-settings", response_model=HandoffSettingsOut)
+async def get_handoff_settings(
+    project_id: UUID,
+    current_user: TokenData = Depends(get_current_user),
+) -> HandoffSettingsOut:
+    try:
+        pool = await get_pool()
+    except RuntimeError:
+        raise HTTPException(503, detail="Database not available")
+    await check_project_permission(pool, current_user.user_id, project_id, "manage_config")
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT handoff_enabled, handoff_triggers, handoff_fallback_message"
+            " FROM projects WHERE id = $1",
+            project_id,
+        )
+    if not row:
+        raise HTTPException(404, detail="Project not found")
+    raw_triggers = row["handoff_triggers"]
+    if isinstance(raw_triggers, str):
+        try:
+            raw_triggers = json.loads(raw_triggers)
+        except json.JSONDecodeError:
+            raw_triggers = []
+    triggers = [str(t) for t in (raw_triggers or []) if isinstance(t, (str, int, float))]
+    return HandoffSettingsOut(
+        enabled=bool(row["handoff_enabled"]),
+        triggers=triggers,
+        fallback_message=row["handoff_fallback_message"],
+    )
+
+
+@router.put("/{project_id}/handoff-settings", response_model=HandoffSettingsOut)
+async def put_handoff_settings(
+    project_id: UUID,
+    body: HandoffSettingsIn,
+    current_user: TokenData = Depends(get_current_user),
+) -> HandoffSettingsOut:
+    try:
+        pool = await get_pool()
+    except RuntimeError:
+        raise HTTPException(503, detail="Database not available")
+    await check_project_permission(pool, current_user.user_id, project_id, "manage_config")
+    # Enabling handoff requires a plan that allows it; disabling is always fine
+    # so a user who downgrades isn't locked out of clearing the flag.
+    if body.enabled:
+        await check_feature_access(pool, current_user.user_id, "handoff")
+
+    async with pool.acquire() as conn:
+        await conn.execute(
+            """UPDATE projects
+               SET handoff_enabled = $1,
+                   handoff_triggers = $2::jsonb,
+                   handoff_fallback_message = $3,
+                   updated_at = now()
+               WHERE id = $4""",
+            body.enabled,
+            json.dumps(body.triggers),
+            body.fallback_message,
+            project_id,
+        )
+        row = await conn.fetchrow(
+            "SELECT handoff_enabled, handoff_triggers, handoff_fallback_message"
+            " FROM projects WHERE id = $1",
+            project_id,
+        )
+    if not row:
+        raise HTTPException(404, detail="Project not found")
+    await widget_config_cache.adelete(str(project_id))
+    raw_triggers = row["handoff_triggers"]
+    if isinstance(raw_triggers, str):
+        try:
+            raw_triggers = json.loads(raw_triggers)
+        except json.JSONDecodeError:
+            raw_triggers = []
+    triggers = [str(t) for t in (raw_triggers or []) if isinstance(t, (str, int, float))]
+    return HandoffSettingsOut(
+        enabled=bool(row["handoff_enabled"]),
+        triggers=triggers,
+        fallback_message=row["handoff_fallback_message"],
+    )

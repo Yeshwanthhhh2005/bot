@@ -6,6 +6,7 @@ import {
   MessageSquare, Key, PhoneForwarded, ChevronDown, Plus, Check,
   HelpCircle, BarChart2, User, Users, Webhook, LayoutTemplate, Plug,
   Lightbulb, TrendingUp, BotIcon, UserCheck, MessageCircleQuestion,
+  MessageCircleHeart,
 } from "lucide-react";
 import { useState, useEffect, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -18,46 +19,59 @@ import {
 } from "@/components/ui/dialog";
 import { useAuth } from "@/hooks/useAuth";
 import { usePlan } from "@/hooks/usePlan";
+import { LowQueryBanner } from "@/components/QueryCounter";
+import { PlanUsageCard } from "@/components/PlanUsageCard";
+import { AutoQueriesExhausted } from "@/components/QueriesExhaustedModal";
 import OnboardingWizard from "@/components/OnboardingWizard";
+import { NotificationBell } from "@/components/NotificationBell";
+import { isComingSoon, isComingSoonByHref } from "@/config/featureFlags";
 
-// Items always visible regardless of bot_type
+// Items always visible regardless of bot_type.
+// Order: the first 7 entries (Widget → Knowledge Gaps) are the curated
+// "core" workflow; everything below stays in its prior relative position.
+// Train (File Upload) and Knowledge Gaps were previously in RAG_NAV_ITEMS
+// (rag_faq-only); they're now inlined here because agentic mode is gated
+// behind FEATURE_FLAGS.agenticBot anyway — no functional change.
 const BASE_NAV_ITEMS = [
   { name: "Embedded Widget",   href: "/app/widget",           icon: Code },
   { name: "Customization",     href: "/app/customization",    icon: Palette },
+  { name: "Train (File Upload)", href: "/app/upload",         icon: UploadCloud },
   { name: "Behavior",          href: "/app/behavior",         icon: Brain },
   { name: "Quick Questions",   href: "/app/quick-questions",  icon: MessageCircleQuestion },
+  { name: "Query Analytics",   href: "/app/analytics",        icon: BarChart },
+  { name: "Knowledge Gaps",    href: "/app/suggestions",      icon: Lightbulb },
   { name: "Agentic Bot",       href: "/app/agent",            icon: BotIcon },
   { name: "Templates",         href: "/app/templates",        icon: LayoutTemplate },
-  { name: "Integrations",    href: "/app/integrations",  icon: Plug },
-  { name: "Query Analytics", href: "/app/analytics",     icon: BarChart },
-  { name: "Business Metrics",href: "/app/business",      icon: TrendingUp },
-  { name: "Performance",     href: "/app/performance",   icon: Zap },
-  { name: "Usage",           href: "/app/usage",         icon: BarChart2 },
-  { name: "Conversations",   href: "/app/conversations", icon: MessageSquare },
-  { name: "Leads",           href: "/app/leads",         icon: Users },
-  { name: "Contacts",        href: "/app/contacts",      icon: User },
-  { name: "Customers",       href: "/app/customers",     icon: UserCheck },
-  { name: "Handoffs",        href: "/app/handoffs",      icon: PhoneForwarded },
-  { name: "Webhooks",        href: "/app/webhooks",      icon: Webhook },
-  { name: "Actions",         href: "/app/actions",       icon: Zap },
-  { name: "API Keys",        href: "/app/api-keys",      icon: Key },
-  { name: "Team",            href: "/app/team",          icon: Users },
-  { name: "Pricing",         href: "/app/pricing",       icon: CreditCard },
-  { name: "Settings",        href: "/app/settings",      icon: SettingsIcon },
+  { name: "Integrations",      href: "/app/integrations",     icon: Plug },
+  { name: "Business Metrics",  href: "/app/business",         icon: TrendingUp },
+  { name: "Performance",       href: "/app/performance",      icon: Zap },
+  { name: "Usage",             href: "/app/usage",            icon: BarChart2 },
+  { name: "Conversations",     href: "/app/conversations",    icon: MessageSquare },
+  { name: "Leads",             href: "/app/leads",            icon: Users },
+  { name: "Contacts",          href: "/app/contacts",         icon: User },
+  { name: "Customers",         href: "/app/customers",        icon: UserCheck },
+  { name: "Handoffs",          href: "/app/handoffs",         icon: PhoneForwarded },
+  { name: "Webhooks",          href: "/app/webhooks",         icon: Webhook },
+  { name: "Actions",           href: "/app/actions",          icon: Zap },
+  { name: "API Keys",          href: "/app/api-keys",         icon: Key },
+  { name: "Team",              href: "/app/team",             icon: Users },
+  { name: "Pricing",           href: "/app/pricing",          icon: CreditCard },
+  { name: "Settings",          href: "/app/settings",         icon: SettingsIcon },
 ];
 
-// Only for rag_faq projects
-const RAG_NAV_ITEMS = [
-  { name: "Train (File Upload)", href: "/app/upload",    icon: UploadCloud },
-  { name: "Knowledge Gaps",      href: "/app/suggestions", icon: Lightbulb },
-];
+// RAG_NAV_ITEMS is intentionally empty — Train and Knowledge Gaps now live
+// in BASE_NAV_ITEMS above. Kept around so the existing render code (which
+// concatenates type-specific items) stays untouched.
+const RAG_NAV_ITEMS: typeof BASE_NAV_ITEMS = [];
 
 // Only for agentic projects
 const AGENTIC_NAV_ITEMS: typeof RAG_NAV_ITEMS = [];
 
-const BOTTOM_NAV_ITEMS = [
-  { name: "Help & Docs",     href: "/app/help",          icon: HelpCircle },
-];
+// Both "Share Feedback" and "Help & Docs" now live in the top header
+// (next to the notification bell), so the sidebar bottom section is empty.
+// Leaving the empty array so the existing .map() in the sidebar JSX is a
+// no-op; the QueryCounter / PlanUsageCard above it still renders.
+const BOTTOM_NAV_ITEMS: { name: string; href: string; icon: typeof HelpCircle }[] = [];
 
 interface Project { id: string; name: string; bot_type: string; }
 
@@ -69,7 +83,13 @@ function ProjectSwitcher({ token }: { token: string | null }) {
   const [createOpen, setCreateOpen] = useState(false);
   const [newName, setNewName] = useState("");
   const [botType, setBotType] = useState<"rag_faq" | "agentic">("rag_faq");
-  const canUseAgentic = features?.agentic === true;
+  // canUseAgentic is the *plan-level* check (Pro+ unlocks agentic).
+  // agenticGated is the *temporary feature flag* — when true the picker
+  // tile is shown but click-disabled regardless of plan, with a yellow
+  // "Coming Soon" tag instead of the "Upgrade" tag. Flip
+  // FEATURE_FLAGS.agenticBot in config/featureFlags.ts to release.
+  const agenticGated = isComingSoon("agenticBot");
+  const canUseAgentic = features?.agentic === true && !agenticGated;
 
   const { data: projects = [] } = useQuery<Project[]>({
     queryKey: ["/api/projects"],
@@ -229,11 +249,15 @@ function ProjectSwitcher({ token }: { token: string | null }) {
             >
               <div className="flex items-center gap-1.5">
                 <span className="text-xs font-semibold">Agentic Bot</span>
-                {!canUseAgentic && (
+                {agenticGated ? (
+                  <span className="text-[9px] font-bold uppercase tracking-wide bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-400 rounded px-1 py-0.5">
+                    Coming Soon
+                  </span>
+                ) : !canUseAgentic ? (
                   <span className="text-[9px] font-bold uppercase tracking-wide bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-400 rounded px-1 py-0.5">
                     Upgrade
                   </span>
-                )}
+                ) : null}
               </div>
               <span className="text-[11px] text-muted-foreground leading-tight">
                 Takes actions on your APIs — book refunds, look up orders, automate workflows. Pro plan required.
@@ -293,6 +317,7 @@ function NavContent({
           const isActive =
             location === item.href ||
             (item.href === "/app/widget" && (location === "/app" || location === "/app/"));
+          const comingSoon = isComingSoonByHref(item.href);
           return (
             <Link key={item.name} href={item.href}>
               <div
@@ -305,15 +330,29 @@ function NavContent({
               >
                 <item.icon className={`w-5 h-5 ${isActive ? "text-primary" : "opacity-70"}`} />
                 <span className="text-sm">{item.name}</span>
+                {comingSoon && (
+                  <span
+                    className="ml-auto text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded-md border border-amber-300/60 bg-amber-100 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/40"
+                    aria-label="Coming soon"
+                  >
+                    Coming Soon
+                  </span>
+                )}
               </div>
             </Link>
           );
         })}
       </nav>
 
-      <div className="p-4 mt-auto border-t border-border space-y-1">
+      <div className="p-4 mt-auto border-t border-border space-y-2">
+        {/* Live plan + usage summary card; replaces the prior plain
+            "Queries Remaining" pill that sat above the Help & Docs link.
+            Pulls fresh from /api/billing/usage; see
+            [PlanUsageCard.tsx](../PlanUsageCard.tsx). */}
+        <PlanUsageCard />
         {bottomNavItems.map((item) => {
           const isActive = location === item.href;
+          const comingSoon = isComingSoonByHref(item.href);
           return (
             <Link key={item.name} href={item.href}>
               <div
@@ -326,6 +365,14 @@ function NavContent({
               >
                 <item.icon className={`w-5 h-5 ${isActive ? "text-primary" : "opacity-70"}`} />
                 <span className="text-sm">{item.name}</span>
+                {comingSoon && (
+                  <span
+                    className="ml-auto text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded-md border border-amber-300/60 bg-amber-100 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/40"
+                    aria-label="Coming soon"
+                  >
+                    Coming Soon
+                  </span>
+                )}
               </div>
             </Link>
           );
@@ -409,10 +456,36 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         />
       </aside>
 
-      {/* Desktop Top Bar */}
-      <div className="hidden lg:flex fixed top-0 left-64 right-0 h-14 border-b border-border bg-background/80 backdrop-blur-md z-10 items-center justify-end px-6 gap-3">
-        <AgenticToggle token={token} projectId={projectId} />
-        <ThemeToggle />
+      {/* Desktop Top Bar — split layout: bot-type toggle on the LEFT,
+          notifications/feedback/theme/profile on the RIGHT. */}
+      <div className="hidden lg:flex fixed top-0 left-64 right-0 h-14 border-b border-border bg-background/80 backdrop-blur-md z-10 items-center justify-between px-6 gap-3">
+        {/* Left cluster */}
+        <div className="flex items-center gap-3">
+          <AgenticToggle token={token} projectId={projectId} />
+        </div>
+
+        {/* Right cluster */}
+        <div className="flex items-center gap-3">
+          <Link href="/app/feedback">
+            <button
+              className="flex items-center gap-1.5 h-9 px-3 rounded-full border border-border bg-muted/50 text-muted-foreground hover:text-foreground hover:bg-muted text-xs font-medium transition-all"
+              title="Share feedback or a review"
+            >
+              <MessageCircleHeart className="w-3.5 h-3.5" />
+              <span>Share Feedback</span>
+            </button>
+          </Link>
+          <Link href="/app/help">
+            <button
+              className="flex items-center gap-1.5 h-9 px-3 rounded-full border border-border bg-muted/50 text-muted-foreground hover:text-foreground hover:bg-muted text-xs font-medium transition-all"
+              title="Help & Documentation"
+            >
+              <HelpCircle className="w-3.5 h-3.5" />
+              <span>Help & Docs</span>
+            </button>
+          </Link>
+          <NotificationBell />
+          <ThemeToggle />
         {user && (
           <div className="relative" ref={profileRef}>
             <button
@@ -478,6 +551,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             )}
           </div>
         )}
+        </div>{/* /right cluster */}
       </div>
 
       {/* Mobile Header */}
@@ -489,7 +563,25 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           <span className="font-semibold tracking-tight text-lg">botGPT</span>
         </div>
         <div className="flex items-center gap-2">
-          <AgenticToggle token={token} projectId={projectId} />
+          <Link href="/app/feedback">
+            <button
+              className="w-9 h-9 flex items-center justify-center rounded-lg hover:bg-muted transition-colors"
+              aria-label="Share feedback"
+              title="Share feedback"
+            >
+              <MessageCircleHeart className="w-5 h-5 text-muted-foreground" />
+            </button>
+          </Link>
+          <Link href="/app/help">
+            <button
+              className="w-9 h-9 flex items-center justify-center rounded-lg hover:bg-muted transition-colors"
+              aria-label="Help & Docs"
+              title="Help & Docs"
+            >
+              <HelpCircle className="w-5 h-5 text-muted-foreground" />
+            </button>
+          </Link>
+          <NotificationBell />
           <ThemeToggle />
           <Sheet open={isMobileOpen} onOpenChange={setIsMobileOpen}>
             <SheetTrigger asChild>
@@ -512,12 +604,16 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
       {/* Main Content Area */}
       <main className="flex-1 lg:pl-64 pt-14">
+        <LowQueryBanner />
         <div className="max-w-6xl mx-auto p-6 lg:p-10 min-h-[calc(100vh-3.5rem)]">
           <ErrorBoundary>
             {children}
           </ErrorBoundary>
         </div>
       </main>
+
+      {/* Auto modal — opens when balance hits 0 */}
+      <AutoQueriesExhausted />
     </div>
   );
 }

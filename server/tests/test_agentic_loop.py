@@ -547,15 +547,46 @@ async def test_stream_endpoint_agentic_event_order():
             q = query.lower()
             if "projects" in q:
                 r = MagicMock()
+                # Post-hardening the widget streaming route reads several more
+                # columns off the projects row: allowed_origins (origin
+                # allowlist), identity_secret (signed-JWT verification),
+                # agentic_model, strict_rules, per_customer_hourly_limit,
+                # pii_mode, moderation_level. Missing any of these raises
+                # KeyError before the agentic loop can run.
                 _proj_data = {
                     "user_id": USER_ID,
                     "environment": "production",
                     "widget_config": json.dumps({"bot_name": "AgentBot"}),
                     "chatbot_config": json.dumps({}),
                     "bot_type": "agentic",
+                    "allowed_origins": [],
+                    "identity_secret": "",
+                    "agentic_model": "gpt-4o-mini",
+                    "strict_rules": True,
+                    "per_customer_hourly_limit": 30,
+                    "pii_mode": "off",
+                    "moderation_level": "off",
                 }
                 r.__getitem__ = lambda self, k: _proj_data[k]
                 r.get = lambda k, d=None: _proj_data.get(k, d)
+                return r
+            if "from subscriptions" in q:
+                # is_quota_exhausted / check_query_limit read this row.
+                r = MagicMock()
+                _sub_data = {
+                    "remaining_queries": 1_000_000,
+                    "total_queries_purchased": 1_000_000,
+                    "total_queries_used": 0,
+                }
+                r.__getitem__ = lambda self, k: _sub_data[k]
+                r.get = lambda k, d=None: _sub_data.get(k, d)
+                return r
+            if "from users" in q:
+                # _has_unlimited_access reads is_admin.
+                r = MagicMock()
+                _u = {"id": USER_ID, "is_admin": False}
+                r.__getitem__ = lambda self, k: _u[k]
+                r.get = lambda k, d=None: _u.get(k, d)
                 return r
             if "chat_sessions" in q:
                 r = MagicMock()

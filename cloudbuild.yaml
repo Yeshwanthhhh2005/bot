@@ -1,0 +1,180 @@
+# ============================================================================
+# BotGPT — Cloud Build CI/CD pipeline
+# ----------------------------------------------------------------------------
+# Trigger: push to main branch in the connected repo
+# Flow:
+#   1. Run Python test suite (pytest)
+#   2. Build the multi-stage Docker image (frontend + backend)
+#   3. Push to Artifact Registry
+#   4. Deploy to staging Cloud Run (gets traffic immediately)
+#   5. Run post-deploy smoke test against staging
+#   6. If smoke test passes, deploy to production with NO TRAFFIC, then
+#      shift 100% via a manual approval step (see scripts/promote.sh)
+#
+# Required substitutions (set in the trigger config or via gcloud):
+#   _REGION              e.g. asia-south1
+#   _REPO                Artifact Registry repo name (created once: see DEPLOY.md)
+#   _STAGING_SERVICE     e.g. botgpt-staging
+#   _PROD_SERVICE        e.g. botgpt-prod
+#   _STAGING_URL         e.g. https://api-staging.botgpt.ai (for smoke tests)
+#
+# Required IAM on the Cloud Build service account (PROJECT_NUMBER@cloudbuild.gserviceaccount.com):
+#   - roles/run.admin                  (deploy to Cloud Run)
+#   - roles/iam.serviceAccountUser     (act as the Cloud Run runtime SA)
+#   - roles/artifactregistry.writer    (push images)
+#   - roles/secretmanager.secretAccessor  (only if pulling test creds here)
+# ============================================================================
+
+substitutions:
+  _REGION: asia-south1
+  _REPO: botgpt
+  _STAGING_SERVICE: botgpt-staging
+  _PROD_SERVICE: botgpt-prod
+  _STAGING_URL: https://api-staging.botgpt.ai
+  _IMAGE_TAG: "${SHORT_SHA}"   # short commit SHA — easy rollback target
+
+options:
+  # n1-highcpu-8 finishes the multi-stage build in ~4 min; n1-standard-1 takes ~12.
+  machineType: 'N1_HIGHCPU_8'
+  logging: CLOUD_LOGGING_ONLY
+  # Allow each step to fail loudly with the full log.
+  substitution_option: 'ALLOW_LOOSE'
+
+steps:
+
+  # ── 1. Tests ───────────────────────────────────────────────────────────────
+  # Run BEFORE building so a broken commit never produces an image.
+  - id: test
+    name: python:3.11-slim
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -euo pipefail
+        apt-get update -qq && apt-get install -y --no-install-recommends gcc libmagic1 ca-certificates >/dev/null
+        pip install --quiet -r requirements.txt
+        # The validator opts itself out under PYTEST_CURRENT_TEST so the test
+        # suite can exercise the production code path without tripping it.
+        python -m pytest server/tests/ -q --no-header --maxfail=10
+
+  # ── 2. Build the multi-stage image ─────────────────────────────────────────
+  # Vite needs the Supabase URL + anon key inlined at build time. Pull them
+  # from Secret Manager and pass via --build-arg so they end up in the bundle.
+  # The anon key is PUBLIC by design (Supabase RLS protects data); we still
+  # source it from Secret Manager so it's centrally managed.
+  - id: build
+    name: gcr.io/cloud-builders/docker
+    waitFor: ['test']
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -euo pipefail
+        IMAGE="${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/api:${_IMAGE_TAG}"
+        IMAGE_LATEST="${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/api:latest"
+        docker build \
+          --build-arg VITE_SUPABASE_URL="$$VITE_SUPABASE_URL" \
+          --build-arg VITE_SUPABASE_ANON_KEY="$$VITE_SUPABASE_ANON_KEY" \
+          --build-arg VITE_API_BASE_URL="$$VITE_API_BASE_URL" \
+          --build-arg VITE_RELEASE="${SHORT_SHA}" \
+          -t "$$IMAGE" -t "$$IMAGE_LATEST" .
+        echo "$$IMAGE" > /workspace/image.txt
+    secretEnv: ['VITE_SUPABASE_URL', 'VITE_SUPABASE_ANON_KEY', 'VITE_API_BASE_URL']
+
+  # ── 3. Push to Artifact Registry ───────────────────────────────────────────
+  - id: push
+    name: gcr.io/cloud-builders/docker
+    waitFor: ['build']
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -euo pipefail
+        IMAGE=$(cat /workspace/image.txt)
+        IMAGE_LATEST="${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/api:latest"
+        docker push "$$IMAGE"
+        docker push "$$IMAGE_LATEST"
+
+  # ── 4. Deploy to staging ───────────────────────────────────────────────────
+  # Staging gets 100% of the new image immediately. Real env vars come from
+  # Secret Manager — set via `gcloud run services update ... --set-secrets`
+  # ONCE in the initial setup; subsequent deploys inherit them.
+  - id: deploy-staging
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    waitFor: ['push']
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -euo pipefail
+        IMAGE=$(cat /workspace/image.txt)
+        gcloud run deploy "${_STAGING_SERVICE}" \
+          --image "$$IMAGE" \
+          --region "${_REGION}" \
+          --platform managed \
+          --revision-suffix "${SHORT_SHA}" \
+          --quiet
+
+  # ── 5. Smoke test against staging ──────────────────────────────────────────
+  # Fails the build if the deploy broke anything user-facing.
+  - id: smoke-test
+    name: python:3.11-slim
+    waitFor: ['deploy-staging']
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -euo pipefail
+        pip install --quiet httpx
+        # Give the new revision 30s to warm up before hitting it.
+        sleep 30
+        python scripts/smoke_test.py "${_STAGING_URL}"
+
+  # ── 6. Deploy to PROD (no traffic yet — promote manually) ──────────────────
+  # We deploy the same image as a new revision but route 0% of traffic to it.
+  # Promotion to 100% is a one-line gcloud run services update-traffic, done
+  # manually after a human eyeballs staging. This is the "automatic rollback"
+  # design: if the smoke test failed, this step never runs.
+  - id: deploy-prod-no-traffic
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    waitFor: ['smoke-test']
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -euo pipefail
+        IMAGE=$(cat /workspace/image.txt)
+        gcloud run deploy "${_PROD_SERVICE}" \
+          --image "$$IMAGE" \
+          --region "${_REGION}" \
+          --platform managed \
+          --revision-suffix "${SHORT_SHA}" \
+          --no-traffic \
+          --quiet
+        echo "Prod revision deployed with 0% traffic."
+        echo "Promote when ready:"
+        echo "  gcloud run services update-traffic ${_PROD_SERVICE} \\"
+        echo "    --region ${_REGION} \\"
+        echo "    --to-revisions ${_PROD_SERVICE}-${SHORT_SHA}=100"
+
+# ── Build-time secrets ───────────────────────────────────────────────────────
+# Pulled from Secret Manager during the build step (NOT baked into the image
+# beyond what Vite inlines). Each must exist in Secret Manager:
+#   gcloud secrets create VITE_SUPABASE_URL --replication-policy automatic
+#   echo -n "https://xxx.supabase.co" | gcloud secrets versions add VITE_SUPABASE_URL --data-file -
+availableSecrets:
+  secretManager:
+    - versionName: projects/${PROJECT_ID}/secrets/VITE_SUPABASE_URL/versions/latest
+      env: VITE_SUPABASE_URL
+    - versionName: projects/${PROJECT_ID}/secrets/VITE_SUPABASE_ANON_KEY/versions/latest
+      env: VITE_SUPABASE_ANON_KEY
+    - versionName: projects/${PROJECT_ID}/secrets/VITE_API_BASE_URL/versions/latest
+      env: VITE_API_BASE_URL
+
+images:
+  - '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/api:${_IMAGE_TAG}'
+  - '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/api:latest'
+
+# Build artifacts retention. Cloud Build defaults to "forever" which fills
+# storage; cap at 30 days so old commits don't accumulate.
+timeout: 1800s

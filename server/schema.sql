@@ -88,17 +88,27 @@ COMMENT ON TABLE embeddings IS 'Legacy unused - vectors stored in chunks.embeddi
 
 -- Queries: log of user questions and answers for analytics
 CREATE TABLE IF NOT EXISTS queries (
-    id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    project_id       UUID REFERENCES projects(id) ON DELETE SET NULL,
-    question         TEXT NOT NULL,
-    answer           TEXT,
-    sources         JSONB,
-    response_time_ms INT,
-    created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+    id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    project_id        UUID REFERENCES projects(id) ON DELETE SET NULL,
+    question          TEXT NOT NULL,
+    answer            TEXT,
+    sources           JSONB,
+    response_time_ms  INT,
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    -- Migration 022: per-turn token + cost telemetry on the RAG path.
+    -- See server/migrations/versions/022_add_token_usage_to_queries.py
+    prompt_tokens     INT,
+    completion_tokens INT,
+    cached_tokens     INT,
+    model             TEXT,
+    tier              TEXT,
+    cost_usd          NUMERIC(12, 8)
 );
 
 CREATE INDEX IF NOT EXISTS idx_queries_project_id ON queries(project_id);
 CREATE INDEX IF NOT EXISTS idx_queries_created_at ON queries(created_at);
+CREATE INDEX IF NOT EXISTS idx_queries_project_tier_created
+    ON queries(project_id, tier, created_at DESC);
 
 -- Users: optional for future auth (Phase 1 placeholder)
 CREATE TABLE IF NOT EXISTS users (
@@ -223,21 +233,53 @@ EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 
 CREATE TABLE IF NOT EXISTS subscriptions (
-    id                     UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id                UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    plan_id                TEXT NOT NULL REFERENCES plans(id),
-    stripe_subscription_id TEXT,
-    stripe_customer_id     TEXT,
-    status                 TEXT NOT NULL DEFAULT 'active',
-    current_period_start   TIMESTAMPTZ,
-    current_period_end     TIMESTAMPTZ,
-    created_at             TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at             TIMESTAMPTZ NOT NULL DEFAULT now()
+    id                       UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id                  UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    plan_id                  TEXT NOT NULL REFERENCES plans(id),
+    stripe_subscription_id   TEXT,  -- legacy / unused on query-pack model
+    stripe_customer_id       TEXT,
+    status                   TEXT NOT NULL DEFAULT 'active',
+    current_period_start     TIMESTAMPTZ,
+    current_period_end       TIMESTAMPTZ,
+    remaining_queries        INT NOT NULL DEFAULT 15,
+    total_queries_purchased  INT NOT NULL DEFAULT 0,
+    total_queries_used       INT NOT NULL DEFAULT 0,
+    last_paid_plan_id        TEXT,
+    created_at               TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at               TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_subscriptions_user_id ON subscriptions(user_id);
 CREATE INDEX IF NOT EXISTS idx_subscriptions_stripe_subscription_id ON subscriptions(stripe_subscription_id);
 
+-- Phase Query-Packs: every paid purchase writes one row.  payment_id is the
+-- gateway-side identifier (Stripe PI / PhonePe transactionId) and is what we
+-- use for idempotency — a webhook firing twice with the same (gateway,
+-- payment_id) is a no-op.
+CREATE TABLE IF NOT EXISTS transactions (
+    id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id          UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    plan_id          TEXT NOT NULL REFERENCES plans(id),
+    plan_name        TEXT NOT NULL,
+    amount_paid      INTEGER NOT NULL,           -- minor units (cents/paise)
+    currency         TEXT NOT NULL,
+    queries_added    INTEGER NOT NULL,
+    payment_gateway  TEXT NOT NULL CHECK (payment_gateway IN ('stripe', 'phonepe', 'gpay')),
+    payment_id       TEXT NOT NULL,
+    status           TEXT NOT NULL DEFAULT 'pending'
+                     CHECK (status IN ('pending', 'success', 'failed', 'refunded')),
+    error            TEXT,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT transactions_gateway_pid_uniq UNIQUE (payment_gateway, payment_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_transactions_user_id ON transactions(user_id);
+CREATE INDEX IF NOT EXISTS idx_transactions_status ON transactions(status);
+CREATE INDEX IF NOT EXISTS idx_transactions_created_at ON transactions(created_at DESC);
+
+-- Legacy usage_tracking kept around for analytics; new query consumption now
+-- decrements subscriptions.remaining_queries instead of writing here.
 CREATE TABLE IF NOT EXISTS usage_tracking (
     id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id        UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -300,6 +342,108 @@ CREATE TABLE IF NOT EXISTS handoff_requests (
 CREATE INDEX IF NOT EXISTS idx_handoff_requests_project_id ON handoff_requests(project_id);
 CREATE INDEX IF NOT EXISTS idx_handoff_requests_status     ON handoff_requests(status);
 
+-- Notifications: per-user dashboard alerts (limits, widget, handoff, analytics,
+-- customization, training). project_id is optional so account-wide events fit.
+CREATE TABLE IF NOT EXISTS notifications (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id     UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    project_id  UUID REFERENCES projects(id) ON DELETE CASCADE,
+    category    TEXT NOT NULL
+                CHECK (category IN (
+                    'limits', 'widget', 'handoff', 'analytics',
+                    'customization', 'training', 'system'
+                )),
+    severity    TEXT NOT NULL DEFAULT 'info'
+                CHECK (severity IN ('info', 'success', 'warning', 'error')),
+    title       TEXT NOT NULL,
+    description TEXT,
+    link        TEXT,
+    metadata    JSONB NOT NULL DEFAULT '{}'::jsonb,
+    read_at     TIMESTAMPTZ,
+    dedupe_key  TEXT,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_notifications_user_created
+    ON notifications(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_notifications_user_unread
+    ON notifications(user_id) WHERE read_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_notifications_dedupe
+    ON notifications(user_id, dedupe_key, created_at DESC)
+    WHERE dedupe_key IS NOT NULL;
+
+-- Reviews: per-user product feedback. One row per user — re-submission
+-- updates the existing row (see UNIQUE index below). attachment holds an
+-- optional base64 data URL (capped on the API layer) for bug-report shots.
+CREATE TABLE IF NOT EXISTS reviews (
+    id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id      UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    rating       INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
+    category     TEXT NOT NULL
+                 CHECK (category IN ('general', 'feature', 'bug', 'billing', 'other')),
+    review_text  TEXT NOT NULL,
+    attachment   TEXT,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_reviews_user_uniq ON reviews(user_id);
+CREATE INDEX IF NOT EXISTS idx_reviews_created_at ON reviews(created_at DESC);
+
+-- Admin flag — gates the admin-only complaint PATCH endpoints. Set manually
+-- by ops; no signup path.
+DO $$ BEGIN
+    ALTER TABLE users ADD COLUMN is_admin BOOLEAN NOT NULL DEFAULT FALSE;
+EXCEPTION WHEN duplicate_column THEN NULL;
+END $$;
+
+-- Complaints / support tickets. ticket_id is sequence-backed for the
+-- human-readable TKT-00001 format.
+CREATE SEQUENCE IF NOT EXISTS complaints_ticket_seq START 1;
+
+CREATE TABLE IF NOT EXISTS complaints (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    ticket_id       TEXT NOT NULL UNIQUE,
+    user_id         UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    complaint_type  TEXT NOT NULL
+                    CHECK (complaint_type IN (
+                        'technical', 'billing', 'access',
+                        'feature_broken', 'privacy', 'downtime', 'other'
+                    )),
+    subject         TEXT NOT NULL,
+    description     TEXT NOT NULL,
+    priority        TEXT NOT NULL DEFAULT 'medium'
+                    CHECK (priority IN ('low', 'medium', 'high')),
+    attachment      TEXT,
+    status          TEXT NOT NULL DEFAULT 'open'
+                    CHECK (status IN ('open', 'in_progress', 'resolved', 'closed')),
+    admin_response  TEXT,
+    status_history  JSONB NOT NULL DEFAULT '[]'::jsonb,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_complaints_user_created
+    ON complaints(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_complaints_status
+    ON complaints(status, created_at DESC);
+
+-- Specific Questions: hardcoded Q&A pairs. A user message matching
+-- ``question`` (or any string in ``variants``) bypasses the LLM and returns
+-- ``answer`` verbatim. See server/channels/pipeline.py:_lookup_canned_answer.
+CREATE TABLE IF NOT EXISTS specific_questions (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    project_id  UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    question    TEXT NOT NULL,
+    variants    JSONB NOT NULL DEFAULT '[]'::jsonb,
+    answer      TEXT NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_specific_questions_project
+    ON specific_questions(project_id, created_at DESC);
+
 -- Phase 5: Onboarding tracking — marks when a user has completed the first-time wizard
 DO $$ BEGIN
     ALTER TABLE users ADD COLUMN onboarding_completed BOOLEAN NOT NULL DEFAULT FALSE;
@@ -335,18 +479,28 @@ CREATE TABLE plans (
     price_inr_paise       INT NOT NULL DEFAULT 0,
     stripe_price_id_usd   TEXT,
     stripe_price_id_inr   TEXT,
+    queries_included      INT NOT NULL DEFAULT 0,
+    is_one_time           BOOLEAN NOT NULL DEFAULT TRUE,
     active                BOOLEAN NOT NULL DEFAULT TRUE,
     sort_order            INT NOT NULL DEFAULT 0
 );
 
-INSERT INTO plans (id, name, query_limit, document_limit, project_limit, max_file_size_mb, max_api_keys, max_scrape_pages, rate_limit_per_min, allow_streaming, allow_handoff, allow_export, allow_remove_branding, allow_custom_css, allow_url_scraping, analytics_level, themes_available, support_level, price_usd_cents, price_inr_paise, sort_order) VALUES
-('free',       'Free',       100,       3,      1,   5,    0,    0,     5,   FALSE, FALSE, FALSE, FALSE, FALSE, FALSE, 'basic',       'limited',    'none',           0,         0,       0),
-('starter',    'Starter',    1000,      10,     2,   15,   1,    0,     10,  TRUE,  FALSE, FALSE, FALSE, FALSE, FALSE, 'basic',       'all',        'email',          1200,      49900,   1),
-('growth',     'Growth',     5000,      30,     5,   30,   3,    10,    20,  TRUE,  TRUE,  FALSE, FALSE, FALSE, TRUE,  'full',        'all',        'email',          2900,      149900,  2),
-('pro',        'Pro',        25000,     100,    15,  50,   10,   50,    40,  TRUE,  TRUE,  TRUE,  TRUE,  FALSE, TRUE,  'full_export', 'all',        'priority_email', 5900,      299900,  3),
-('business',   'Business',   100000,    500,    50,  100,  50,   200,   80,  TRUE,  TRUE,  TRUE,  TRUE,  FALSE, TRUE,  'full_export', 'all',        'slack',          11900,     599900,  4),
-('scale',      'Scale',      500000,    2000,   150, 200,  9999, 1000,  150, TRUE,  TRUE,  TRUE,  TRUE,  FALSE, TRUE,  'full_export', 'all',        'dedicated',      24900,     1299900, 5),
-('enterprise', 'Enterprise', 999999999, 999999, 9999,500,  9999, 99999, 300, TRUE,  TRUE,  TRUE,  TRUE,  TRUE,  TRUE,  'custom',      'all_custom', 'dedicated_sla',  49900,     2499900, 6)
+-- 6-tier query-pack pricing (one-time purchases, not recurring).
+-- INR uses fixed conversion (₹83 / $1 — see config: usd_to_inr_rate).
+INSERT INTO plans (
+    id, name, query_limit, document_limit, project_limit, max_file_size_mb,
+    max_api_keys, max_scrape_pages, rate_limit_per_min, allow_streaming,
+    allow_handoff, allow_export, allow_remove_branding, allow_custom_css,
+    allow_url_scraping, analytics_level, themes_available, support_level,
+    price_usd_cents, price_inr_paise, queries_included, is_one_time,
+    sort_order
+) VALUES
+('free',     'Free',     15,   3,   1,  1,   0,  0,    5,   FALSE, FALSE, FALSE, FALSE, FALSE, FALSE, 'basic',       'limited', 'none',           0,    0,      15,   TRUE, 0),
+('starter',  'Starter',  700,  20,  3,  25,  1,  20,   20,  TRUE,  FALSE, FALSE, FALSE, FALSE, FALSE, 'basic',       'all',     'email',          500,  41500,  700,  TRUE, 1),
+('basic',    'Basic',    1400, 40,  5,  25,  2,  50,   30,  TRUE,  TRUE,  FALSE, FALSE, FALSE, TRUE,  'basic',       'all',     'email',          1000, 83000,  1400, TRUE, 2),
+('standard', 'Standard', 2100, 80,  10, 50,  4,  100,  40,  TRUE,  TRUE,  TRUE,  FALSE, FALSE, TRUE,  'full',        'all',     'email',          1500, 124500, 2100, TRUE, 3),
+('pro',      'Pro',      3500, 150, 20, 100, 10, 250,  60,  TRUE,  TRUE,  TRUE,  TRUE,  FALSE, TRUE,  'full_export', 'all',     'priority_email', 2500, 207500, 3500, TRUE, 4),
+('business', 'Business', 7000, 500, 50, 250, 50, 1000, 120, TRUE,  TRUE,  TRUE,  TRUE,  TRUE,  TRUE,  'full_export', 'all',     'slack',          5000, 415000, 7000, TRUE, 5)
 ON CONFLICT (id) DO UPDATE SET
     name=EXCLUDED.name, query_limit=EXCLUDED.query_limit, document_limit=EXCLUDED.document_limit,
     project_limit=EXCLUDED.project_limit, max_file_size_mb=EXCLUDED.max_file_size_mb,
@@ -357,7 +511,9 @@ ON CONFLICT (id) DO UPDATE SET
     allow_custom_css=EXCLUDED.allow_custom_css, allow_url_scraping=EXCLUDED.allow_url_scraping,
     analytics_level=EXCLUDED.analytics_level, themes_available=EXCLUDED.themes_available,
     support_level=EXCLUDED.support_level, price_usd_cents=EXCLUDED.price_usd_cents,
-    price_inr_paise=EXCLUDED.price_inr_paise, sort_order=EXCLUDED.sort_order;
+    price_inr_paise=EXCLUDED.price_inr_paise, sort_order=EXCLUDED.sort_order,
+    queries_included=EXCLUDED.queries_included, is_one_time=EXCLUDED.is_one_time,
+    active=TRUE;
 
 -- Recreate subscriptions FK to new plans table
 DO $$ BEGIN
@@ -1228,4 +1384,18 @@ DO $$ BEGIN
         ADD CONSTRAINT workspace_tools_kind_check
         CHECK (kind IN ('http', 'openapi', 'builtin', 'webhook_receiver'));
 EXCEPTION WHEN others THEN NULL;
+END $$;
+
+-- Phase Handoff-Config (migration 015): per-project handoff toggle + triggers
+DO $$ BEGIN
+    ALTER TABLE projects ADD COLUMN handoff_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+EXCEPTION WHEN duplicate_column THEN NULL;
+END $$;
+DO $$ BEGIN
+    ALTER TABLE projects ADD COLUMN handoff_triggers JSONB NOT NULL DEFAULT '[]'::jsonb;
+EXCEPTION WHEN duplicate_column THEN NULL;
+END $$;
+DO $$ BEGIN
+    ALTER TABLE projects ADD COLUMN handoff_fallback_message TEXT;
+EXCEPTION WHEN duplicate_column THEN NULL;
 END $$;

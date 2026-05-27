@@ -1,6 +1,19 @@
 """
 Split extracted text into chunks for embedding (Phase 2).
-Target: ~500 tokens per chunk, ~50 token overlap (using ~4 chars per token).
+
+Defaults target the RAG retrieval sweet spot: small enough chunks that the
+LLM context stays cheap, large enough that a single chunk usually carries
+the full answer to a focused question.
+
+* CHUNK_SIZE_TOKENS = 200  (~800 chars at 4 chars/token)
+* OVERLAP_TOKENS    = 60   (30% overlap — preserves boundary context)
+* MIN_CHUNK_TOKENS  = 30   (~120 chars — skip tiny fragments)
+
+The chunker is also **identifier-aware**: documents structured as numbered
+user stories (e.g. ``NPT-001``, ``NPT-020``…) are split at each marker so
+every story becomes its own chunk. This matters for retrieval — a question
+like "What does NPT-019 do?" should hit one focused chunk, not a 2,000-char
+slab that bleeds into NPT-020.
 """
 from __future__ import annotations
 
@@ -8,28 +21,90 @@ import re
 
 # Approximate: 1 token ~ 4 characters for English
 CHARS_PER_TOKEN = 4
-CHUNK_SIZE_TOKENS = 500   # ~2000 chars — good balance of context vs. specificity
-OVERLAP_TOKENS    = 100   # 20% overlap — ensures cross-chunk context isn't lost
-MIN_CHUNK_TOKENS  = 30    # ~120 chars — skip tiny fragments
+CHUNK_SIZE_TOKENS = 200    # ~800 chars — middle of the 150–300 retrieval sweet spot
+OVERLAP_TOKENS    = 60     # 30% overlap — small enough to keep dedup cost low
+MIN_CHUNK_TOKENS  = 30     # ~120 chars — skip tiny fragments
 
 CHUNK_SIZE_CHARS = CHUNK_SIZE_TOKENS * CHARS_PER_TOKEN
 OVERLAP_CHARS    = OVERLAP_TOKENS    * CHARS_PER_TOKEN
 MIN_CHUNK_CHARS  = MIN_CHUNK_TOKENS  * CHARS_PER_TOKEN
 
+# Cap any single chunk emitted by the identifier-aware path. Long user
+# stories get split further by the generic chunker, so this ceiling only
+# affects pathological inputs (e.g. a single 10 KB NPT story).
+MAX_IDENTIFIER_CHUNK_CHARS = CHUNK_SIZE_CHARS * 2  # 1600 chars
+
+# Identifier-aware splitting. Matches uppercase-prefixed numbered IDs that
+# are common in user-story / requirements documents:
+#   NPT-001, NPT-020, EPIC-12, STORY-7, US-45, REQ-3
+# Requires the marker to start a line OR follow whitespace so we don't
+# false-split on identifiers embedded inside prose.
+_IDENTIFIER_RE = re.compile(
+    r"(?:^|(?<=\n))\s*([A-Z]{2,8}-\d{1,5})\b",
+    re.MULTILINE,
+)
+# Detect enough markers to justify identifier-mode (avoid false-positives on
+# a single stray ID in prose).
+_MIN_IDENTIFIER_HITS_FOR_MODE = 3
+
 
 def chunk_text(text: str) -> list[str]:
     """
     Split text into overlapping chunks.
-    Splits on paragraph boundaries first, then sentence boundaries for long paragraphs.
-    Overlap is 20% of chunk size (100 tokens) for strong cross-chunk continuity.
-    Tiny chunks below MIN_CHUNK_CHARS are dropped.
+
+    Strategy:
+
+    1. **Identifier-aware split.** If the document is dense with user-story
+       markers (``NPT-001`` etc.), split at each marker so every story
+       becomes its own chunk. Stories larger than ``MAX_IDENTIFIER_CHUNK_CHARS``
+       fall through to the generic splitter.
+    2. **Generic split** (or fallback for non-structured docs): split on
+       paragraph boundaries, then sentence boundaries for paragraphs longer
+       than ``CHUNK_SIZE_CHARS``, with a small character-window overlap.
+
+    Tiny chunks below ``MIN_CHUNK_CHARS`` are dropped.
     """
     if not (text and text.strip()):
         return []
 
     text = text.strip()
+
+    # ── Identifier-aware path (user-story documents) ──────────────────────
+    matches = list(_IDENTIFIER_RE.finditer(text))
+    if len(matches) >= _MIN_IDENTIFIER_HITS_FOR_MODE:
+        chunks: list[str] = []
+        for i, m in enumerate(matches):
+            start = m.start()
+            end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
+            story = text[start:end].strip()
+            if not story:
+                continue
+            if len(story) >= MIN_CHUNK_CHARS and len(story) <= MAX_IDENTIFIER_CHUNK_CHARS:
+                chunks.append(story)
+            elif len(story) > MAX_IDENTIFIER_CHUNK_CHARS:
+                # Outsized story — fall back to generic chunker for this
+                # one story so we still get sensible sub-chunks instead of
+                # one 5KB blob the LLM can't fit alongside the prompt.
+                chunks.extend(_chunk_generic(story))
+            # else: too small, drop
+        # If the identifier path produced anything usable, return it.
+        # Otherwise fall through to the generic splitter rather than
+        # silently dropping content.
+        if chunks:
+            return chunks
+
+    # ── Generic path ──────────────────────────────────────────────────────
+    return _chunk_generic(text)
+
+
+def _chunk_generic(text: str) -> list[str]:
+    """Paragraph-first generic chunker. Same algorithm as the pre-NPT
+    implementation but tuned to the new 200-token target."""
+    text = text.strip()
+    if not text:
+        return []
     if len(text) <= CHUNK_SIZE_CHARS:
-        return [text]  # Always return a complete document as one chunk
+        return [text]
 
     chunks: list[str] = []
     paragraphs = re.split(r"\n\s*\n", text)
@@ -41,7 +116,6 @@ def chunk_text(text: str) -> list[str]:
         if len(chunk) >= MIN_CHUNK_CHARS:
             chunks.append(chunk)
         overlap_text = chunk[-OVERLAP_CHARS:] if len(chunk) > OVERLAP_CHARS else chunk
-        # Try to start overlap on a word boundary
         space_idx = overlap_text.find(" ")
         if space_idx > 0:
             overlap_text = overlap_text[space_idx:].strip()
@@ -83,7 +157,6 @@ def chunk_text(text: str) -> list[str]:
 
 def _split_long_paragraph(para: str) -> list[str]:
     """Split a long paragraph into sentence-bounded pieces."""
-    # Handles common abbreviations to avoid false sentence splits
     sentences = re.split(r"(?<![A-Z][a-z])(?<![A-Z])(?<=[.!?])\s+", para)
     parts: list[str] = []
     buf: list[str] = []

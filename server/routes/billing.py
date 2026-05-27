@@ -1,209 +1,530 @@
 """
-Phase Billing: Stripe billing endpoints — 7-tier plans with geographical pricing and UPI support.
+Phase Query-Packs: query-pack billing endpoints.
 
-STRIPE SETUP:
-1. Create a Stripe account (stripe.com). For India UPI: use Stripe India.
-2. Create ONE product: "BotGPT Subscription"
-3. Create 12 prices under it (6 paid plans × 2 currencies):
-   - Starter:    $12/mo (USD) + ₹499/mo (INR)
-   - Growth:     $29/mo (USD) + ₹1,499/mo (INR)
-   - Pro:        $59/mo (USD) + ₹2,999/mo (INR)
-   - Business:  $119/mo (USD) + ₹5,999/mo (INR)
-   - Scale:     $249/mo (USD) + ₹12,999/mo (INR)
-   - Enterprise: $499/mo (USD) + ₹24,999/mo (INR)
-4. Copy each price_xxx ID and update the plans table:
-   UPDATE plans SET stripe_price_id_usd='price_xxx', stripe_price_id_inr='price_yyy' WHERE id='starter';
-5. Enable UPI: Dashboard → Settings → Payment Methods → UPI
-6. Create webhook endpoint: https://yourdomain.com/api/billing/webhook
-   Events: checkout.session.completed, customer.subscription.created,
-   customer.subscription.updated, customer.subscription.deleted,
-   invoice.payment_failed, invoice.payment_succeeded
-7. Copy webhook secret to STRIPE_WEBHOOK_SECRET env var
-8. No free trials — all plans charge immediately on subscribe.
+Pricing model: one-time query-pack purchases (NOT subscriptions).
+Queries are a lifetime balance — they don't expire and don't reset monthly.
 
-GET  /api/billing/plans        — public; list all plans with geographical pricing
-POST /api/billing/checkout     — create Stripe Checkout session (supports UPI for INR)
-POST /api/billing/webhook      — handle Stripe webhook events (no auth, signature verified)
-POST /api/billing/portal       — Stripe customer portal redirect URL
-POST /api/billing/change-plan  — upgrade/downgrade subscription
-POST /api/billing/cancel       — cancel subscription at period end
-GET  /api/billing/usage        — current usage + plan features
-GET  /api/billing/subscription — current subscription status
+Six tiers seeded by migration 016 / schema.sql:
+    Free      $0    15 queries     (auto-granted on signup)
+    Starter   $5    700 queries
+    Basic     $10   1,400 queries
+    Standard  $15   2,100 queries
+    Pro       $25   3,500 queries
+    Business  $50   7,000 queries
+
+Payment gateways:
+    Stripe  — cards worldwide (one-time PaymentIntent, mode='payment')
+    PhonePe — UPI (PhonePe + GPay) — INR only, India only
+
+Endpoints:
+    GET  /api/billing/plans            — public; list active plans + region pricing
+    GET  /api/billing/balance          — current user's remaining queries
+    GET  /api/billing/usage            — full plan + balance + feature flags
+    GET  /api/billing/subscription     — current plan / status
+    GET  /api/billing/transactions     — current user's purchase history
+    POST /api/billing/checkout/stripe  — Stripe one-time checkout (cards)
+    POST /api/billing/checkout/phonepe — PhonePe UPI initiate (INR only)
+    POST /api/webhooks/stripe          — Stripe webhook (signature verified)
+    POST /api/webhooks/phonepe         — PhonePe S2S callback (X-VERIFY checked)
 """
 from __future__ import annotations
 
+import json
 import logging
-from datetime import datetime, timezone
+import uuid
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
-import os
-
 from server.auth import TokenData, get_current_user
 from server.config import get_settings
+from server.currency import (
+    CurrencyInfo,
+    convert_usd_cents,
+    country_from_legacy_region,
+    currency_for_country,
+    currency_info,
+    format_price,
+)
 from server.database import get_pool
-from server.usage import get_plan_for_user, invalidate_plan_cache
-
-_MOCK_BILLING = os.getenv("MOCK_BILLING", "false").lower() in ("1", "true", "yes")
+from server.geo import resolve_country
+from server.phonepe import (
+    PhonePeError,
+    decode_callback_payload,
+    fetch_status,
+    initiate_payment,
+    verify_callback_signature,
+)
+from server.usage import (
+    credit_queries,
+    get_plan_for_user,
+    get_query_balance,
+)
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/billing", tags=["billing"])
+webhook_router = APIRouter(prefix="/api/webhooks", tags=["webhooks"])
 
+
+# ── helpers ────────────────────────────────────────────────────────────────────
 
 def _get_stripe():
     import stripe
     settings = get_settings()
+    if not settings.stripe_secret_key:
+        raise HTTPException(503, detail="Stripe not configured")
     stripe.api_key = settings.stripe_secret_key
     return stripe
 
 
-def _current_month() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m")
+def _base_url_from(request: Request) -> str:
+    """Resolve the public base URL — settings override if set."""
+    s = get_settings()
+    if s.public_base_url:
+        return s.public_base_url.rstrip("/")
+    return str(request.base_url).rstrip("/")
 
 
 async def _get_or_create_subscription(pool, user_id: UUID):
-    """Return subscription row for user; auto-create free plan entry if none exists."""
+    """Return the subscription row; auto-create a free entry on first touch."""
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
-            """SELECT s.*, p.name AS plan_name, p.query_limit, p.document_limit,
-                      p.project_limit, p.max_api_keys
+            """SELECT s.*, p.name AS plan_name, p.queries_included
                FROM subscriptions s JOIN plans p ON p.id = s.plan_id
                WHERE s.user_id = $1""",
             user_id,
         )
         if not row:
-            row = await conn.fetchrow(
-                "INSERT INTO subscriptions (user_id, plan_id, status) VALUES ($1, 'free', 'active') "
-                "ON CONFLICT DO NOTHING RETURNING *",
+            await conn.execute(
+                """INSERT INTO subscriptions (user_id, plan_id, status, remaining_queries)
+                   VALUES ($1, 'free', 'active', 15)
+                   ON CONFLICT (user_id) DO NOTHING""",
                 user_id,
             )
-            if row:
-                row = await conn.fetchrow(
-                    """SELECT s.*, p.name AS plan_name, p.query_limit, p.document_limit,
-                              p.project_limit, p.max_api_keys
-                       FROM subscriptions s JOIN plans p ON p.id = s.plan_id
-                       WHERE s.user_id = $1""",
-                    user_id,
-                )
+            row = await conn.fetchrow(
+                """SELECT s.*, p.name AS plan_name, p.queries_included
+                   FROM subscriptions s JOIN plans p ON p.id = s.plan_id
+                   WHERE s.user_id = $1""",
+                user_id,
+            )
     return row
 
 
-# ── Plans endpoint (public) ────────────────────────────────────────────────────
+async def _fetch_plan(pool, plan_id: str) -> dict | None:
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            """SELECT id, name, queries_included, price_usd_cents, price_inr_paise,
+                      stripe_price_id_usd, stripe_price_id_inr, is_one_time
+               FROM plans WHERE id = $1 AND active = TRUE""",
+            plan_id,
+        )
+    return dict(row) if row else None
+
+
+async def _record_transaction(
+    pool,
+    *,
+    user_id: UUID,
+    plan: dict,
+    amount: int,
+    currency: str,
+    gateway: str,
+    payment_id: str,
+    status: str = "pending",
+) -> str | None:
+    """Insert a transactions row idempotently.
+
+    Returns the transaction id when newly inserted, ``None`` when the
+    (gateway, payment_id) pair already exists — that's our idempotency
+    guarantee. Callers MUST treat ``None`` as "webhook already processed,
+    do nothing."
+    """
+    try:
+        async with pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """INSERT INTO transactions (
+                    user_id, plan_id, plan_name, amount_paid, currency,
+                    queries_added, payment_gateway, payment_id, status
+                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                ON CONFLICT (payment_gateway, payment_id) DO NOTHING
+                RETURNING id""",
+                user_id, plan["id"], plan["name"], amount, currency,
+                int(plan["queries_included"]), gateway, payment_id, status,
+            )
+        return str(row["id"]) if row else None
+    except Exception as e:
+        logger.exception("record_transaction failed: %s", e)
+        raise
+
+
+async def _settle_transaction(
+    pool,
+    *,
+    gateway: str,
+    payment_id: str,
+    status: Literal["success", "failed", "refunded"],
+    error: str | None = None,
+) -> dict | None:
+    """Mark a pending transaction as settled and return the row.
+
+    If the row is already in the target ``status`` (i.e. webhook fired
+    twice), returns ``None`` so the caller knows not to re-credit queries.
+    """
+    async with pool.acquire() as conn:
+        async with conn.transaction():
+            # Lock the row to serialize concurrent webhook deliveries.
+            existing = await conn.fetchrow(
+                """SELECT id, user_id, plan_id, queries_added, status
+                   FROM transactions
+                   WHERE payment_gateway = $1 AND payment_id = $2
+                   FOR UPDATE""",
+                gateway, payment_id,
+            )
+            if not existing:
+                logger.warning(
+                    "settle_transaction: no pending row for %s/%s — webhook may have fired before checkout returned",
+                    gateway, payment_id,
+                )
+                return None
+            if existing["status"] == status:
+                # Idempotent — already settled with this status.
+                return None
+            await conn.execute(
+                """UPDATE transactions SET status = $1, error = $2, updated_at = now()
+                   WHERE id = $3""",
+                status, error, existing["id"],
+            )
+    return dict(existing)
+
+
+# ── /plans (public) ───────────────────────────────────────────────────────────
+
+def _plan_pricing(plan_row: dict, currency: CurrencyInfo) -> tuple[int, str, float]:
+    """Return (amount_in_minor_units, display_string, amount_in_major_units) for a plan in *currency*.
+
+    INR uses the explicit ``price_inr_paise`` column so we charge a clean rupee
+    figure (no fractional paise after FX rounding). Every other currency is
+    converted from the canonical USD price.
+    """
+    if currency.has_native_price and currency.code == "inr":
+        amount_minor = int(plan_row["price_inr_paise"] or 0)
+    else:
+        amount_minor = convert_usd_cents(int(plan_row["price_usd_cents"] or 0), currency)
+    return amount_minor, format_price(amount_minor, currency), amount_minor / 100
+
+
+@router.get("/region")
+async def detect_region(request: Request) -> dict:
+    """Detect the caller's billing region from their IP.
+
+    Used by the frontend on page load to decide which currency to display.
+    Result should be cached client-side for the session — re-detecting mid-
+    session is what causes the "currency switched at checkout" bug.
+
+    The response shape is intentionally flat so the frontend can persist it
+    in sessionStorage without re-shaping.
+    """
+    country = await resolve_country(request)
+    currency = currency_for_country(country)
+    settings = get_settings()
+    # PhonePe is enabled only when the merchant credentials are configured.
+    # When India is detected but PhonePe is not provisioned, callers fall
+    # back to Stripe-INR (which is what `currency.gateway` reports next).
+    gateway = currency.gateway
+    if gateway == "phonepe" and not settings.phonepe_merchant_id:
+        gateway = "stripe"
+    return {
+        "country": country,            # may be None when geo couldn't resolve
+        "currency": currency.code,
+        "currency_symbol": currency.symbol,
+        "gateway": gateway,            # "stripe" | "phonepe"
+        "supports_upi": gateway == "phonepe",
+        "detected_from": (
+            "header" if (request.headers.get("cf-ipcountry")
+                         or request.headers.get("x-vercel-ip-country")) else "ip"
+        ),
+    }
+
 
 @router.get("/plans")
 async def list_plans(
-    region: str = Query(default="global", description="'in' for India (INR), anything else for global (USD)"),
+    request: Request,
+    country: str | None = Query(
+        default=None,
+        description="ISO-3166 alpha-2 country code. When omitted, derived from request IP.",
+        max_length=2,
+    ),
+    region: str | None = Query(
+        default=None,
+        description="DEPRECATED — use ``country`` instead. 'in' → IN, anything else → US.",
+    ),
 ) -> dict:
-    """Return all active plans with geographical pricing. Public endpoint — no auth required."""
+    """Return all active query packs priced in the caller's local currency.
+
+    Currency resolution order:
+      1. ``country`` query param (explicit override)
+      2. Legacy ``region`` query param (back-compat for old widget bundles)
+      3. IP-based geolocation
+      4. USD fallback
+    """
     try:
         pool = await get_pool()
     except RuntimeError:
         raise HTTPException(503, detail="Database not available")
 
-    use_inr = region.lower() == "in"
-    currency = "inr" if use_inr else "usd"
-    currency_symbol = "₹" if use_inr else "$"
+    explicit_country = (country or country_from_legacy_region(region) or "").strip().upper() or None
+    detected_country = explicit_country or await resolve_country(request)
+    currency = currency_for_country(detected_country)
+    settings = get_settings()
+    gateway = currency.gateway
+    if gateway == "phonepe" and not settings.phonepe_merchant_id:
+        gateway = "stripe"
 
     async with pool.acquire() as conn:
         rows = await conn.fetch(
-            """SELECT id, name, query_limit, document_limit, project_limit,
-                      max_file_size_mb, max_api_keys, max_scrape_pages, rate_limit_per_min,
-                      allow_streaming, allow_handoff, allow_export, allow_remove_branding,
-                      allow_custom_css, allow_url_scraping, allow_agentic, analytics_level,
-                      themes_available, support_level, price_usd_cents, price_inr_paise,
-                      sort_order
-               FROM plans WHERE active = TRUE ORDER BY sort_order""",
+            """SELECT id, name, query_limit, queries_included, document_limit,
+                      project_limit, max_file_size_mb, max_api_keys, max_scrape_pages,
+                      rate_limit_per_min, allow_streaming, allow_handoff, allow_export,
+                      allow_remove_branding, allow_custom_css, allow_url_scraping,
+                      allow_agentic, analytics_level, themes_available, support_level,
+                      price_usd_cents, price_inr_paise, is_one_time, sort_order
+               FROM plans WHERE active = TRUE ORDER BY sort_order"""
         )
 
     plans_out = []
     for r in rows:
-        if use_inr:
-            price_minor = r["price_inr_paise"]
-            price_val = price_minor / 100
-            price_display = f"₹{int(price_val):,}" if price_val == int(price_val) else f"₹{price_val:,.2f}"
-        else:
-            price_minor = r["price_usd_cents"]
-            price_val = price_minor / 100
-            price_display = f"${int(price_val)}" if price_val == int(price_val) else f"${price_val:.2f}"
-
-        period = "forever" if r["id"] == "free" else "month"
-
+        _amount_minor, price_display, price_val = _plan_pricing(dict(r), currency)
         plans_out.append({
             "id": r["id"],
             "name": r["name"],
             "price": price_val,
             "price_display": price_display,
-            "period": period,
-            "query_limit": r["query_limit"],
-            "document_limit": r["document_limit"],
-            "project_limit": r["project_limit"],
-            "max_file_size_mb": r["max_file_size_mb"],
+            "period": "one-time" if r["is_one_time"] else "month",
+            "queries_included": int(r["queries_included"]),
+            "query_limit": int(r["query_limit"]),
+            "document_limit": int(r["document_limit"]),
+            "project_limit": int(r["project_limit"]),
+            "max_file_size_mb": int(r["max_file_size_mb"]),
             "features": {
                 "streaming": r["allow_streaming"],
                 "handoff": r["allow_handoff"],
                 "export": r["allow_export"],
                 "remove_branding": r["allow_remove_branding"],
                 "url_scraping": r["allow_url_scraping"],
-                "api_keys": r["max_api_keys"],
+                "agentic": r["allow_agentic"],
+                "api_keys": int(r["max_api_keys"]),
                 "themes": r["themes_available"],
                 "support": r["support_level"],
-                "rate_limit_per_min": r["rate_limit_per_min"],
-                "max_scrape_pages": r["max_scrape_pages"],
-                "agentic": r["allow_agentic"],
+                "rate_limit_per_min": int(r["rate_limit_per_min"]),
+                "max_scrape_pages": int(r["max_scrape_pages"]),
             },
         })
 
     return {
-        "region": region.lower(),
-        "currency": currency,
-        "currency_symbol": currency_symbol,
+        # 'region' kept for back-compat with old clients still reading the field.
+        # New clients should use 'country' / 'currency' / 'gateway' directly.
+        "region": "in" if currency.code == "inr" else "global",
+        "country": detected_country,
+        "currency": currency.code,
+        "currency_symbol": currency.symbol,
+        "gateway": gateway,
         "plans": plans_out,
+        "supports_upi": gateway == "phonepe",
     }
 
 
-# ── Checkout ───────────────────────────────────────────────────────────────────
+# ── /balance + /usage ──────────────────────────────────────────────────────────
 
-class CheckoutIn(BaseModel):
-    plan_id: str = Field(..., description="Plan ID to subscribe to", example="growth")
-    success_url: str = Field(..., description="Redirect URL after successful checkout")
-    cancel_url: str = Field(..., description="Redirect URL if checkout is cancelled")
-    region: str = Field(default="global", description="'in' for India (INR/UPI), anything else for USD")
+@router.get("/balance")
+async def get_balance(current_user: TokenData = Depends(get_current_user)) -> dict:
+    """Return the lightweight balance payload (used by the chat-input counter)."""
+    try:
+        pool = await get_pool()
+    except RuntimeError:
+        raise HTTPException(503, detail="Database not available")
+    balance = await get_query_balance(pool, current_user.user_id)
+    return balance
 
 
-@router.post("/checkout")
-async def create_checkout(
-    body: CheckoutIn,
-    current_user: TokenData = Depends(get_current_user),
-) -> dict:
-    """Create a Stripe Checkout session. Returns {url}. No free trials — payment is immediate."""
-    settings = get_settings()
-    if not settings.stripe_secret_key:
-        raise HTTPException(503, detail="Billing not configured")
-    if body.plan_id == "free":
-        raise HTTPException(400, detail="Cannot checkout for the Free plan")
+@router.get("/usage")
+async def get_usage(current_user: TokenData = Depends(get_current_user)) -> dict:
+    """Full usage payload: balance + features + plan."""
     try:
         pool = await get_pool()
     except RuntimeError:
         raise HTTPException(503, detail="Database not available")
 
-    use_inr = body.region.lower() == "in"
-    price_col = "stripe_price_id_inr" if use_inr else "stripe_price_id_usd"
+    sub_row = await _get_or_create_subscription(pool, current_user.user_id)
+    plan = await get_plan_for_user(pool, current_user.user_id)
+    balance = await get_query_balance(pool, current_user.user_id)
 
+    remaining = balance["remaining"]
+    purchased = balance["purchased"]
+    used = balance["used"]
+    bundle_total = int(plan.get("queries_included") or 15)
+
+    return {
+        "plan": plan.get("id", "free"),
+        "plan_name": plan.get("name", "Free"),
+        "status": sub_row["status"] if sub_row else "active",
+        "queries": {
+            "remaining": remaining,
+            "purchased": purchased,
+            "used": used,
+            "current_bundle": bundle_total,
+        },
+        # Kept for backwards compatibility with the existing /usage consumers.
+        "usage": {
+            "queries": {
+                "used": used,
+                "limit": purchased + 15 if purchased else 15,
+                "remaining": remaining,
+                "percent": 0.0 if (purchased + 15) == 0 else round(
+                    used / max(purchased + 15, 1) * 100, 1
+                ),
+            },
+        },
+        "features": {
+            "streaming": plan["allow_streaming"],
+            "handoff": plan["allow_handoff"],
+            "export": plan["allow_export"],
+            "remove_branding": plan["allow_remove_branding"],
+            "url_scraping": plan["allow_url_scraping"],
+            "custom_css": bool(plan.get("allow_custom_css", False)),
+            "agentic": plan.get("allow_agentic", False),
+            "max_file_size_mb": plan["max_file_size_mb"],
+            "max_scrape_pages": plan["max_scrape_pages"],
+            "rate_limit_per_min": plan["rate_limit_per_min"],
+            "themes": plan["themes_available"],
+            "support": plan["support_level"],
+            "api_keys": int(plan.get("max_api_keys", 0)),
+        },
+    }
+
+
+@router.get("/subscription")
+async def get_subscription(current_user: TokenData = Depends(get_current_user)) -> dict:
+    try:
+        pool = await get_pool()
+    except RuntimeError:
+        raise HTTPException(503, detail="Database not available")
+    sub_row = await _get_or_create_subscription(pool, current_user.user_id)
+    if not sub_row:
+        return {"plan": "Free", "plan_id": "free", "status": "active"}
+    return {
+        "plan": sub_row["plan_name"],
+        "plan_id": sub_row["plan_id"],
+        "status": sub_row["status"],
+        "stripe_customer_id": sub_row["stripe_customer_id"],
+        "remaining_queries": int(sub_row["remaining_queries"]),
+        "total_queries_purchased": int(sub_row["total_queries_purchased"]),
+    }
+
+
+@router.get("/transactions")
+async def list_transactions(
+    current_user: TokenData = Depends(get_current_user),
+    limit: int = Query(default=20, ge=1, le=100),
+) -> dict:
+    try:
+        pool = await get_pool()
+    except RuntimeError:
+        raise HTTPException(503, detail="Database not available")
     async with pool.acquire() as conn:
-        plan = await conn.fetchrow(
-            f"SELECT {price_col}, name FROM plans WHERE id = $1 AND active = TRUE",
-            body.plan_id,
+        rows = await conn.fetch(
+            """SELECT id, plan_id, plan_name, amount_paid, currency, queries_added,
+                      payment_gateway, payment_id, status, created_at
+               FROM transactions
+               WHERE user_id = $1
+               ORDER BY created_at DESC
+               LIMIT $2""",
+            current_user.user_id, limit,
         )
-    if not plan or not plan[price_col]:
-        raise HTTPException(400, detail="Invalid plan or Stripe price not configured for this region")
+    return {
+        "transactions": [
+            {
+                "id": str(r["id"]),
+                "plan_id": r["plan_id"],
+                "plan_name": r["plan_name"],
+                "amount_paid": int(r["amount_paid"]),
+                "currency": r["currency"],
+                "queries_added": int(r["queries_added"]),
+                "payment_gateway": r["payment_gateway"],
+                "payment_id": r["payment_id"],
+                "status": r["status"],
+                "created_at": r["created_at"].isoformat(),
+            }
+            for r in rows
+        ]
+    }
+
+
+# ── /checkout/stripe ──────────────────────────────────────────────────────────
+
+class StripeCheckoutIn(BaseModel):
+    plan_id: str = Field(..., description="Plan ID to purchase", example="starter")
+    success_url: str = Field(..., description="Redirect URL after successful payment")
+    cancel_url: str = Field(..., description="Redirect URL if cancelled")
+    # Either ``country`` (preferred) or ``region`` (legacy) selects pricing.
+    country: str | None = Field(
+        default=None,
+        description="ISO-3166 alpha-2 country code. Overrides IP-based detection.",
+        max_length=2,
+    )
+    region: str | None = Field(
+        default=None,
+        description="DEPRECATED — use ``country``. 'in' → IN, else US.",
+    )
+
+
+@router.post("/checkout/stripe")
+async def checkout_stripe(
+    body: StripeCheckoutIn,
+    request: Request,
+    current_user: TokenData = Depends(get_current_user),
+) -> dict:
+    """Create a one-time Stripe Checkout session (cards only).
+
+    Returns ``{"url": "https://checkout.stripe.com/..."}``. The transaction
+    row is inserted here in ``status='pending'`` so the webhook handler can
+    look it up and credit queries idempotently on
+    ``payment_intent.succeeded``.
+
+    Currency is locked to whatever the IP-detected country (or the explicit
+    ``country`` override) maps to in `server.currency`. Once Stripe has
+    issued the session URL, the amount cannot be changed — the page that
+    initiated checkout must have shown the same number.
+    """
+    if body.plan_id == "free":
+        raise HTTPException(400, detail="Free plan does not require checkout")
+    try:
+        pool = await get_pool()
+    except RuntimeError:
+        raise HTTPException(503, detail="Database not available")
+    plan = await _fetch_plan(pool, body.plan_id)
+    if not plan:
+        raise HTTPException(400, detail="Unknown plan")
+
+    explicit_country = (body.country or country_from_legacy_region(body.region) or "").strip().upper() or None
+    detected_country = explicit_country or await resolve_country(request)
+    cur = currency_for_country(detected_country)
+    currency = cur.code
+    if cur.has_native_price and cur.code == "inr":
+        amount_minor = int(plan["price_inr_paise"] or 0)
+    else:
+        amount_minor = convert_usd_cents(int(plan["price_usd_cents"] or 0), cur)
+    if amount_minor <= 0:
+        raise HTTPException(400, detail="Plan has no price configured for this region")
 
     stripe = _get_stripe()
+
+    # Reuse the Stripe customer id from prior subscriptions so receipts /
+    # tax data carry across purchases.
     sub_row = await _get_or_create_subscription(pool, current_user.user_id)
     customer_id = sub_row["stripe_customer_id"] if sub_row else None
-
     if not customer_id:
         customer = stripe.Customer.create(
             email=current_user.email,
@@ -216,40 +537,157 @@ async def create_checkout(
                 customer_id, current_user.user_id,
             )
 
-    payment_methods = ["card", "upi"] if use_inr else ["card"]
-    region = "in" if use_inr else "global"
-
     session = stripe.checkout.Session.create(
         customer=customer_id,
-        payment_method_types=payment_methods,
-        line_items=[{"price": plan[price_col], "quantity": 1}],
-        mode="subscription",
-        success_url=body.success_url,
-        cancel_url=body.cancel_url,
+        payment_method_types=["card"],
+        mode="payment",
+        line_items=[{
+            "price_data": {
+                "currency": currency,
+                "product_data": {
+                    "name": f"{plan['name']} pack",
+                    "description": f"{plan['queries_included']} queries (one-time)",
+                },
+                "unit_amount": amount_minor,
+            },
+            "quantity": 1,
+        }],
+        payment_intent_data={
+            "metadata": {
+                "user_id": str(current_user.user_id),
+                "plan_id": plan["id"],
+                "queries_included": str(plan["queries_included"]),
+            },
+        },
         metadata={
             "user_id": str(current_user.user_id),
-            "plan_id": body.plan_id,
-            "region": region,
+            "plan_id": plan["id"],
+            "queries_included": str(plan["queries_included"]),
         },
+        success_url=body.success_url,
+        cancel_url=body.cancel_url,
     )
-    return {"url": session.url}
+
+    # Record a pending transaction keyed on the Stripe session id. The
+    # webhook will look this up by the resolved payment_intent id, so we
+    # also store the session id as a placeholder — when the PI fires we'll
+    # patch the row.
+    try:
+        await _record_transaction(
+            pool,
+            user_id=current_user.user_id,
+            plan=plan,
+            amount=amount_minor,
+            currency=currency,
+            gateway="stripe",
+            payment_id=session.id,  # cs_test_xxx — replaced w/ pi_ id on settlement
+            status="pending",
+        )
+    except Exception:
+        # Stripe session already exists; if our row insert failed we can't
+        # bail (user is mid-redirect). Webhook will still create one on the
+        # payment_intent.succeeded path.
+        pass
+
+    return {"url": session.url, "session_id": session.id}
 
 
-# ── Webhook ────────────────────────────────────────────────────────────────────
+# ── /checkout/phonepe ─────────────────────────────────────────────────────────
 
-@router.post("/webhook")
-async def stripe_webhook(request: Request) -> dict:
-    """Handle Stripe webhook events. No auth — signature verified."""
+class PhonePeCheckoutIn(BaseModel):
+    plan_id: str = Field(..., description="Plan ID to purchase")
+    success_url: str = Field(..., description="Browser redirect after payment completes")
+    cancel_url: str = Field(..., description="Browser redirect if cancelled")
+    mobile_number: str | None = Field(default=None, description="Optional, prefills UPI flow")
+
+
+@router.post("/checkout/phonepe")
+async def checkout_phonepe(
+    body: PhonePeCheckoutIn,
+    request: Request,
+    current_user: TokenData = Depends(get_current_user),
+) -> dict:
+    """Initiate a PhonePe UPI payment (INR only).
+
+    Returns ``{"url": "https://mercury-uat.phonepe.com/..."}`` — redirect the
+    browser there. After payment, PhonePe redirects to ``success_url`` and
+    fires an S2S callback to ``/api/webhooks/phonepe`` which credits queries.
+    """
+    if body.plan_id == "free":
+        raise HTTPException(400, detail="Free plan does not require checkout")
+
     settings = get_settings()
-    if not settings.stripe_secret_key:
-        raise HTTPException(503, detail="Billing not configured")
+    if not settings.phonepe_merchant_id or not settings.phonepe_salt_key:
+        raise HTTPException(503, detail="PhonePe not configured")
+
+    try:
+        pool = await get_pool()
+    except RuntimeError:
+        raise HTTPException(503, detail="Database not available")
+
+    plan = await _fetch_plan(pool, body.plan_id)
+    if not plan:
+        raise HTTPException(400, detail="Unknown plan")
+    amount_paise = int(plan["price_inr_paise"])
+    if amount_paise <= 0:
+        raise HTTPException(400, detail="Plan has no INR price configured")
+
+    # PhonePe transaction IDs must be unique per merchant; cap at 38 chars
+    # (their limit). UUID hex (32 chars) + 'tx' prefix fits comfortably.
+    txn_id = f"tx{uuid.uuid4().hex}"
+    base = _base_url_from(request)
+    callback_url = f"{base}/api/webhooks/phonepe"
+    redirect_url = f"{body.success_url}?txn={txn_id}"
+
+    await _record_transaction(
+        pool,
+        user_id=current_user.user_id,
+        plan=plan,
+        amount=amount_paise,
+        currency="inr",
+        gateway="phonepe",
+        payment_id=txn_id,
+        status="pending",
+    )
+
+    try:
+        resp = await initiate_payment(
+            merchant_transaction_id=txn_id,
+            amount_paise=amount_paise,
+            user_id=str(current_user.user_id),
+            redirect_url=redirect_url,
+            callback_url=callback_url,
+            mobile_number=body.mobile_number,
+        )
+    except PhonePeError as e:
+        await _settle_transaction(
+            pool, gateway="phonepe", payment_id=txn_id, status="failed", error=str(e),
+        )
+        raise HTTPException(502, detail=f"PhonePe rejected payment: {e}")
+
+    try:
+        url = resp["data"]["instrumentResponse"]["redirectInfo"]["url"]
+    except (KeyError, TypeError):
+        raise HTTPException(502, detail="PhonePe response missing redirect URL")
+
+    return {"url": url, "merchant_transaction_id": txn_id}
+
+
+# ── Stripe webhook ────────────────────────────────────────────────────────────
+
+@webhook_router.post("/stripe")
+async def stripe_webhook(request: Request) -> dict:
+    """Handle Stripe webhook events. Credit queries on ``payment_intent.succeeded``."""
+    settings = get_settings()
+    if not settings.stripe_secret_key or not settings.stripe_webhook_secret:
+        raise HTTPException(503, detail="Stripe not configured")
     payload = await request.body()
     sig = request.headers.get("stripe-signature", "")
     stripe = _get_stripe()
     try:
         event = stripe.Webhook.construct_event(payload, sig, settings.stripe_webhook_secret)
     except Exception as e:
-        logger.warning("Webhook signature verification failed: %s", e)
+        logger.warning("Stripe webhook signature failed: %s", e)
         raise HTTPException(400, detail="Invalid signature")
 
     try:
@@ -258,427 +696,179 @@ async def stripe_webhook(request: Request) -> dict:
         raise HTTPException(503, detail="Database not available")
 
     etype = event["type"]
+    obj = event["data"]["object"]
 
-    if etype == "checkout.session.completed":
-        session = event["data"]["object"]
-        user_id_str = session.get("metadata", {}).get("user_id")
-        plan_id = session.get("metadata", {}).get("plan_id", "free")
-        region = session.get("metadata", {}).get("region", "global")
-        currency = "inr" if region == "in" else "usd"
-        stripe_sub_id = session.get("subscription")
-        customer_id = session.get("customer")
-        if user_id_str and stripe_sub_id:
-            uid = UUID(user_id_str)
-            async with pool.acquire() as conn:
-                await conn.execute(
-                    """UPDATE subscriptions
-                       SET stripe_subscription_id=$1, stripe_customer_id=$2,
-                           plan_id=$3, status='active', currency=$4, region=$5, updated_at=now()
-                       WHERE user_id=$6""",
-                    stripe_sub_id, customer_id, plan_id, currency, region, uid,
-                )
-            invalidate_plan_cache(uid)
-
-    elif etype in ("customer.subscription.created", "customer.subscription.updated"):
-        sub = event["data"]["object"]
-        user_id_str = sub.get("metadata", {}).get("user_id")
-        if not user_id_str:
-            async with pool.acquire() as conn:
-                row = await conn.fetchrow(
-                    "SELECT user_id FROM subscriptions WHERE stripe_customer_id = $1",
-                    sub["customer"],
-                )
-            if row:
-                user_id_str = str(row["user_id"])
-        if user_id_str:
-            plan_id = sub.get("metadata", {}).get("plan_id", "free")
-            start = datetime.fromtimestamp(sub["current_period_start"], tz=timezone.utc)
-            end = datetime.fromtimestamp(sub["current_period_end"], tz=timezone.utc)
-            uid = UUID(user_id_str)
-            async with pool.acquire() as conn:
-                await conn.execute(
-                    """UPDATE subscriptions SET stripe_subscription_id=$1, stripe_customer_id=$2,
-                       plan_id=$3, status=$4, current_period_start=$5, current_period_end=$6,
-                       updated_at=now() WHERE user_id=$7""",
-                    sub["id"], sub["customer"], plan_id, sub["status"], start, end, uid,
-                )
-            invalidate_plan_cache(uid)
-
-    elif etype == "customer.subscription.deleted":
-        sub = event["data"]["object"]
-        async with pool.acquire() as conn:
-            row = await conn.fetchrow(
-                "SELECT user_id FROM subscriptions WHERE stripe_subscription_id = $1",
-                sub["id"],
+    if etype == "payment_intent.succeeded":
+        await _handle_stripe_success(pool, obj)
+    elif etype == "checkout.session.completed":
+        # mode='payment' sessions fire this AND payment_intent.succeeded — we
+        # use this one to patch our placeholder row's payment_id to the real
+        # PI id so future status calls work.
+        await _link_session_to_payment_intent(pool, obj)
+    elif etype == "payment_intent.payment_failed":
+        payment_id = obj.get("id")
+        if payment_id:
+            await _settle_transaction(
+                pool, gateway="stripe", payment_id=payment_id,
+                status="failed",
+                error=obj.get("last_payment_error", {}).get("message", "Stripe payment failed"),
             )
-            await conn.execute(
-                """UPDATE subscriptions SET plan_id='free', status='canceled',
-                   stripe_subscription_id=NULL, currency='usd', region='global', updated_at=now()
-                   WHERE stripe_subscription_id=$1""",
-                sub["id"],
+    elif etype == "charge.refunded":
+        pi = obj.get("payment_intent")
+        if pi:
+            await _settle_transaction(
+                pool, gateway="stripe", payment_id=pi,
+                status="refunded", error="Refunded via Stripe",
             )
-        if row:
-            invalidate_plan_cache(row["user_id"])
-
-    elif etype == "invoice.payment_failed":
-        invoice = event["data"]["object"]
-        customer_id = invoice.get("customer")
-        subscription_id = invoice.get("subscription")
-        attempt_count = invoice.get("attempt_count", 1)
-        logger.warning(
-            "invoice.payment_failed: customer=%s subscription=%s attempt=%s",
-            customer_id, subscription_id, attempt_count,
-        )
-        if subscription_id:
-            async with pool.acquire() as conn:
-                if attempt_count >= 3:
-                    row = await conn.fetchrow(
-                        "SELECT user_id FROM subscriptions WHERE stripe_subscription_id = $1",
-                        subscription_id,
-                    )
-                    await conn.execute(
-                        """UPDATE subscriptions SET status='unpaid', plan_id='free',
-                           stripe_subscription_id=NULL, updated_at=now()
-                           WHERE stripe_subscription_id=$1""",
-                        subscription_id,
-                    )
-                    if row:
-                        invalidate_plan_cache(row["user_id"])
-                else:
-                    row = await conn.fetchrow(
-                        "SELECT user_id FROM subscriptions WHERE stripe_subscription_id = $1",
-                        subscription_id,
-                    )
-                    await conn.execute(
-                        "UPDATE subscriptions SET status='past_due', updated_at=now() "
-                        "WHERE stripe_subscription_id=$1",
-                        subscription_id,
-                    )
-                    if row:
-                        invalidate_plan_cache(row["user_id"])
-
-    elif etype == "invoice.payment_succeeded":
-        invoice = event["data"]["object"]
-        subscription_id = invoice.get("subscription")
-        if subscription_id:
-            async with pool.acquire() as conn:
-                row = await conn.fetchrow(
-                    "SELECT user_id FROM subscriptions WHERE stripe_subscription_id = $1",
-                    subscription_id,
-                )
-                await conn.execute(
-                    "UPDATE subscriptions SET status='active', updated_at=now() "
-                    "WHERE stripe_subscription_id=$1",
-                    subscription_id,
-                )
-            if row:
-                invalidate_plan_cache(row["user_id"])
 
     return {"ok": True}
 
 
-# ── Customer portal ────────────────────────────────────────────────────────────
-
-@router.post("/portal")
-async def billing_portal(
-    return_url: str = Query(...),
-    current_user: TokenData = Depends(get_current_user),
-) -> dict:
-    """Create a Stripe customer portal session and return the URL."""
-    settings = get_settings()
-    if not settings.stripe_secret_key:
-        raise HTTPException(503, detail="Billing not configured")
-    try:
-        pool = await get_pool()
-    except RuntimeError:
-        raise HTTPException(503, detail="Database not available")
-    sub_row = await _get_or_create_subscription(pool, current_user.user_id)
-    customer_id = sub_row["stripe_customer_id"] if sub_row else None
-    if not customer_id:
-        raise HTTPException(400, detail="No billing account found. Please subscribe first.")
-    stripe = _get_stripe()
-    session = stripe.billing_portal.Session.create(customer=customer_id, return_url=return_url)
-    return {"url": session.url}
-
-
-# ── Change plan ────────────────────────────────────────────────────────────────
-
-class ChangePlanIn(BaseModel):
-    plan_id: str = Field(..., description="Target plan ID", example="pro")
-    region: str = Field(default="global", description="'in' for India (INR), anything else for USD")
-
-
-@router.post("/change-plan")
-async def change_plan(
-    body: ChangePlanIn,
-    current_user: TokenData = Depends(get_current_user),
-) -> dict:
-    """Upgrade, downgrade, or cancel to free plan. For users without a Stripe subscription, returns checkout_required."""
-    settings = get_settings()
-    try:
-        pool = await get_pool()
-    except RuntimeError:
-        raise HTTPException(503, detail="Database not available")
-
-    sub_row = await _get_or_create_subscription(pool, current_user.user_id)
-    stripe_sub_id = sub_row["stripe_subscription_id"] if sub_row else None
-
-    # Downgrade to free
-    if body.plan_id == "free":
-        if stripe_sub_id and settings.stripe_secret_key:
-            stripe = _get_stripe()
-            stripe_sub = stripe.Subscription.modify(stripe_sub_id, cancel_at_period_end=True)
-            period_end = datetime.fromtimestamp(stripe_sub["current_period_end"], tz=timezone.utc)
-            period_end_str = period_end.strftime("%B %d, %Y")
-            async with pool.acquire() as conn:
-                await conn.execute(
-                    "UPDATE subscriptions SET plan_id='free', status='canceling', updated_at=now() WHERE user_id=$1",
-                    current_user.user_id,
-                )
-            invalidate_plan_cache(current_user.user_id)
-            return {
-                "action": "downgraded",
-                "message": f"Downgraded to Free. Paid features available until {period_end_str}.",
-            }
-        else:
-            async with pool.acquire() as conn:
-                await conn.execute(
-                    "UPDATE subscriptions SET plan_id='free', updated_at=now() WHERE user_id=$1",
-                    current_user.user_id,
-                )
-            invalidate_plan_cache(current_user.user_id)
-            return {"action": "downgraded", "message": "Downgraded to Free plan."}
-
-    # User has no paid subscription — need to go through checkout
-    if not stripe_sub_id:
-        return {
-            "action": "checkout_required",
-            "message": "Redirecting to checkout...",
-        }
-
-    # Modify existing subscription (prorate)
-    if not settings.stripe_secret_key:
-        raise HTTPException(503, detail="Billing not configured")
-
-    use_inr = body.region.lower() == "in"
-    price_col = "stripe_price_id_inr" if use_inr else "stripe_price_id_usd"
-    async with pool.acquire() as conn:
-        plan_row = await conn.fetchrow(
-            f"SELECT {price_col}, name FROM plans WHERE id = $1 AND active = TRUE",
-            body.plan_id,
-        )
-    if not plan_row or not plan_row[price_col]:
-        raise HTTPException(400, detail="Invalid plan or Stripe price not configured for this region")
-
-    stripe = _get_stripe()
-    stripe_sub = stripe.Subscription.retrieve(stripe_sub_id)
-    item_id = stripe_sub["items"]["data"][0]["id"]
-    stripe.Subscription.modify(
-        stripe_sub_id,
-        items=[{"id": item_id, "price": plan_row[price_col]}],
-        proration_behavior="create_prorations",
-    )
-    currency = "inr" if use_inr else "usd"
-    region = "in" if use_inr else "global"
+async def _link_session_to_payment_intent(pool, session: dict) -> None:
+    """Patch our placeholder Stripe row so payment_id matches the PI id."""
+    session_id = session.get("id")
+    payment_intent = session.get("payment_intent")
+    if not session_id or not payment_intent:
+        return
     async with pool.acquire() as conn:
         await conn.execute(
-            "UPDATE subscriptions SET plan_id=$1, currency=$2, region=$3, updated_at=now() WHERE user_id=$4",
-            body.plan_id, currency, region, current_user.user_id,
+            """UPDATE transactions SET payment_id = $1, updated_at = now()
+               WHERE payment_gateway = 'stripe' AND payment_id = $2
+                 AND status = 'pending'""",
+            payment_intent, session_id,
         )
-    invalidate_plan_cache(current_user.user_id)
-    return {
-        "action": "changed",
-        "message": f"Plan changed to {plan_row['name']}. Prorated charges applied.",
-    }
 
 
-# ── Cancel subscription ────────────────────────────────────────────────────────
+async def _handle_stripe_success(pool, payment_intent: dict) -> None:
+    pi_id = payment_intent.get("id")
+    if not pi_id:
+        return
+    metadata = payment_intent.get("metadata") or {}
+    user_id_str = metadata.get("user_id")
+    plan_id = metadata.get("plan_id")
+    queries_str = metadata.get("queries_included") or "0"
 
-@router.post("/cancel")
-async def cancel_subscription(
-    current_user: TokenData = Depends(get_current_user),
-) -> dict:
-    """Cancel subscription at period end. User keeps access until then."""
-    settings = get_settings()
-    if not settings.stripe_secret_key:
-        raise HTTPException(503, detail="Billing not configured")
+    if not user_id_str or not plan_id:
+        logger.warning("Stripe PI %s missing metadata (user_id/plan_id) — cannot credit", pi_id)
+        return
+
     try:
-        pool = await get_pool()
-    except RuntimeError:
-        raise HTTPException(503, detail="Database not available")
-
-    sub_row = await _get_or_create_subscription(pool, current_user.user_id)
-    stripe_sub_id = sub_row["stripe_subscription_id"] if sub_row else None
-    if not stripe_sub_id:
-        raise HTTPException(400, detail="No active subscription to cancel")
-
-    stripe = _get_stripe()
-    stripe_sub = stripe.Subscription.modify(stripe_sub_id, cancel_at_period_end=True)
-    period_end = datetime.fromtimestamp(stripe_sub["current_period_end"], tz=timezone.utc)
-
-    async with pool.acquire() as conn:
-        await conn.execute(
-            "UPDATE subscriptions SET status='canceling', updated_at=now() WHERE user_id=$1",
-            current_user.user_id,
-        )
-    invalidate_plan_cache(current_user.user_id)
-
-    period_end_str = period_end.strftime("%B %d, %Y")
-    return {
-        "cancel_at": period_end.isoformat(),
-        "message": f"Your plan will revert to Free on {period_end_str}. You keep access until then.",
-    }
-
-
-# ── Usage ──────────────────────────────────────────────────────────────────────
-
-@router.get("/usage")
-async def get_usage(current_user: TokenData = Depends(get_current_user)) -> dict:
-    """Return comprehensive usage + features from the user's plan."""
+        user_id = UUID(user_id_str)
+    except ValueError:
+        logger.warning("Stripe PI %s has invalid user_id %r", pi_id, user_id_str)
+        return
     try:
-        pool = await get_pool()
-    except RuntimeError:
-        raise HTTPException(503, detail="Database not available")
+        queries = int(queries_str)
+    except (TypeError, ValueError):
+        queries = 0
 
-    sub_row = await _get_or_create_subscription(pool, current_user.user_id)
-    plan = await get_plan_for_user(pool, current_user.user_id)
-    month = _current_month()
+    # If we don't have a placeholder row yet (e.g. session-completed fired
+    # after PI-succeeded — rare but possible), insert one now so the
+    # idempotency check has something to land on.
+    plan = await _fetch_plan(pool, plan_id)
+    if not plan:
+        logger.warning("Stripe PI %s references unknown plan_id=%s", pi_id, plan_id)
+        return
 
-    month_start = datetime.now(timezone.utc).replace(
-        day=1, hour=0, minute=0, second=0, microsecond=0
+    await _record_transaction(
+        pool,
+        user_id=user_id,
+        plan=plan,
+        amount=int(payment_intent.get("amount", 0)),
+        currency=(payment_intent.get("currency") or "usd").lower(),
+        gateway="stripe",
+        payment_id=pi_id,
+        status="pending",
     )
 
-    async with pool.acquire() as conn:
-        usage_row = await conn.fetchrow(
-            "SELECT query_count, document_count FROM usage_tracking WHERE user_id=$1 AND month=$2",
-            current_user.user_id, month,
-        )
-        doc_row = await conn.fetchrow(
-            """SELECT count(*) AS n FROM documents d
-               JOIN projects p ON p.id = d.project_id
-               WHERE p.user_id = $1""",
-            current_user.user_id,
-        )
-        proj_row = await conn.fetchrow(
-            "SELECT count(*) AS n FROM projects WHERE user_id = $1",
-            current_user.user_id,
-        )
-        key_row = await conn.fetchrow(
-            "SELECT count(*) AS n FROM api_keys WHERE user_id = $1",
-            current_user.user_id,
-        )
-        agentic_row = await conn.fetchrow(
-            """SELECT count(*) AS n
-               FROM tool_executions te
-               JOIN projects p ON p.id = te.project_id
-               WHERE p.user_id = $1 AND te.created_at >= $2""",
-            current_user.user_id, month_start,
-        )
+    settled = await _settle_transaction(
+        pool, gateway="stripe", payment_id=pi_id, status="success"
+    )
+    if settled is None:
+        # Already settled — webhook replay. Nothing to do.
+        logger.info("Stripe PI %s already settled — skipping credit (idempotent)", pi_id)
+        return
 
-    queries_used = int(usage_row["query_count"]) if usage_row else 0
-    docs_used = int(doc_row["n"]) if doc_row else 0
-    proj_used = int(proj_row["n"]) if proj_row else 0
-    keys_used = int(key_row["n"]) if key_row else 0
-    agentic_used = int(agentic_row["n"]) if agentic_row else 0
-
-    def pct(used: int, limit: int) -> float:
-        if limit <= 0:
-            return 0.0
-        return min(100.0, round(used / limit * 100, 1))
-
-    ql = plan["query_limit"]
-    dl = plan["document_limit"]
-    pl = plan["project_limit"]
-    kl = plan["max_api_keys"]
-    al = int(plan.get("max_agentic_calls_per_month") or 0)
-
-    if _MOCK_BILLING:
-        return {
-            "plan": "enterprise",
-            "plan_name": "Enterprise (Mock)",
-            "region": "global",
-            "currency": "usd",
-            "status": "active",
-            "current_period_end": None,
-            "usage": {
-                "queries": {"used": queries_used, "limit": 999999, "percent": 0.0},
-                "documents": {"used": docs_used, "limit": 999999, "percent": 0.0},
-                "projects": {"used": proj_used, "limit": 999999, "percent": 0.0},
-                "api_keys": {"used": keys_used, "limit": 999999, "percent": 0.0},
-                "agentic_calls": {"used": agentic_used, "limit": 999999, "percent": 0.0},
-            },
-            "features": {
-                "streaming": True, "handoff": True, "export": True,
-                "remove_branding": True, "url_scraping": True, "custom_css": True,
-                "allow_agentic": True, "agentic": True,
-                "max_agentic_tools_per_project": 999,
-                "max_agentic_calls_per_month": 999999,
-                "max_file_size_mb": 500,
-                "max_scrape_pages": 9999,
-                "rate_limit_per_min": 9999,
-                "themes": "all",
-                "support": "priority",
-            },
-        }
-
-    return {
-        "plan": plan.get("id", "free"),
-        "plan_name": plan.get("name", "Free"),
-        "region": sub_row["region"] if sub_row and "region" in sub_row.keys() else "global",
-        "currency": sub_row["currency"] if sub_row and "currency" in sub_row.keys() else "usd",
-        "status": sub_row["status"] if sub_row else "active",
-        "current_period_end": (
-            sub_row["current_period_end"].isoformat()
-            if sub_row and sub_row["current_period_end"] else None
-        ),
-        "usage": {
-            "queries": {"used": queries_used, "limit": ql, "percent": pct(queries_used, ql)},
-            "documents": {"used": docs_used, "limit": dl, "percent": pct(docs_used, dl)},
-            "projects": {"used": proj_used, "limit": pl, "percent": pct(proj_used, pl)},
-            "api_keys": {"used": keys_used, "limit": kl, "percent": pct(keys_used, kl) if kl > 0 else 0.0},
-            "agentic_calls": {"used": agentic_used, "limit": al, "percent": pct(agentic_used, al)},
-        },
-        "features": {
-            "streaming": plan["allow_streaming"],
-            "handoff": plan["allow_handoff"],
-            "export": plan["allow_export"],
-            "remove_branding": plan["allow_remove_branding"],
-            "url_scraping": plan["allow_url_scraping"],
-            # Bug 2 fix: surface custom_css so the customization page can gate
-            # the textarea (was only exposed in the MOCK_BILLING branch before).
-            "custom_css": bool(plan.get("allow_custom_css", False)),
-            "allow_agentic": plan.get("allow_agentic", False),
-            "agentic": plan.get("allow_agentic", False),
-            "max_agentic_tools_per_project": int(plan.get("max_agentic_tools_per_project") or 0),
-            "max_agentic_calls_per_month": al,
-            "max_file_size_mb": plan["max_file_size_mb"],
-            "max_scrape_pages": plan["max_scrape_pages"],
-            "rate_limit_per_min": plan["rate_limit_per_min"],
-            "themes": plan["themes_available"],
-            "support": plan["support_level"],
-        },
-    }
+    await credit_queries(pool, user_id, queries or int(plan["queries_included"]), plan_id)
+    logger.info("Credited %d queries to %s via Stripe PI %s", queries, user_id, pi_id)
 
 
-# ── Subscription status ────────────────────────────────────────────────────────
+# ── PhonePe webhook ──────────────────────────────────────────────────────────
 
-@router.get("/subscription")
-async def get_subscription(current_user: TokenData = Depends(get_current_user)) -> dict:
-    """Return current subscription status."""
+@webhook_router.post("/phonepe")
+async def phonepe_webhook(request: Request) -> dict:
+    """PhonePe S2S callback.
+
+    The body is ``{"response": "<base64>"}`` and the X-VERIFY header is
+    ``sha256(base64Body + saltKey)###saltIndex``. We:
+
+      1. Verify the X-VERIFY signature (fail closed).
+      2. Decode the envelope and look up the transaction row.
+      3. Independently call the PhonePe status API as a second-line check.
+      4. Settle the transaction (idempotent via UNIQUE constraint).
+      5. Credit queries if SUCCESS.
+    """
+    body_bytes = await request.body()
+    try:
+        envelope = json.loads(body_bytes.decode("utf-8"))
+    except Exception:
+        raise HTTPException(400, detail="Invalid JSON")
+
+    body_b64 = envelope.get("response") or envelope.get("request") or ""
+    x_verify = request.headers.get("X-VERIFY", "")
+    if not body_b64 or not verify_callback_signature(body_b64, x_verify):
+        logger.warning("PhonePe callback signature check failed")
+        raise HTTPException(400, detail="Invalid signature")
+
+    try:
+        decoded = decode_callback_payload(body_b64)
+    except PhonePeError as e:
+        raise HTTPException(400, detail=str(e))
+
+    data = decoded.get("data") or {}
+    txn_id = data.get("merchantTransactionId") or decoded.get("merchantTransactionId")
+    if not txn_id:
+        raise HTTPException(400, detail="Callback missing merchantTransactionId")
+
+    code = decoded.get("code") or data.get("code") or ""
+    # PhonePe sends SUCCESS / PAYMENT_SUCCESS / PAYMENT_DECLINED / etc. The
+    # S2S response is replayable, so we *also* call the status API directly
+    # before crediting — defence in depth.
+    try:
+        status = await fetch_status(txn_id)
+        status_code = status.get("code", "")
+        status_data = status.get("data") or {}
+        responseCode = status_data.get("responseCode") or status_data.get("state") or status_code
+        is_success = status.get("success") and status_code in ("PAYMENT_SUCCESS", "SUCCESS")
+    except PhonePeError as e:
+        logger.exception("PhonePe status check failed for %s: %s", txn_id, e)
+        is_success = False
+        responseCode = "STATUS_CHECK_FAILED"
+
     try:
         pool = await get_pool()
     except RuntimeError:
         raise HTTPException(503, detail="Database not available")
-    sub_row = await _get_or_create_subscription(pool, current_user.user_id)
-    if not sub_row:
-        return {"plan": "Free", "plan_id": "free", "status": "active"}
-    return {
-        "plan": sub_row["plan_name"],
-        "plan_id": sub_row["plan_id"],
-        "status": sub_row["status"],
-        "current_period_end": (
-            sub_row["current_period_end"].isoformat()
-            if sub_row["current_period_end"] else None
-        ),
-        "stripe_customer_id": sub_row["stripe_customer_id"],
-    }
+
+    if is_success:
+        settled = await _settle_transaction(
+            pool, gateway="phonepe", payment_id=txn_id, status="success",
+        )
+        if settled:
+            await credit_queries(
+                pool,
+                UUID(str(settled["user_id"])),
+                int(settled["queries_added"]),
+                settled["plan_id"],
+            )
+            logger.info(
+                "Credited %d queries to %s via PhonePe %s",
+                settled["queries_added"], settled["user_id"], txn_id,
+            )
+    else:
+        await _settle_transaction(
+            pool, gateway="phonepe", payment_id=txn_id, status="failed",
+            error=f"PhonePe declined: code={code} responseCode={responseCode}",
+        )
+
+    return {"ok": True}

@@ -235,6 +235,10 @@ async def create_action(
             "require_confirmation": body.require_confirmation,
         },
     ))
+    # Invalidate the project's tool-schema cache so the new action shows up on
+    # the very next chat request (cache TTL is 60s otherwise).
+    from server.custom_tools import invalidate_tools_cache
+    invalidate_tools_cache(project_id)
     return _row_to_dict(row)
 
 
@@ -310,6 +314,8 @@ async def update_action(
             f"UPDATE custom_actions SET {', '.join(updates)} WHERE id = $1 RETURNING *",
             *params,
         )
+    from server.custom_tools import invalidate_tools_cache
+    invalidate_tools_cache(project_id)
     return _row_to_dict(row)
 
 
@@ -330,6 +336,9 @@ async def delete_action(
         )
     if result == "DELETE 0":
         raise HTTPException(404, detail="Action not found")
+
+    from server.custom_tools import invalidate_tools_cache
+    invalidate_tools_cache(project_id)
 
     # Bug 8 fix: audit-log deletion
     import asyncio as _asyncio_d

@@ -2,108 +2,42 @@ import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import { Link } from "wouter";
 import { Check } from "lucide-react";
+
 import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/theme-toggle";
 import {
   type Plan,
   type PlansResponse,
-  detectRegion,
-  formatQueryLimit,
-  formatDocLimit,
-  formatProjectLimit,
   supportLabel,
 } from "@/lib/plans";
+import { useDetectedRegion } from "@/lib/region";
 
-const TABLE_ROWS = [
-  { key: "queries", label: "Queries/mo" },
-  { key: "documents", label: "Documents" },
-  { key: "projects", label: "Projects" },
-  { key: "file_size", label: "File Size" },
-  { key: "api_keys", label: "API Keys" },
-  { key: "streaming", label: "Streaming" },
-  { key: "handoff", label: "Human Handoff" },
-  { key: "export", label: "Export" },
-  { key: "branding", label: "Remove Branding" },
-  { key: "scraping", label: "URL Scraping" },
-  { key: "themes", label: "Themes" },
-  { key: "support", label: "Support" },
-  { key: "rate_limit", label: "Rate Limit" },
-];
-
-function getCellValue(plan: Plan, rowKey: string): string {
-  switch (rowKey) {
-    case "queries":
-      return formatQueryLimit(plan.query_limit) + "/mo";
-    case "documents":
-      return formatDocLimit(plan.document_limit);
-    case "projects":
-      return formatProjectLimit(plan.project_limit);
-    case "file_size":
-      return `${plan.max_file_size_mb} MB`;
-    case "api_keys":
-      return plan.features.api_keys === 0
-        ? "—"
-        : plan.features.api_keys >= 9999
-        ? "Unlimited"
-        : String(plan.features.api_keys);
-    case "streaming":
-      return plan.features.streaming ? "✓" : "—";
-    case "handoff":
-      return plan.features.handoff ? "✓" : "—";
-    case "export":
-      return plan.features.export ? "✓" : "—";
-    case "branding":
-      return plan.features.remove_branding ? "✓" : "—";
-    case "scraping":
-      return plan.features.url_scraping
-        ? `✓ (${plan.features.max_scrape_pages >= 99999 ? "Unlimited" : plan.features.max_scrape_pages + " pages"})`
-        : "—";
-    case "themes":
-      return plan.features.themes === "all_custom"
-        ? "All + Custom"
-        : plan.features.themes === "all"
-        ? "All"
-        : "Limited";
-    case "support":
-      return supportLabel(plan.features.support) || "—";
-    case "rate_limit":
-      return `${plan.features.rate_limit_per_min}/min`;
-    default:
-      return "—";
-  }
-}
+const POPULAR = "pro";
+const BEST_VALUE = "starter";
 
 function PlanCard({
   plan,
-  currencySymbol,
   index,
+  currencySymbol,
 }: {
   plan: Plan;
-  currencySymbol: string;
   index: number;
+  currencySymbol: string;
 }) {
-  const isPopular = plan.id === "pro";
-  const isBestValue = plan.id === "starter";
-  const isEnterprise = plan.id === "enterprise";
+  const isFree = plan.id === "free";
+  const isPopular = plan.id === POPULAR;
+  const isBestValue = plan.id === BEST_VALUE;
 
   const features: string[] = [];
-  features.push(
-    `${formatQueryLimit(plan.query_limit)} queries/month`
-  );
-  features.push(`${formatDocLimit(plan.document_limit)} documents`);
-  features.push(`${formatProjectLimit(plan.project_limit)} projects`);
-  features.push(`Up to ${plan.max_file_size_mb} MB files`);
-  if (plan.features.api_keys > 0)
-    features.push(
-      `${plan.features.api_keys >= 9999 ? "Unlimited" : plan.features.api_keys} API keys`
-    );
+  features.push(`${(plan.queries_included ?? plan.query_limit ?? 0).toLocaleString()} queries (one-time)`);
+  features.push("Lifetime balance — never expires");
+  features.push(`${plan.document_limit.toLocaleString()} documents`);
+  features.push(`${plan.project_limit.toLocaleString()} projects`);
+  features.push(`${plan.max_file_size_mb} MB file uploads`);
   if (plan.features.streaming) features.push("Streaming responses");
   if (plan.features.handoff) features.push("Human handoff");
   if (plan.features.remove_branding) features.push("Remove branding");
-  if (plan.features.url_scraping)
-    features.push(
-      `URL scraping (${plan.features.max_scrape_pages >= 99999 ? "Unlimited" : plan.features.max_scrape_pages} pages)`
-    );
+  if (plan.features.url_scraping) features.push("URL scraping");
   if (plan.features.export) features.push("Analytics export");
   const support = supportLabel(plan.features.support);
   if (support) features.push(support);
@@ -129,18 +63,17 @@ function PlanCard({
           Best Value
         </div>
       )}
+
       <h2 className="text-lg font-semibold mb-1">{plan.name}</h2>
       <div className="flex items-baseline gap-1 mb-1">
         <span className="text-3xl font-semibold tracking-tight">
-          {plan.id === "free" ? `${currencySymbol}0` : plan.price_display}
+          {isFree ? `${currencySymbol}0` : plan.price_display}
         </span>
-        {plan.id !== "free" && (
-          <span className="text-muted-foreground text-sm">/month</span>
-        )}
-        {plan.id === "free" && (
-          <span className="text-muted-foreground text-sm">/ forever</span>
-        )}
+        <span className="text-muted-foreground text-sm">
+          {isFree ? "/ forever" : "one-time"}
+        </span>
       </div>
+
       <ul className="space-y-2.5 my-5 flex-1">
         {features.map((f, i) => (
           <li key={i} className="flex items-start gap-2 text-sm text-foreground/90">
@@ -149,13 +82,8 @@ function PlanCard({
           </li>
         ))}
       </ul>
-      {isEnterprise ? (
-        <a href="mailto:sales@botgpt.com">
-          <Button variant="outline" className="w-full rounded-full h-10 border-border">
-            Contact Sales
-          </Button>
-        </a>
-      ) : plan.id === "free" ? (
+
+      {isFree ? (
         <Link href="/signup">
           <Button variant="outline" className="w-full rounded-full h-10 border-border">
             Get Started Free
@@ -163,8 +91,14 @@ function PlanCard({
         </Link>
       ) : (
         <Link href="/signup">
-          <Button className={`w-full rounded-full h-10 ${isPopular ? "" : "bg-muted border border-border hover:bg-muted/80 text-foreground"}`}>
-            Subscribe
+          <Button
+            className={`w-full rounded-full h-10 ${
+              isPopular
+                ? ""
+                : "bg-muted border border-border hover:bg-muted/80 text-foreground"
+            }`}
+          >
+            Buy {(plan.queries_included ?? plan.query_limit ?? 0).toLocaleString()} queries
           </Button>
         </Link>
       )}
@@ -173,28 +107,32 @@ function PlanCard({
 }
 
 export default function Pricing() {
-  const [region, setRegion] = useState<string>(() => detectRegion());
+  const { region: detected, loading: regionLoading } = useDetectedRegion();
   const [data, setData] = useState<PlansResponse | null>(null);
   const [loading, setLoading] = useState(true);
-  const [showTable, setShowTable] = useState(false);
 
   useEffect(() => {
+    // Wait until region detection completes so we never fetch with USD then
+    // re-fetch with INR — that flash is what the IP-detection rework is
+    // meant to remove.
+    if (regionLoading) return;
     setLoading(true);
-    fetch(`/api/billing/plans?region=${region}`)
+    const params = detected.country
+      ? `?country=${encodeURIComponent(detected.country)}`
+      : "";
+    fetch(`/api/billing/plans${params}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => setData(d))
       .catch(() => {})
       .finally(() => setLoading(false));
-  }, [region]);
-
-  const toggleRegion = () =>
-    setRegion((r) => (r === "in" ? "global" : "in"));
+  }, [regionLoading, detected.country]);
 
   const plans = data?.plans ?? [];
-  const symbol = data?.currency_symbol ?? "$";
+  const symbol = data?.currency_symbol ?? detected.currency_symbol ?? "$";
+  const currencyCode = (data?.currency ?? detected.currency).toUpperCase();
 
   return (
-    <div className="min-h-screen bg-background text-foreground overflow-x-hidden selection:bg-primary/20">
+    <div className="min-h-screen bg-background text-foreground overflow-x-hidden">
       <nav className="fixed top-0 left-0 right-0 z-50 glass border-b border-white/5">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-4">
           <Link href="/" className="flex items-center gap-2 min-w-0">
@@ -203,9 +141,6 @@ export default function Pricing() {
           </Link>
           <div className="flex items-center gap-1 sm:gap-2 shrink-0">
             <ThemeToggle />
-            <Link href="/">
-              <Button variant="ghost" size="sm" className="hidden sm:inline-flex rounded-full h-9 px-4">Home</Button>
-            </Link>
             <Link href="/login">
               <Button variant="ghost" size="sm" className="hidden sm:inline-flex rounded-full h-9 px-4">Sign In</Button>
             </Link>
@@ -224,35 +159,23 @@ export default function Pricing() {
             className="text-center mb-10"
           >
             <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight mb-3">
-              Simple, transparent pricing
+              Pay only for what you use
             </h1>
             <p className="text-muted-foreground text-sm sm:text-base max-w-xl mx-auto mb-5">
-              Start free. Scale as you grow.
+              One-time query packs. No subscriptions, no resets, no expiry —
+              your queries stay until you use them.
             </p>
 
-            {/* Currency toggle */}
-            <div className="inline-flex items-center gap-1 p-1 rounded-full border border-border bg-muted/40">
-              <button
-                onClick={() => setRegion("global")}
-                className={`px-4 py-1.5 rounded-full text-sm font-medium transition-colors ${
-                  region !== "in"
-                    ? "bg-background text-foreground shadow-sm"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                USD ($)
-              </button>
-              <button
-                onClick={() => setRegion("in")}
-                className={`px-4 py-1.5 rounded-full text-sm font-medium transition-colors ${
-                  region === "in"
-                    ? "bg-background text-foreground shadow-sm"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                INR (₹)
-              </button>
-            </div>
+            <p className="text-xs text-muted-foreground mt-1">
+              Prices shown in {currencyCode} ({symbol})
+              {detected.country ? ` for ${detected.country}` : ""}.
+            </p>
+
+            {detected.supports_upi && (
+              <p className="text-xs text-muted-foreground mt-1">
+                UPI (PhonePe + GPay) supported for INR payments.
+              </p>
+            )}
           </motion.div>
 
           {loading ? (
@@ -261,68 +184,16 @@ export default function Pricing() {
             </div>
           ) : (
             <>
-              {/* Plan cards — horizontal scroll on mobile */}
-              <div className="flex gap-5 overflow-x-auto pb-4 snap-x snap-mandatory md:grid md:grid-cols-4 md:overflow-visible lg:grid-cols-7">
+              <div className="grid gap-5 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
                 {plans.map((plan, i) => (
-                  <div key={plan.id} className="snap-start shrink-0 w-[260px] md:w-auto">
-                    <PlanCard plan={plan} currencySymbol={symbol} index={i} />
-                  </div>
+                  <PlanCard key={plan.id} plan={plan} index={i} currencySymbol={symbol} />
                 ))}
               </div>
 
               <p className="text-center text-sm text-muted-foreground mt-8">
-                No free trials. No hidden fees. Cancel anytime.
+                700 queries per $5 across every paid tier · No subscriptions ·
+                Queries never expire
               </p>
-
-              {/* Comparison table toggle */}
-              <div className="mt-10 text-center">
-                <button
-                  onClick={() => setShowTable((v) => !v)}
-                  className="text-sm text-primary underline underline-offset-2"
-                >
-                  {showTable ? "Hide" : "Show"} full feature comparison
-                </button>
-              </div>
-
-              {showTable && (
-                <motion.div
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  className="mt-6 overflow-x-auto rounded-2xl border border-border"
-                >
-                  <table className="w-full text-sm min-w-[700px]">
-                    <thead>
-                      <tr className="border-b border-border">
-                        <th className="sticky left-0 bg-background/95 text-left py-3 px-4 font-medium text-muted-foreground min-w-[140px]">
-                          Feature
-                        </th>
-                        {plans.map((p) => (
-                          <th key={p.id} className="py-3 px-3 text-center font-medium">
-                            {p.name}
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {TABLE_ROWS.map((row, i) => (
-                        <tr
-                          key={row.key}
-                          className={i % 2 === 0 ? "bg-muted/20" : ""}
-                        >
-                          <td className="sticky left-0 bg-background/95 py-2.5 px-4 text-muted-foreground font-medium">
-                            {row.label}
-                          </td>
-                          {plans.map((p) => (
-                            <td key={p.id} className="py-2.5 px-3 text-center">
-                              {getCellValue(p, row.key)}
-                            </td>
-                          ))}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </motion.div>
-              )}
             </>
           )}
         </div>

@@ -454,7 +454,10 @@ async def _query_impl(_request: Request, req: QueryIn, t0: float, request_id: st
     #    retrieved for the current question.
     all_messages = _build_messages_with_history(context_text, bare_question, system_prompt, history_messages)
 
-    enable_tools = cfg.get("enable_actions", True)
+    # Default OFF: most chatbots are pure Q&A. Loading the built-in tool catalog
+    # (~340 tokens of schema) on every query is pure waste unless the operator
+    # opted in via `enable_actions=true` in chatbot_config.
+    enable_tools = bool(cfg.get("enable_actions", False))
     all_tools = await get_tools_for_project(pool, project_id) if enable_tools else []
     call_kwargs: dict = {
         "model": chat_model,
@@ -696,7 +699,7 @@ async def query_stream(
 
     all_messages = _build_messages_with_history(context_text, bare_question, system_prompt, history_messages)
 
-    enable_tools = cfg.get("enable_actions", True)
+    enable_tools = bool(cfg.get("enable_actions", False))
     all_tools = await get_tools_for_project(pool, project_id) if enable_tools else []
 
     async def _gen():

@@ -1,6 +1,7 @@
 import type { ElementType } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { motion, AnimatePresence } from "framer-motion";
+import { ComingSoonGate } from "@/components/ComingSoonGate";
 import {
   Headphones, TrendingUp, Map, Users, BookOpen,
   ShoppingCart, Target, Code2, CheckCircle2, Loader2, Sparkles, X,
@@ -106,7 +107,7 @@ function TemplateCard({
   );
 }
 
-export default function Templates() {
+function TemplatesInner() {
   const { projectId, token } = useAuth();
   const queryClient = useQueryClient();
 
@@ -269,5 +270,13 @@ export default function Templates() {
       </div>
 
     </motion.div>
+  );
+}
+
+export default function Templates() {
+  return (
+    <ComingSoonGate flag="templates">
+      <TemplatesInner />
+    </ComingSoonGate>
   );
 }

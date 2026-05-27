@@ -32,12 +32,7 @@
 <body>
   <div id="root"></div>
   <script type="module" src="/src/main.tsx"></script>
-  <!--
-    The BotGPT widget is intentionally NOT loaded on the marketing/dashboard
-    site itself. It is intended for embedding on customer websites only.
-    For local widget development, run a separate test page that loads
-    /widget.v1.js from your local dev server.
-  -->
+  <script src="http://localhost:5055/widget.v1.js" data-project-id="2de3e978-abb5-473a-9809-5310f267fa25" data-api-base="http://localhost:5055"></script>
 </body>
 
 </html>

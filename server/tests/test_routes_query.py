@@ -214,12 +214,20 @@ def _build_widget_pool():
 
 
 async def test_widget_query_public(async_client: AsyncClient):
-    """POST /api/widget/query → works without Authorization header."""
+    """POST /api/widget/query → works without Authorization header.
+
+    Quota gates are patched out so we don't have to thread the new
+    subscriptions / users mocks into the explicit fetchrow side_effect chain
+    — those are exercised separately in test_billing.py / test_widget_public.py.
+    """
     pool = _build_widget_pool()
 
     with patch("server.routes.widget_public.get_pool", AsyncMock(return_value=pool)), \
          patch("server.routes.widget_public.get_embeddings_batch",
                AsyncMock(return_value=[FAKE_EMBEDDING])), \
+         patch("server.usage.is_quota_exhausted", AsyncMock(return_value=False)), \
+         patch("server.usage.check_query_limit", AsyncMock(return_value=None)), \
+         patch("server.usage.increment_query_usage", AsyncMock(return_value=None)), \
          patch("server.routes.widget_public.async_openai") as mock_ai:
 
         msg = MagicMock(); msg.content = "Widget answer here."
@@ -260,6 +268,9 @@ async def test_widget_query_html_stripped(async_client: AsyncClient):
 
     with patch("server.routes.widget_public.get_pool", AsyncMock(return_value=pool)), \
          patch("server.routes.widget_public.get_embeddings_batch", side_effect=capture_embed), \
+         patch("server.usage.is_quota_exhausted", AsyncMock(return_value=False)), \
+         patch("server.usage.check_query_limit", AsyncMock(return_value=None)), \
+         patch("server.usage.increment_query_usage", AsyncMock(return_value=None)), \
          patch("server.routes.widget_public.async_openai") as mock_ai:
 
         msg = MagicMock(); msg.content = "Stripped answer."
@@ -295,6 +306,11 @@ async def test_widget_query_rate_limit(async_client: AsyncClient):
     with patch("server.routes.widget_public.get_pool", AsyncMock(return_value=pool)), \
          patch("server.routes.widget_public.get_embeddings_batch",
                AsyncMock(return_value=[FAKE_EMBEDDING])), \
+         patch("server.usage.is_quota_exhausted", AsyncMock(return_value=False)), \
+         patch("server.usage.check_query_limit", AsyncMock(return_value=None)), \
+         patch("server.usage.increment_query_usage", AsyncMock(return_value=None)), \
+         patch("server.routes.widget_public.get_rate_limit_for_user",
+               AsyncMock(return_value=5)), \
          patch("server.routes.widget_public.async_openai") as mock_ai:
 
         msg = MagicMock(); msg.content = "ok"

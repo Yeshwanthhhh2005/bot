@@ -13,7 +13,15 @@
   // 1.2.0 → 1.2.1 voice perf: continuous, throttled resize, auto-restart
   // 1.2.1 → 1.2.2 voice perf v2: pre-built rec instance, mic prewarm,
   //                no dispatchEvent during stream, timing logs
-  const BOTGPT_WIDGET_VERSION = "1.2.2";
+  // 1.2.2 → 1.2.3 live transcription fix: continuous=false (Chromium was
+  //                buffering interim results), auto-stop on silence via
+  //                onend, rAF-throttled input dispatch so the textarea
+  //                grows in lockstep with the streaming transcript.
+  // 1.2.3 → 1.3.0 maximize / restore button beside the close button —
+  //                toggles a full-window panel for an immersive view.
+  // 1.3.0 → 1.3.1 maximize hides the floating launcher (no duplicate UI);
+  //                closing the panel auto-restores it.
+  const BOTGPT_WIDGET_VERSION = "1.3.1";
   try { window.BOTGPT_WIDGET_VERSION = BOTGPT_WIDGET_VERSION; } catch (_) {}
   try { console.log("BotGPT widget v" + BOTGPT_WIDGET_VERSION + " — voice input prewarmed; set window.BOTGPT_DEBUG_VOICE=true to log timing"); } catch (_) {}
 
@@ -42,7 +50,7 @@
 
   // ── i18n ─────────────────────────────────────────────────────────────────────
   var I18N = {
-    en: { placeholder: "Type a message…", send: "Send", powered: "Powered by BotGPT", typing: "Typing…", copy: "Copy", copied: "Copied!", helpful: "Helpful", not_helpful: "Not helpful", handoff_prompt: "Would you like to speak with a human agent?", handoff_yes: "Yes, connect me", handoff_no: "No thanks", handoff_email_label: "Your email address", handoff_email_placeholder: "you@example.com", handoff_submit: "Submit", handoff_confirm: "A human agent will reach out to you shortly.", handoff_skip: "Skip", mic_start: "Start voice input", mic_stop: "Stop voice input" },
+    en: { placeholder: "Type a message…", send: "Send", powered: "Powered by BotGPT", typing: "Typing…", copy: "Copy", copied: "Copied!", helpful: "Helpful", not_helpful: "Not helpful", handoff_prompt: "Would you like to speak with a human agent?", handoff_yes: "Yes, connect me", handoff_no: "No thanks", handoff_email_label: "Your email address", handoff_email_placeholder: "you@example.com", handoff_submit: "Submit", handoff_confirm: "A human agent will reach out to you shortly.", handoff_skip: "Skip", mic_start: "Start voice input", mic_stop: "Stop voice input", maximize: "Maximize", minimize: "Restore size" },
     es: { placeholder: "Escribe un mensaje…", send: "Enviar", powered: "Desarrollado por BotGPT", typing: "Escribiendo…", copy: "Copiar", copied: "¡Copiado!", helpful: "Útil", not_helpful: "No útil", handoff_prompt: "¿Deseas hablar con un agente humano?", handoff_yes: "Sí, conéctame", handoff_no: "No, gracias", handoff_email_label: "Tu correo electrónico", handoff_email_placeholder: "tu@ejemplo.com", handoff_submit: "Enviar", handoff_confirm: "Un agente humano se pondrá en contacto contigo pronto.", handoff_skip: "Omitir" },
     fr: { placeholder: "Tapez un message…", send: "Envoyer", powered: "Propulsé par BotGPT", typing: "En train d'écrire…", copy: "Copier", copied: "Copié !", helpful: "Utile", not_helpful: "Pas utile", handoff_prompt: "Souhaitez-vous parler à un agent humain ?", handoff_yes: "Oui, connectez-moi", handoff_no: "Non merci", handoff_email_label: "Votre adresse e-mail", handoff_email_placeholder: "vous@exemple.fr", handoff_submit: "Envoyer", handoff_confirm: "Un agent humain vous contactera sous peu.", handoff_skip: "Ignorer" },
     de: { placeholder: "Nachricht eingeben…", send: "Senden", powered: "Bereitgestellt von BotGPT", typing: "Tippt…", copy: "Kopieren", copied: "Kopiert!", helpful: "Hilfreich", not_helpful: "Nicht hilfreich", handoff_prompt: "Möchten Sie mit einem menschlichen Agenten sprechen?", handoff_yes: "Ja, verbinden", handoff_no: "Nein danke", handoff_email_label: "Ihre E-Mail-Adresse", handoff_email_placeholder: "sie@beispiel.de", handoff_submit: "Senden", handoff_confirm: "Ein menschlicher Agent wird sich in Kürze bei Ihnen melden.", handoff_skip: "Überspringen" },
@@ -108,6 +116,11 @@
   var inputEl = null;
   var root = null;
   var btnWrap = null;
+
+  // Maximize / restore icons — module-scoped so both createPanel() and
+  // toggle() (which resets the icon on close) can reach them.
+  var MAX_ICON_EXPAND = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>';
+  var MAX_ICON_COLLAPSE = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>';
   var starterQuestionsShown = false;
 
   var config = {
@@ -128,9 +141,53 @@
     themes_available: "limited",
     bg_color: "",
     text_color: "",
+    // New customization knobs — typing-panel + secondary-UI accents
+    input_bg_color: "",
+    ui_accent_color: "",
     language: "en",
     starter_questions: [],
+    // "online" (default) | "offline" — set from /api/widget/config and
+    // re-evaluated when a chat response reports the quota just hit zero.
+    bot_status: "online",
+    // Default OFF. Server flips this true ONLY when ALL of: plan allows
+    // handoff, operator toggle is on, AND triggers list is non-empty.
+    // showHandoffPrompt() refuses to render unless this is true — that's
+    // what stops the "Talk to a human?" prompt from appearing on free-trial
+    // projects when a turn happens to be low-confidence.
+    handoff_available: false,
   };
+
+  // Flag mirroring config.bot_status. Single source of truth used by the
+  // input-disable logic and the SSE / non-streaming response handlers so a
+  // mid-session quota-hit immediately locks the input.
+  var isOffline = false;
+
+  // Apply (or revert) the offline visual + interaction state across the
+  // widget. Safe to call before the panel is mounted (no-ops on missing
+  // elements). Idempotent — calling it twice with the same arg is fine.
+  function setBotStatus(status) {
+    isOffline = (status === "offline");
+    config.bot_status = isOffline ? "offline" : "online";
+    var root = document.getElementById("botgpt-root");
+    if (root) {
+      if (isOffline) root.classList.add("botgpt-offline");
+      else root.classList.remove("botgpt-offline");
+      var lbl = root.querySelector(".botgpt-status-text");
+      if (lbl) lbl.textContent = isOffline ? "Offline" : "Online";
+      var inp = root.querySelector(".botgpt-input");
+      if (inp) {
+        inp.disabled = isOffline;
+        if (isOffline) {
+          inp.dataset.botgptOriginalPlaceholder = inp.placeholder || "";
+          inp.placeholder = "Support unavailable — try again later";
+        } else if (inp.dataset.botgptOriginalPlaceholder !== undefined) {
+          inp.placeholder = inp.dataset.botgptOriginalPlaceholder;
+        }
+      }
+      var sendBtn = root.querySelector(".botgpt-send");
+      if (sendBtn) sendBtn.disabled = isOffline;
+    }
+  }
 
   // ── Helpers ──────────────────────────────────────────────────────────────────
   function hexToRgba(hex, alpha) {
@@ -223,9 +280,34 @@
       "#botgpt-root .botgpt-online-dot{width:6px;height:6px;border-radius:50%;background:#4ade80;flex-shrink:0;margin:0;padding:0}" +
       "@keyframes botgpt-pulse{0%,100%{box-shadow:0 0 0 0 rgba(74,222,128,.5)}70%{box-shadow:0 0 0 4px rgba(74,222,128,0)}}" +
       "#botgpt-root .botgpt-online-dot{animation:botgpt-pulse 2s ease-out infinite}" +
+      // Offline state — red dot, no pulse, "Offline" label styling. Toggled
+      // by setBotStatus() when /api/widget/config reports the project owner
+      // has burned through their query balance, or when a chat response
+      // tells us the quota just hit zero.
+      "#botgpt-root.botgpt-offline .botgpt-online-dot{background:#ef4444;animation:none;box-shadow:none}" +
+      "#botgpt-root.botgpt-offline .botgpt-status-text{color:rgba(255,255,255,.85)}" +
+      "#botgpt-root.botgpt-offline .botgpt-input{cursor:not-allowed;opacity:.65}" +
       "#botgpt-root .botgpt-close{width:30px;height:30px;border:none;border-radius:50%;background:rgba(0,0,0,.18);cursor:pointer;display:flex;align-items:center;justify-content:center;color:#fff;transition:background .15s,transform .12s;flex-shrink:0;padding:0;margin:0}" +
       "#botgpt-root .botgpt-close:hover{background:rgba(0,0,0,.32);transform:scale(1.08)}" +
       "#botgpt-root .botgpt-close:active{transform:scale(.9)}" +
+      // Maximize / restore toggle — sits left of the close button, same chip
+      // styling as close, swaps icon based on #botgpt-root.botgpt-maximized.
+      "#botgpt-root .botgpt-maximize{width:30px;height:30px;border:none;border-radius:50%;background:rgba(0,0,0,.18);cursor:pointer;display:flex;align-items:center;justify-content:center;color:#fff;transition:background .15s,transform .12s;flex-shrink:0;padding:0;margin:0}" +
+      "#botgpt-root .botgpt-maximize:hover{background:rgba(0,0,0,.32);transform:scale(1.08)}" +
+      "#botgpt-root .botgpt-maximize:active{transform:scale(.9)}" +
+      // Hide the maximize button when the panel is already fullscreen — on
+      // small screens (mobile breakpoint) and on the explicit /embed/<id>
+      // fullscreen mode, there's nothing larger to maximize to.
+      "@media(max-width:500px){#botgpt-root .botgpt-maximize{display:none}}" +
+      "#botgpt-root.botgpt-fullscreen .botgpt-maximize{display:none}" +
+      // Maximized state — same visual treatment as explicit fullscreen, but
+      // toggleable. The class lives on `#botgpt-root` so we can use it to
+      // hide the launcher button (which is a sibling of the panel) without
+      // resorting to :has() — keeps Safari ≤15.3 / older Chromium working.
+      // Disable the open/close scale animation so the transition between
+      // embedded and maximized doesn't bounce.
+      "#botgpt-root.botgpt-maximized .botgpt-panel{position:fixed;top:0;right:0;bottom:0;left:0;width:100%;max-width:100%;height:100%;max-height:100%;border-radius:0;animation:none!important}" +
+      "#botgpt-root.botgpt-maximized .botgpt-btn-wrap{display:none}" +
 
       /* ── MESSAGES AREA ── */
       "#botgpt-root .botgpt-messages{flex:1;overflow-y:auto;padding:14px 12px 8px;display:flex;flex-direction:column;gap:10px;scroll-behavior:smooth;margin:0}" +
@@ -357,9 +439,16 @@
     var botBg   = config.bot_msg_color  || (th ? th.botMsgBg  : "#f3f4f6");
     var botTxt  = config.text_color     || (th ? th.panelText : "#1f2937");
     var panelBg = config.bg_color       || (th ? th.panelBg   : "#ffffff");
-    var inputBg  = th ? th.inputBg    : panelBg;
+    // Customization-page override: typing-panel background. When unset,
+    // falls back to ``panelBg`` (the themed message-area color) so the entire
+    // chat panel is visually unified — matching the Customization preview.
+    // Power-users can still pin it to white or any other color via the field.
+    var inputBg  = config.input_bg_color || panelBg;
     var inputTxt = th ? th.inputText  : "#1f2937";
     var inputBdr = th ? th.inputBorder: "rgba(0,0,0,.1)";
+    // Customization-page override: secondary-UI accent (timestamps, copy
+    // button, footer, feedback icons). Defaults to the bot-message text color.
+    var uiAccent = config.ui_accent_color || botTxt;
 
     var formBdr    = isDark ? "rgba(255,255,255,.08)" : "rgba(0,0,0,.07)";
     var botBubBdr  = isDark ? "1px solid rgba(255,255,255,.08)"  : "1px solid rgba(0,0,0,.05)";
@@ -389,6 +478,10 @@
       "#botgpt-root .botgpt-messages::-webkit-scrollbar-track{background:" + (isDark ? "rgba(255,255,255,.08)" : "rgba(0,0,0,.08)") + "!important}" +
       "#botgpt-root .botgpt-messages::-webkit-scrollbar-thumb{background:" + scrollClr + "!important;border:1px solid " + (isDark ? "rgba(0,0,0,.3)" : "rgba(255,255,255,.3)") + "!important}" +
       "#botgpt-root .botgpt-messages::-webkit-scrollbar-thumb:hover{background:" + (isDark ? "rgba(255,255,255,.65)" : "rgba(0,0,0,.65)") + "!important}" +
+      // ``inputBg`` drives ONLY the .botgpt-input field itself (the text box
+      // where the user types). The .botgpt-form wrapper (padding, mic/send
+      // buttons) and .botgpt-footer (Powered by …) both keep the panel
+      // background so the typing color stays scoped to the actual input.
       "#botgpt-root .botgpt-form{background:" + panelBg + "!important;border-top-color:" + formBdr + "!important}" +
       "#botgpt-root .botgpt-footer{background:" + panelBg + "!important;color:" + footerClr + "!important}" +
       "#botgpt-root .botgpt-input{background:" + inputBg + "!important;color:" + inputTxt + "!important;border-color:" + inputBdr + "!important}" +
@@ -408,8 +501,13 @@
       "#botgpt-root .botgpt-starter-btn{border-color:" + hexToRgba(hdr,.55) + "!important;color:" + hdr + "!important;background:" + hexToRgba(hdr,.04) + "!important}" +
       "#botgpt-root .botgpt-starter-btn:hover{background:" + hexToRgba(hdr,.14) + "!important;border-color:" + hdr + "!important;color:" + hdr + "!important}" +
       "#botgpt-root .botgpt-handoff{background:" + handoffBg + "!important;color:" + botTxt + "!important}" +
-      "#botgpt-root .botgpt-copy{border-color:" + copyBdr + "!important;color:" + botTxt + "!important}" +
-      "#botgpt-root .botgpt-ts{color:" + botTxt + "!important}";
+      // Secondary-UI elements all share ``uiAccent``: copy button, timestamps,
+      // feedback thumbs, tool-status row, mic icon stroke. Users can recolor
+      // these independently of message-bubble text from the Customization page.
+      "#botgpt-root .botgpt-copy{border-color:" + copyBdr + "!important;color:" + uiAccent + "!important}" +
+      "#botgpt-root .botgpt-ts{color:" + uiAccent + "!important}" +
+      "#botgpt-root .botgpt-feedback .botgpt-thumb{color:" + uiAccent + "!important}" +
+      "#botgpt-root .botgpt-tool-status{color:" + uiAccent + "!important}";
 
     if (config.button_shape === "icon") {
       css += "#botgpt-root .botgpt-btn{background:transparent!important;box-shadow:none!important;color:" + hdr + "!important}";
@@ -540,6 +638,13 @@
   // ── Handoff UI ───────────────────────────────────────────────────────────────
   function showHandoffPrompt() {
     if (!messagesEl) return;
+    // Hard gate: never render the "Talk to a human?" prompt unless the server
+    // explicitly says handoff is available for this project. The server already
+    // ANDs three independent conditions (plan allows handoff, operator toggle
+    // is on, at least one trigger configured) into the single boolean below.
+    // Doing the check here means low_confidence on a free-trial project just
+    // shows the bot's answer — no false "talk to human" UI, no 402 surprise.
+    if (!config.handoff_available) return;
     var container = document.createElement("div");
     container.className = "botgpt-handoff";
 
@@ -646,6 +751,13 @@
 
   // ── Streaming send ───────────────────────────────────────────────────────────
   function sendMessage(question) {
+    // Bug 1: hard guard against sending when the project owner is over
+    // quota. The input + send button are already disabled, but starter
+    // pills and programmatic callers (sendBtn click handler) can still
+    // reach this path — refuse here and let the existing Offline UI
+    // explain why.
+    if (isOffline) return;
+
     messages.push({ role: "user", content: question });
 
     // Clear the starter-question pills once the user has sent anything.
@@ -836,6 +948,14 @@
                   } else if (evt.type === "done") {
                     if (evt.session_id) { sessionId = evt.session_id; try { localStorage.setItem("botgpt_session_" + projectId, sessionId); } catch (_) {} }
                     if (evt.low_confidence) lowConfidence = true;
+                    // Operator-configured trigger matched on the backend.
+                    // Reuse the same flag that the low-confidence path uses
+                    // so showHandoffPrompt() fires after the bubble renders.
+                    if (evt.handoff) lowConfidence = true;
+                    // Bug 1: quota just hit zero (or was already exhausted
+                    // and this was the static-reply turn). Flip the widget
+                    // to Offline so the visitor can see the bot is down.
+                    if (evt.quota_exhausted) setBotStatus("offline");
                     if (toolStatusEl) { toolStatusEl.remove(); toolStatusEl = null; }
                   } else if (evt.type === "error") {
                     if (!botParts) { botParts = typingParts || appendMessage("bot", "", false); }
@@ -916,6 +1036,8 @@
           if (data && data.message_id) addFeedbackButtons(botParts, data.message_id);
         }
         if (data && data.low_confidence) showHandoffPrompt();
+        // Bug 1: non-streaming quota signal — mirror the SSE done.quota_exhausted path.
+        if (data && data.quota_exhausted) setBotStatus("offline");
       })
       .catch(function (err) {
         removeTypingIndicator();
@@ -936,7 +1058,10 @@
     starterQuestionsShown = true;
     // Clear any leftover content (e.g. from a previous open/close cycle).
     while (startersEl.firstChild) startersEl.removeChild(startersEl.firstChild);
-    qs.slice(0, 4).forEach(function (q) {
+    // Render every configured starter — the bar has max-height:40vh +
+    // overflow-y:auto (see .botgpt-starters CSS), so long lists scroll
+    // rather than push the input off-screen. Previously hard-capped at 4.
+    qs.forEach(function (q) {
       var b = document.createElement("button");
       b.type = "button";
       b.className = "botgpt-starter-btn";
@@ -983,7 +1108,12 @@
     try {
       rec = new SpeechRec();
       rec.lang = _SPEECH_LOCALE[lang] || _SPEECH_LOCALE.en;
-      rec.continuous = true;
+      // continuous=false: Chrome/Edge stream interim results word-by-word in
+      // single-utterance mode and natively auto-stop on silence (~1-2s). With
+      // continuous=true many Chromium builds buffer interim results until the
+      // utterance boundary, which made the textarea look like it only filled
+      // in after the user stopped speaking.
+      rec.continuous = false;
       rec.interimResults = true;
       rec.maxAlternatives = 1;
     } catch (_) {
@@ -1017,6 +1147,20 @@
     rec.addEventListener("audiostart", function () { _vlog("audiostart"); });
     rec.addEventListener("speechstart", function () { _vlog("speechstart — first audio captured"); });
 
+    // Throttle the auto-resize input event to ~1 per animation frame. Browsers
+    // can fire `result` 10–20× per second during live transcription and we
+    // don't want layout thrash to starve the recognition loop.
+    var resizeQueued = false;
+    function queueResize() {
+      if (resizeQueued) return;
+      resizeQueued = true;
+      var raf = window.requestAnimationFrame || function (cb) { return setTimeout(cb, 16); };
+      raf(function () {
+        resizeQueued = false;
+        try { textarea.dispatchEvent(new Event("input")); } catch (_) {}
+      });
+    }
+
     rec.addEventListener("result", function (ev) {
       var newlyFinal = "";
       var interim = "";
@@ -1026,9 +1170,10 @@
         else interim += r[0].transcript;
       }
       if (newlyFinal) finalised += newlyFinal;
-      // Direct assignment — no dispatchEvent during the live stream. Auto-
-      // resize only runs on stop() so it can never block the result loop.
       textarea.value = baseText + (baseText ? " " : "") + finalised + interim;
+      // rAF-throttled input event so the textarea grows in lockstep with the
+      // live transcript instead of waiting until stop().
+      queueResize();
       _vlog("result: +final=" + JSON.stringify(newlyFinal) + " interim=" + JSON.stringify(interim));
     });
 
@@ -1043,10 +1188,10 @@
 
     rec.addEventListener("end", function () {
       _vlog("end (userStopped=" + userStopped + ")");
-      // Transparent auto-restart unless user explicitly stopped.
-      if (!userStopped && listening) {
-        try { rec.start(); _vlog("auto-restart"); return; } catch (_) {}
-      }
+      // Single-utterance mode: `end` fires when the browser detects silence
+      // (or when the user clicked the button). Either way the transcript is
+      // final — auto-stop instead of auto-restart, matching the documented
+      // "mic turns off when you pause" UX.
       stop();
     });
 
@@ -1133,9 +1278,21 @@
     var onlineDot = document.createElement("span");
     onlineDot.className = "botgpt-online-dot";
     titleSpan.appendChild(onlineDot);
-    titleSpan.appendChild(document.createTextNode("Online"));
+    var statusText = document.createElement("span");
+    statusText.className = "botgpt-status-text";
+    statusText.textContent = (config.bot_status === "offline") ? "Offline" : "Online";
+    titleSpan.appendChild(statusText);
     titleDiv.appendChild(titleStrong);
     titleDiv.appendChild(titleSpan);
+
+    // Maximize / restore — toggles `botgpt-maximized` on #botgpt-root so the
+    // panel expands AND the launcher button hides via CSS sibling rules.
+    var maxBtn = document.createElement("button");
+    maxBtn.type = "button";
+    maxBtn.className = "botgpt-maximize";
+    maxBtn.setAttribute("aria-label", t("maximize") || "Maximize");
+    maxBtn.setAttribute("title", t("maximize") || "Maximize");
+    maxBtn.innerHTML = MAX_ICON_EXPAND;
 
     var closeBtn = document.createElement("button");
     closeBtn.type = "button";
@@ -1145,6 +1302,7 @@
 
     header.appendChild(avatar);
     header.appendChild(titleDiv);
+    header.appendChild(maxBtn);
     header.appendChild(closeBtn);
 
     // Messages
@@ -1235,6 +1393,19 @@
     inputEl = textarea;
 
     closeBtn.addEventListener("click", toggle);
+    maxBtn.addEventListener("click", function () {
+      // Class lives on the root so a single state both maximizes the panel
+      // and hides the floating launcher (which is a sibling, not a child,
+      // of the panel).
+      var isMax = root && root.classList.toggle("botgpt-maximized");
+      maxBtn.innerHTML = isMax ? MAX_ICON_COLLAPSE : MAX_ICON_EXPAND;
+      var label = isMax ? (t("minimize") || "Restore") : (t("maximize") || "Maximize");
+      maxBtn.setAttribute("aria-label", label);
+      maxBtn.setAttribute("title", label);
+      // Refocus the input so keyboard users don't lose context after the
+      // viewport reflows.
+      try { if (inputEl) inputEl.focus(); } catch (_) {}
+    });
     form.addEventListener("submit", function (e) {
       e.preventDefault();
       var q = (textarea.value || "").trim();
@@ -1282,6 +1453,19 @@
   function toggle() {
     if (open) {
       open = false;
+      // Exit the maximized state on close so the floating launcher button
+      // reappears in its original position (instead of staying hidden) and
+      // the panel returns to its embedded size for the next open.
+      if (root && root.classList.contains("botgpt-maximized")) {
+        root.classList.remove("botgpt-maximized");
+        var mb = panel && panel.querySelector(".botgpt-maximize");
+        if (mb) {
+          mb.innerHTML = MAX_ICON_EXPAND;
+          var lbl = t("maximize") || "Maximize";
+          mb.setAttribute("aria-label", lbl);
+          mb.setAttribute("title", lbl);
+        }
+      }
       if (panel) {
         panel.classList.remove("animating-in");
         panel.classList.add("animating-out");
@@ -1321,12 +1505,22 @@
           config.bot_msg_color   = data.bot_msg_color   || "";
           config.bg_color        = data.bg_color        || "";
           config.text_color      = data.text_color      || "";
+          config.input_bg_color  = data.input_bg_color  || "";
+          config.ui_accent_color = data.ui_accent_color || "";
           config.language        = data.language        || "en";
           config.starter_questions = Array.isArray(data.starter_questions) ? data.starter_questions : [];
           config.allow_streaming   = data.allow_streaming  !== false;
           config.show_powered_by   = data.show_powered_by  !== false;
           config.themes_available  = data.themes_available || "limited";
           config.custom_css        = data.custom_css       || "";
+          // Default OFF on any missing / non-boolean value. Server is the
+          // single source of truth — it already ANDs plan + toggle + triggers.
+          config.handoff_available = data.handoff_available === true;
+          // Bug 1: bot_status drives the Online/Offline indicator and the
+          // input lock. Apply it after the panel is mounted so the DOM is
+          // ready — applied here for the initial-config case via the cb,
+          // but if the panel mounts later we re-apply (idempotent).
+          config.bot_status        = data.bot_status === "offline" ? "offline" : "online";
           if (config.custom_css) {
             // Defence in depth: the server sanitises custom_css via tinycss2,
             // but we ALSO scope every rule to #botgpt-root so even a bypass
@@ -1397,6 +1591,11 @@
 
       if (btn) btn.addEventListener("click", toggle);
       injectDynamicStyles();
+
+      // Apply the initial bot status now that the DOM is mounted. If the
+      // project owner is over quota the indicator + input lock take effect
+      // immediately, before the user even tries to send a message.
+      setBotStatus(config.bot_status);
 
       if (fullscreen) {
         // Open immediately — fullscreen mode has no launcher button.

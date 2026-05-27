@@ -1,0 +1,349 @@
+/**
+ * BotGPT Admin API client.
+ *
+ * Hits the real FastAPI server at /api/admin/*. The function signatures are
+ * the same as the original mock layer — the rest of the frontend doesn't
+ * need to know whether data comes from localStorage or Postgres.
+ *
+ * Auth: an access token from /api/admin/auth/login is stored in
+ * sessionStorage and attached to every request as `Authorization: Bearer …`.
+ */
+import type {
+  AdminUser,
+  AnalyticsBundle,
+  AuditEntry,
+  Notification,
+  NotifAudience,
+  NotifType,
+  PlatformSettings,
+  PlatformUser,
+  Plan,
+  PlanTier,
+  Review,
+  Ticket,
+  Transaction,
+  OverviewMetrics,
+  TicketStatus,
+  TicketPriority,
+  AdminRole,
+} from "./types";
+
+const TOKEN_KEY = "botgpt-admin-token-v1";
+
+const API_BASE = (import.meta.env.VITE_ADMIN_API_BASE as string | undefined) ?? "";
+
+export function getToken(): string | null {
+  return sessionStorage.getItem(TOKEN_KEY);
+}
+export function setToken(t: string | null) {
+  if (t) sessionStorage.setItem(TOKEN_KEY, t);
+  else sessionStorage.removeItem(TOKEN_KEY);
+}
+
+class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+async function request<T>(
+  method: string,
+  path: string,
+  body?: unknown,
+  opts?: { auth?: boolean }
+): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  if (opts?.auth !== false) {
+    const token = getToken();
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+  }
+  const res = await fetch(`${API_BASE}${path}`, {
+    method,
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+
+  if (res.status === 401 && opts?.auth !== false) {
+    setToken(null);
+    // Trigger a soft reload to bounce back to login.
+    if (typeof window !== "undefined") {
+      const onLogin = window.location.pathname === "/login";
+      if (!onLogin) window.location.href = "/login";
+    }
+  }
+
+  if (!res.ok) {
+    let detail = res.statusText;
+    try {
+      const data = await res.json();
+      detail = (data && (data.detail || data.message)) || detail;
+      if (Array.isArray(detail)) detail = detail.map((d) => d.msg ?? JSON.stringify(d)).join("; ");
+    } catch {
+      // fall through
+    }
+    throw new ApiError(res.status, String(detail));
+  }
+  if (res.status === 204) return undefined as T;
+  return (await res.json()) as T;
+}
+
+// ── auth ──────────────────────────────────────────────────────────────────────
+
+export async function login(
+  email: string,
+  password: string
+): Promise<{ needs2FA: true; pendingToken: string } | { needs2FA: false; admin: AdminUser }> {
+  const data = await request<{
+    access_token?: string;
+    needs_2fa?: boolean;
+    pending_token?: string;
+    admin?: AdminUser;
+  }>("POST", "/api/admin/auth/login", { email, password }, { auth: false });
+  if (data.needs_2fa && data.pending_token) {
+    return { needs2FA: true, pendingToken: data.pending_token };
+  }
+  if (!data.access_token || !data.admin) throw new Error("Malformed login response");
+  setToken(data.access_token);
+  return { needs2FA: false, admin: data.admin };
+}
+
+export async function verify2FA(pendingToken: string, code: string): Promise<AdminUser> {
+  const data = await request<{ access_token: string; admin: AdminUser }>(
+    "POST",
+    "/api/admin/auth/verify-2fa",
+    { pending_token: pendingToken, code },
+    { auth: false }
+  );
+  setToken(data.access_token);
+  return data.admin;
+}
+
+export async function fetchCurrentAdmin(): Promise<AdminUser | null> {
+  if (!getToken()) return null;
+  try {
+    return await request<AdminUser>("GET", "/api/admin/auth/me");
+  } catch (err) {
+    if ((err as ApiError).status === 401) return null;
+    throw err;
+  }
+}
+
+export async function logout(): Promise<void> {
+  try {
+    await request("POST", "/api/admin/auth/logout");
+  } catch {
+    // best-effort
+  }
+  setToken(null);
+}
+
+// ── overview & analytics ──────────────────────────────────────────────────────
+
+export async function getOverviewMetrics(): Promise<OverviewMetrics> {
+  return request("GET", "/api/admin/overview");
+}
+
+export async function getAnalytics(): Promise<AnalyticsBundle> {
+  return request("GET", "/api/admin/analytics");
+}
+
+// ── users ─────────────────────────────────────────────────────────────────────
+
+export async function listUsers(): Promise<PlatformUser[]> {
+  const data = await request<{ users: PlatformUser[] }>("GET", "/api/admin/users?limit=1000");
+  return data.users;
+}
+export async function getUser(id: string): Promise<PlatformUser | null> {
+  try {
+    return await request<PlatformUser>("GET", `/api/admin/users/${id}`);
+  } catch (err) {
+    if ((err as ApiError).status === 404) return null;
+    throw err;
+  }
+}
+async function patchStatus(id: string, status: PlatformUser["status"]) {
+  await request("PATCH", `/api/admin/users/${id}/status`, { status });
+}
+export async function suspendUser(id: string) { await patchStatus(id, "suspended"); return getUser(id); }
+export async function reactivateUser(id: string) { await patchStatus(id, "active"); return getUser(id); }
+export async function resetQueryLimit(id: string, queries: number) {
+  await request("POST", `/api/admin/users/${id}/reset-queries`, { queries });
+  return getUser(id);
+}
+export async function overrideUserPlan(id: string, plan: PlanTier) {
+  await request("POST", `/api/admin/users/${id}/override-plan`, { plan });
+  return getUser(id);
+}
+export async function deleteUser(id: string) {
+  await request("DELETE", `/api/admin/users/${id}`);
+}
+// Unused in real-data mode but keep signature so UserDetail compiles.
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+export async function updateUser(id: string, patch: Partial<PlatformUser>, _note?: string) {
+  if (patch.status) await patchStatus(id, patch.status);
+  if (patch.plan) await overrideUserPlan(id, patch.plan);
+  return getUser(id);
+}
+
+// ── transactions & plans ──────────────────────────────────────────────────────
+
+export async function listTransactions(): Promise<Transaction[]> {
+  const data = await request<{ transactions: Transaction[] }>(
+    "GET",
+    "/api/admin/billing/transactions?limit=2000"
+  );
+  return data.transactions;
+}
+export async function listPlans(): Promise<Plan[]> {
+  const data = await request<{ plans: Plan[] }>("GET", "/api/admin/billing/plans");
+  return data.plans;
+}
+export async function updatePlan(id: PlanTier, patch: Partial<Plan>) {
+  const body: Record<string, unknown> = {};
+  if (patch.price_usd !== undefined) body.price_usd = patch.price_usd;
+  if (patch.queries_included !== undefined) body.queries_included = patch.queries_included;
+  if (patch.is_active !== undefined) body.is_active = patch.is_active;
+  await request("PATCH", `/api/admin/billing/plans/${id}`, body);
+  const all = await listPlans();
+  return all.find((p) => p.id === id) ?? (patch as Plan);
+}
+
+// ── reviews ───────────────────────────────────────────────────────────────────
+
+export async function listReviews(): Promise<Review[]> {
+  const data = await request<{ reviews: Review[] }>("GET", "/api/admin/reviews?limit=500");
+  return data.reviews;
+}
+export async function updateReview(id: string, patch: Partial<Review>) {
+  const body: Record<string, unknown> = {};
+  if (patch.status) body.status = patch.status;
+  if (patch.admin_note !== undefined) body.admin_note = patch.admin_note;
+  await request("PATCH", `/api/admin/reviews/${id}`, body);
+  const all = await listReviews();
+  return all.find((r) => r.id === id) ?? ({ id, ...patch } as Review);
+}
+
+// ── tickets ───────────────────────────────────────────────────────────────────
+
+export async function listTickets(): Promise<Ticket[]> {
+  const data = await request<{ tickets: Ticket[] }>("GET", "/api/admin/complaints?limit=500");
+  return data.tickets.map((t) => ({ ...t, thread: t.thread ?? [] }));
+}
+export async function getTicket(id: string): Promise<Ticket | null> {
+  try {
+    return await request<Ticket>("GET", `/api/admin/complaints/${id}`);
+  } catch (err) {
+    if ((err as ApiError).status === 404) return null;
+    throw err;
+  }
+}
+export async function setTicketStatus(id: string, status: TicketStatus) {
+  await request("PATCH", `/api/admin/complaints/${id}/status`, { status });
+  return getTicket(id);
+}
+export async function updateTicket(id: string, patch: Partial<Ticket>) {
+  if (patch.status) await request("PATCH", `/api/admin/complaints/${id}/status`, { status: patch.status });
+  if (patch.priority) await request("PATCH", `/api/admin/complaints/${id}/priority`, { priority: patch.priority });
+  return getTicket(id);
+}
+export async function postTicketReply(
+  id: string,
+  body: string,
+  internal: boolean,
+  _authorName: string
+) {
+  await request("POST", `/api/admin/complaints/${id}/reply`, { body, internal });
+  return getTicket(id);
+}
+
+// ── notifications (broadcasts) ────────────────────────────────────────────────
+
+export async function listNotifications(): Promise<Notification[]> {
+  const data = await request<{ notifications: Notification[] }>("GET", "/api/admin/notifications");
+  return data.notifications;
+}
+export async function sendNotification(
+  input: Omit<Notification, "id" | "delivery_status" | "recipient_count">
+) {
+  const body: Record<string, unknown> = {
+    title: input.title,
+    message: input.message,
+    type: input.type,
+    audience: normalizeAudience(input.audience),
+  };
+  if (input.scheduled_for) body.scheduled_for = input.scheduled_for;
+  await request("POST", "/api/admin/notifications", body);
+}
+export async function cancelScheduledNotification(id: string) {
+  await request("POST", `/api/admin/notifications/${id}/cancel`);
+}
+
+function normalizeAudience(a: NotifAudience): Record<string, unknown> {
+  // The backend uses `from` (a Python reserved-ish word) via an alias.
+  // The FE type's `signup_range` already matches; pass-through is fine.
+  return a as unknown as Record<string, unknown>;
+}
+
+// ── settings ─────────────────────────────────────────────────────────────────
+
+export async function getSettings(): Promise<PlatformSettings> {
+  return request("GET", "/api/admin/settings");
+}
+export async function updateSettings(patch: Partial<PlatformSettings>) {
+  await request("PATCH", "/api/admin/settings", patch);
+  return getSettings();
+}
+export async function setFeatureFlag(key: string, enabled: boolean) {
+  await request("PATCH", `/api/admin/settings/flags/${encodeURIComponent(key)}`, { enabled });
+  const s = await getSettings();
+  return s.feature_flags.find((f) => f.key === key)!;
+}
+
+// ── admin accounts ────────────────────────────────────────────────────────────
+
+export async function listAdmins(): Promise<AdminUser[]> {
+  const data = await request<{ admins: AdminUser[] }>("GET", "/api/admin/admins");
+  return data.admins;
+}
+export async function createAdmin(
+  input: Omit<AdminUser, "id" | "created_at" | "last_login_at"> & { temporary_password?: string }
+) {
+  await request("POST", "/api/admin/admins", {
+    email: input.email,
+    name: input.name,
+    role: input.role,
+    twofa_enabled: input.twofa_enabled,
+    temporary_password: input.temporary_password ?? "TempPass" + Math.random().toString(36).slice(2, 10) + "!1",
+  });
+  const all = await listAdmins();
+  return all.find((a) => a.email.toLowerCase() === input.email.toLowerCase())!;
+}
+export async function updateAdmin(id: string, patch: Partial<AdminUser> & { password?: string }) {
+  const body: Record<string, unknown> = {};
+  if (patch.role) body.role = patch.role as AdminRole;
+  if (patch.name) body.name = patch.name;
+  if (patch.twofa_enabled !== undefined) body.twofa_enabled = patch.twofa_enabled;
+  if (patch.password) body.password = patch.password;
+  await request("PATCH", `/api/admin/admins/${id}`, body);
+  const all = await listAdmins();
+  return all.find((a) => a.id === id)!;
+}
+export async function deleteAdmin(id: string) {
+  await request("DELETE", `/api/admin/admins/${id}`);
+}
+
+// ── audit ────────────────────────────────────────────────────────────────────
+
+export async function listAudit(): Promise<AuditEntry[]> {
+  const data = await request<{ entries: AuditEntry[] }>("GET", "/api/admin/audit?limit=1000");
+  return data.entries;
+}
+
+// ── legacy no-ops kept for API parity with the old mock layer ────────────────
+export function resetDatabase() {
+  /* no-op in real-data mode */
+}
+export function setAuditActor() {
+  /* server tracks the actor from the bearer token; no-op on the client */
+}

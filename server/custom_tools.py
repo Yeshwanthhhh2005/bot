@@ -33,7 +33,28 @@ _PLAN_ACTION_LIMITS: dict[str, int] = {
 }
 
 
-# ── Tool list ─────────────────────────────────────────────────────────────────
+# ── Tool list (per-project, in-process cached) ────────────────────────────────
+
+# Tool schemas are large (~340 tokens for built-ins alone + ~100 per custom
+# action) but change only when the operator edits a custom action. Cache the
+# fully-built list per-project so we don't pay the DB round-trip + JSON parse
+# on every chat request. ``invalidate_tools_cache(project_id)`` is called from
+# the custom-action CRUD endpoints whenever a tool is added/edited/disabled.
+_tools_cache: dict[str, list[dict]] = {}
+_TOOLS_CACHE_TTL = 60.0  # seconds — short, so disabling a tool takes effect quickly
+_tools_cache_at: dict[str, float] = {}
+
+
+def invalidate_tools_cache(project_id: UUID | str | None = None) -> None:
+    """Drop the cached tool list for a project (or all projects when None)."""
+    if project_id is None:
+        _tools_cache.clear()
+        _tools_cache_at.clear()
+        return
+    key = str(project_id)
+    _tools_cache.pop(key, None)
+    _tools_cache_at.pop(key, None)
+
 
 async def get_tools_for_project(pool, project_id: UUID) -> list[dict]:
     """
@@ -43,6 +64,12 @@ async def get_tools_for_project(pool, project_id: UUID) -> list[dict]:
     earlier `id.hex[:12]` truncation introduced.
     """
     from server.function_tools import BUILT_IN_TOOLS
+
+    cache_key = str(project_id)
+    now = time.monotonic()
+    cached_at = _tools_cache_at.get(cache_key, 0.0)
+    if cache_key in _tools_cache and (now - cached_at) < _TOOLS_CACHE_TTL:
+        return _tools_cache[cache_key]
 
     tools = list(BUILT_IN_TOOLS)
 
@@ -84,6 +111,8 @@ async def get_tools_for_project(pool, project_id: UUID) -> list[dict]:
     except Exception:
         logger.exception("get_tools_for_project: failed for project %s", project_id)
 
+    _tools_cache[cache_key] = tools
+    _tools_cache_at[cache_key] = now
     return tools
 
 

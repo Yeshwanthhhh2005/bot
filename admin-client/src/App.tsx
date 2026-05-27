@@ -1,0 +1,68 @@
+import { Route, Router, Switch, useLocation } from "wouter";
+import { useEffect } from "react";
+import { useAuth } from "@/hooks/useAuth";
+import Login from "@/pages/Login";
+import Overview from "@/pages/Overview";
+import Users from "@/pages/Users";
+import UserDetail from "@/pages/UserDetail";
+import Subscriptions from "@/pages/Subscriptions";
+import Analytics from "@/pages/Analytics";
+import Reviews from "@/pages/Reviews";
+import Complaints from "@/pages/Complaints";
+import ComplaintDetail from "@/pages/ComplaintDetail";
+import Notifications from "@/pages/Notifications";
+import Settings from "@/pages/Settings";
+import AuditLogs from "@/pages/AuditLogs";
+import NotFound from "@/pages/NotFound";
+
+export default function App() {
+  const { user, loading } = useAuth();
+  const [location, setLocation] = useLocation();
+
+  useEffect(() => {
+    if (!loading && !user && location !== "/login") {
+      setLocation("/login");
+    }
+    if (!loading && user && location === "/login") {
+      setLocation("/");
+    }
+  }, [user, loading, location, setLocation]);
+
+  if (loading) {
+    return (
+      <div className="flex h-screen w-screen items-center justify-center">
+        <div className="h-6 w-6 rounded-full border-2 border-muted-foreground border-t-foreground animate-spin" />
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <Router>
+        <Switch>
+          <Route path="/login" component={Login} />
+          <Route component={Login} />
+        </Switch>
+      </Router>
+    );
+  }
+
+  return (
+    <Router>
+      <Switch>
+        <Route path="/" component={Overview} />
+        <Route path="/users" component={Users} />
+        <Route path="/users/:id" component={UserDetail} />
+        <Route path="/subscriptions" component={Subscriptions} />
+        <Route path="/analytics" component={Analytics} />
+        <Route path="/reviews" component={Reviews} />
+        <Route path="/complaints" component={Complaints} />
+        <Route path="/complaints/:id" component={ComplaintDetail} />
+        <Route path="/notifications" component={Notifications} />
+        <Route path="/settings" component={Settings} />
+        <Route path="/audit" component={AuditLogs} />
+        <Route component={NotFound} />
+      </Switch>
+    </Router>
+  );
+}

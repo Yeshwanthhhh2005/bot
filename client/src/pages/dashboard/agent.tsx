@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
+import { ComingSoonGate } from "@/components/ComingSoonGate";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Plus, Trash2, Loader2, Wrench, ShieldAlert, KeyRound,
@@ -1896,7 +1897,7 @@ function TestStepCard({ step, onToggle }: { step: TestToolStep; onToggle: () => 
 
 // ── Main Page ──────────────────────────────────────────────────────────────────
 
-export default function AgentPage() {
+function AgentPageInner() {
   const { token, projectId } = useAuth();
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -2904,5 +2905,13 @@ Keep responses under 200 words unless explicitly asked for more.`}</pre>
         token={token}
       />
     </PlanGate>
+  );
+}
+
+export default function AgentPage() {
+  return (
+    <ComingSoonGate flag="agenticBot">
+      <AgentPageInner />
+    </ComingSoonGate>
   );
 }

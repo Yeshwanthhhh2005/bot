@@ -66,8 +66,14 @@ async def test_widget_config_returns_correct_fields(async_client: AsyncClient):
         "theme_color": "#ff0000",
         "welcome_message": "Hello! How can I help?",
     }
+    # Endpoint now SELECTs handoff_enabled + handoff_triggers as well so it can
+    # compute the handoff_available flag — the mock row needs those columns
+    # (default off / empty for tests that don't care).
     conn = _make_conn(fetchrow_side_effect=[
-        {"widget_config": widget_cfg, "chatbot_config": {}},  # main config fetch
+        {
+            "widget_config": widget_cfg, "chatbot_config": {},
+            "handoff_enabled": False, "handoff_triggers": [],
+        },
     ])
     pool = _make_pool(conn)
 
@@ -84,6 +90,8 @@ async def test_widget_config_returns_correct_fields(async_client: AsyncClient):
     assert data["bot_name"] == "SupportBot"
     assert data["theme_color"] == "#ff0000"
     assert data["welcome_message"] == "Hello! How can I help?"
+    # Free plan + toggle off → handoff_available must be false.
+    assert data["handoff_available"] is False
 
 
 @pytest.mark.asyncio
@@ -175,9 +183,14 @@ async def test_widget_query_invalid_project_returns_404(async_client: AsyncClien
 
 @pytest.mark.asyncio
 async def test_widget_query_rate_limit_returns_429(async_client: AsyncClient):
-    """POST /api/widget/query returns 429 when the IP rate limit is exceeded."""
+    """POST /api/widget/query returns 429 when the IP rate limit is exceeded.
+
+    The owner_row SELECT reads ``allowed_origins`` (added during the embed
+    audit) — the mock must include it or the route 500s on KeyError before
+    the rate-limit check runs.
+    """
     conn = _make_conn(fetchrow_side_effect=[
-        {"user_id": TEST_USER_ID, "chatbot_config": {}},
+        {"user_id": TEST_USER_ID, "chatbot_config": {}, "allowed_origins": []},
     ])
     pool = _make_pool(conn)
 

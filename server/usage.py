@@ -1,19 +1,19 @@
 """
-Plan enforcement and usage tracking.
+Plan enforcement and query-pack quota accounting.
 
-Exports:
-    get_plan_for_user       — full plan row (cached 60s per user)
-    check_query_limit       — raise 402 if monthly queries >= limit
-    check_document_limit    — raise 402 if doc count >= limit
-    check_project_limit     — raise 402 if project count >= limit
-    check_api_key_limit     — raise 402 if api_key count >= limit (0 = no access)
-    check_file_size_limit   — raise 402 if file_size_bytes > plan max_file_size_mb
-    check_scrape_limit      — raise 402 if scraping not allowed or page_count > max
-    check_feature_access    — raise 402 for boolean feature flags
-    check_agentic_allowed   — raise 402 when plan lacks allow_agentic
-    get_rate_limit_for_user — return rate_limit_per_min from plan
-    increment_query_usage   — upsert query_count for current month
-    increment_document_usage — upsert document_count for current month
+This module switched from monthly subscription quotas to lifetime query-pack
+balances in Phase Query-Packs (migration 016):
+
+* ``check_query_limit`` now consults ``subscriptions.remaining_queries`` and
+  raises 402 ("buy more queries") when the balance hits 0. Queries never
+  expire and never reset monthly.
+* ``increment_query_usage`` decrements ``remaining_queries`` atomically and
+  bumps ``total_queries_used``. The old ``usage_tracking`` row is still
+  written for analytics continuity.
+* Feature gating (streaming, agentic, file size, …) still keys on the user's
+  *current* ``plan_id``. When a user buys a pack, ``plan_id`` is set to that
+  pack and ``last_paid_plan_id`` records the highest-priced plan they've
+  ever bought — that's what unlocks features.
 """
 from __future__ import annotations
 
@@ -43,10 +43,12 @@ def _get_plan_cache():
 _FREE_PLAN: dict = {
     "id": "free",
     "name": "Free",
-    "query_limit": 100,
+    "query_limit": 15,
+    "queries_included": 15,
+    "is_one_time": True,
     "document_limit": 3,
     "project_limit": 1,
-    "max_file_size_mb": 5,
+    "max_file_size_mb": 1,
     "max_api_keys": 0,
     "max_scrape_pages": 0,
     "rate_limit_per_min": 5,
@@ -76,15 +78,35 @@ _FREE_PLAN: dict = {
 # Plans not listed here fall through to the "lower" profile.
 HIGHER_TIER_PLAN_IDS: set[str] = {"pro", "business", "scale", "enterprise"}
 
+# ── Cost-optimised RAG profiles ──────────────────────────────────────────────
+# top_k went from 10/50 → 6/12 after the LLM-cost audit showed RAG context was
+# the single biggest waste line: most questions need 2–4 chunks; sending 50 was
+# blowing ~25K input tokens per Pro query without measurably better recall.
+# A cheap claim-overlap re-ranker now runs after hybrid retrieval (see
+# _retrieve_chunks_hybrid → _rerank_chunks) and trims to the truly relevant
+# subset, so smaller top_k doesn't hurt answer quality.
 RAG_TIER_PROFILES: dict[str, dict] = {
     "lower": {
-        "top_k": 10,
-        "max_context_chars": 15000,
-        "max_tokens": {"short": 300, "medium": 800, "detailed": 1500},
+        # top_k history: 50 (initial) → 6 (cost audit) → 4 (cost pass) → 8.
+        # Last bump back UP after a real bug: NPT-004 questions failed to
+        # surface their chunk at top_k=4 because the question 'What is NPT 4'
+        # FTS-matches 14 chunks ('npt' & '4'), the precise -004 chunk got
+        # buried, and the re-ranker can only re-order what was retrieved.
+        # 8 gives the re-ranker enough headroom to recover the right chunk;
+        # the cheap claim-overlap rerank then trims down to 3–5 for the LLM.
+        # Net cost vs top_k=4 is ~+30% input tokens on the lower tier; well
+        # worth it for the recall lift.
+        "top_k": 8,
+        "max_context_chars": 6000,   # ~1,500 tokens
+        # medium default 800 → 400: real RAG outputs average ~250 tokens. The
+        # 800 budget was rarely hit; lowering it trims occasional rambling
+        # tails and saves ~5% of total per-turn cost. Users on "detailed"
+        # length still get the full budget.
+        "max_tokens": {"short": 300, "medium": 400, "detailed": 1500},
     },
     "higher": {
-        "top_k": 50,
-        "max_context_chars": 100000,
+        "top_k": 12,
+        "max_context_chars": 12000,  # ~3,000 tokens
         "max_tokens": {"short": 500, "medium": 1500, "detailed": 4096},
     },
 }
@@ -148,6 +170,10 @@ async def get_plan_for_user(pool, user_id: UUID) -> dict:
 
     try:
         async with pool.acquire() as conn:
+            # Resolve feature plan from last_paid_plan_id if set, otherwise
+            # fall back to the user's current plan_id. This means a user who
+            # bought "Pro" once retains Pro features even after their query
+            # balance runs out — they just can't ask questions anymore.
             row = await conn.fetchrow(
                 """SELECT p.id, p.name, p.query_limit, p.document_limit, p.project_limit,
                           p.max_file_size_mb, p.max_api_keys, p.max_scrape_pages,
@@ -156,10 +182,12 @@ async def get_plan_for_user(pool, user_id: UUID) -> dict:
                           p.allow_url_scraping, p.allow_agentic, p.analytics_level,
                           p.themes_available, p.support_level, p.price_usd_cents,
                           p.price_inr_paise,
+                          COALESCE(p.queries_included, 0) AS queries_included,
+                          COALESCE(p.is_one_time, TRUE) AS is_one_time,
                           COALESCE(p.max_agentic_tools_per_project, 0) AS max_agentic_tools_per_project,
                           COALESCE(p.max_agentic_calls_per_month, 0) AS max_agentic_calls_per_month
                    FROM subscriptions s
-                   JOIN plans p ON p.id = s.plan_id
+                   JOIN plans p ON p.id = COALESCE(s.last_paid_plan_id, s.plan_id)
                    WHERE s.user_id = $1""",
                 user_id,
             )
@@ -175,36 +203,203 @@ async def get_plan_for_user(pool, user_id: UUID) -> dict:
     return plan
 
 
+async def get_query_balance(pool, user_id: UUID) -> dict:
+    """Return the user's lifetime query-pack balance.
+
+    Shape: ``{"remaining": int, "purchased": int, "used": int}``. Auto-creates
+    a free-tier row (with the 15-query bonus) when none exists so first-time
+    users aren't blocked.
+    """
+    try:
+        async with pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """SELECT remaining_queries, total_queries_purchased, total_queries_used
+                   FROM subscriptions WHERE user_id = $1""",
+                user_id,
+            )
+            if not row:
+                row = await conn.fetchrow(
+                    """INSERT INTO subscriptions (user_id, plan_id, status, remaining_queries)
+                       VALUES ($1, 'free', 'active', 15)
+                       ON CONFLICT (user_id) DO NOTHING
+                       RETURNING remaining_queries, total_queries_purchased, total_queries_used""",
+                    user_id,
+                )
+        if not row:
+            return {"remaining": 15, "purchased": 0, "used": 0}
+        return {
+            "remaining": int(row["remaining_queries"]),
+            "purchased": int(row["total_queries_purchased"]),
+            "used": int(row["total_queries_used"]),
+        }
+    except Exception as e:
+        logger.warning("get_query_balance: DB error for %s: %s", user_id, e)
+        # Fail open so a transient DB blip doesn't lock everyone out. The
+        # decrement still has to win the UPDATE so we never *over*-credit.
+        return {"remaining": 1, "purchased": 0, "used": 0}
+
+
 def invalidate_plan_cache(user_id: UUID) -> None:
     """Remove a user's plan from the cache (call after subscription changes)."""
     _get_plan_cache().delete(str(user_id))
 
 
-async def check_query_limit(pool, user_id: UUID) -> None:
-    """Raise HTTP 402 if monthly query count >= plan's query_limit."""
-    if _MOCK_BILLING:
-        return
-    plan = await get_plan_for_user(pool, user_id)
-    limit = plan["query_limit"]
-    month = _current_month()
+async def _has_unlimited_access(pool, user_id: UUID) -> bool:
+    """True when this user is exempt from the query-pack quota.
+
+    Currently keyed off ``users.is_admin``. Admins get unlimited widget +
+    dashboard queries on their own projects — useful for ops accounts and
+    in-house test projects that shouldn't deplete. Fail-open on DB error
+    (return False) so a transient blip can't accidentally grant unlimited
+    access.
+    """
+    try:
+        async with pool.acquire() as conn:
+            row = await conn.fetchrow("SELECT is_admin FROM users WHERE id = $1", user_id)
+        return bool(row and row["is_admin"])
+    except Exception as e:
+        logger.warning("_has_unlimited_access: DB error for %s: %s", user_id, e)
+        return False
+
+
+async def is_quota_exhausted(pool, user_id: UUID) -> bool:
+    """Soft variant of ``check_query_limit`` — returns True/False instead of raising.
+
+    Used by the widget endpoints so the chatbot can return a static
+    "Support is currently unavailable" reply (and the widget can flip to an
+    "Offline" indicator) without surfacing an HTTP 402 to the visitor.
+
+    Mirrors ``check_query_limit``'s read but skips the side-effects
+    (notification fan-out, free-tier auto-seed). Fail-open on DB error.
+
+    NOTE: intentionally does NOT honor ``MOCK_BILLING``. The widget is the
+    customer-facing surface — the 15-query limit must be enforced even in
+    dev so operators can verify the offline state works. The dashboard-test
+    "Test Agent" bypass goes through ``is_test_mode`` at the route level
+    instead, which is what we actually want.
+
+    Admin bypass: users flagged ``is_admin = TRUE`` are never exhausted.
+    """
+    if await _has_unlimited_access(pool, user_id):
+        return False
     try:
         async with pool.acquire() as conn:
             row = await conn.fetchrow(
-                "SELECT query_count FROM usage_tracking WHERE user_id = $1 AND month = $2",
-                user_id, month,
+                "SELECT remaining_queries FROM subscriptions WHERE user_id = $1",
+                user_id,
             )
-        used = int(row["query_count"]) if row else 0
     except Exception as e:
-        logger.warning("check_query_limit: DB error for %s: %s", user_id, e)
-        return  # non-fatal: allow request through
+        logger.warning("is_quota_exhausted: DB error for %s: %s", user_id, e)
+        return False
+    if not row:
+        # No subscription row yet — first widget hit will seed it via
+        # check_query_limit downstream, so treat as not exhausted.
+        return False
+    return int(row["remaining_queries"]) <= 0
 
-    if used >= limit:
+
+# Static reply emitted when the project owner's quota is exhausted. Kept
+# short and operator-neutral so it works for any deployment.
+QUOTA_EXHAUSTED_MESSAGE = (
+    "Support is currently unavailable. Please try again later or contact us directly."
+)
+
+
+async def check_query_limit(pool, user_id: UUID) -> None:
+    """Raise HTTP 402 if the user has 0 queries remaining (admins exempt).
+
+    On the query-pack model queries are a lifetime balance: ``remaining_queries``
+    on the user's subscriptions row. We auto-create a row with the 15-query
+    free-tier bonus on first call so new signups can ask 15 things before
+    being asked to pay.
+
+    Admin bypass: users flagged ``is_admin = TRUE`` are never rejected. The
+    short-circuit is here (not later) so admin accounts also skip the
+    threshold-notification fan-out, which would otherwise spam the bell for
+    an account that can't actually run out.
+    """
+    if _MOCK_BILLING:
+        return
+    if await _has_unlimited_access(pool, user_id):
+        return
+    purchased = 0
+    try:
+        async with pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """SELECT remaining_queries, total_queries_purchased
+                   FROM subscriptions WHERE user_id = $1""",
+                user_id,
+            )
+            if not row:
+                # First-time user — seed with free-tier bonus.
+                await conn.execute(
+                    """INSERT INTO subscriptions (user_id, plan_id, status, remaining_queries)
+                       VALUES ($1, 'free', 'active', 15)
+                       ON CONFLICT (user_id) DO NOTHING""",
+                    user_id,
+                )
+                remaining = 15
+            else:
+                remaining = int(row["remaining_queries"])
+                purchased = int(row["total_queries_purchased"] or 0)
+    except Exception as e:
+        # Fail open on transient DB error so a Postgres hiccup doesn't 402
+        # every user. The decrement step is what guarantees we never go
+        # negative even on a race.
+        logger.warning("check_query_limit: DB error for %s: %s", user_id, e)
+        return
+
+    # Fire a low-balance threshold notification before raising. We notify at
+    # ~80% used; for the free tier (15 queries) that's when remaining drops to
+    # 3 or less. Wrapped in try/except so this never blocks the actual check.
+    try:
+        baseline = purchased if purchased > 0 else 15
+        used = max(0, baseline - remaining)
+        if baseline > 0 and remaining > 0 and (used / baseline) >= 0.8:
+            from server.notifications import create_notification
+            await create_notification(
+                pool,
+                user_id=user_id,
+                category="limits",
+                severity="warning",
+                title="You're running low on queries",
+                description=(
+                    f"You've used {used} of your {baseline} queries "
+                    f"({remaining} remaining). Top up to keep your bot running."
+                ),
+                link="/app/pricing",
+                metadata={"remaining": remaining, "baseline": baseline},
+                dedupe_key=f"limits:threshold-80:{user_id}",
+            )
+    except Exception:
+        logger.exception("check_query_limit: threshold notification failed")
+
+    if remaining <= 0:
+        plan = await get_plan_for_user(pool, user_id)
         plan_id = plan.get("id", "free")
-        plan_name = plan.get("name", "Free")
-        raise _upgrade_error(
-            plan_id,
-            f"Your {plan_name} plan allows {limit:,} queries/month. "
-            f"You've used {used:,}. Upgrade to continue.",
+        try:
+            from server.notifications import create_notification
+            await create_notification(
+                pool,
+                user_id=user_id,
+                category="limits",
+                severity="error",
+                title="You've hit your message limit",
+                description="Upgrade your plan or buy a query pack to continue.",
+                link="/app/pricing",
+                metadata={"remaining": 0, "current_plan": plan_id},
+                dedupe_key=f"limits:exhausted:{user_id}",
+            )
+        except Exception:
+            logger.exception("check_query_limit: exhausted notification failed")
+        raise HTTPException(
+            status_code=402,
+            detail={
+                "detail": "You've used all your queries. Top up to continue.",
+                "remaining": 0,
+                "upgrade_url": "/app/pricing",
+                "current_plan": plan_id,
+            },
         )
 
 
@@ -420,19 +615,99 @@ async def get_rate_limit_for_user(pool, user_id: UUID) -> int:
 
 
 async def increment_query_usage(pool, user_id: UUID) -> None:
-    """Upsert query_count for current month (increments by 1)."""
+    """Atomically debit 1 query from the user's balance.
+
+    Uses a guarded UPDATE so we never go negative even under concurrent
+    requests. Also bumps the analytics counter in ``usage_tracking`` so
+    existing dashboards keep working.
+
+    Admin bypass: users flagged ``is_admin = TRUE`` keep their balance
+    untouched so the dashboard isn't constantly showing them "queries used".
+    Analytics rows still get written so the admin can see their own usage.
+    """
+    if await _has_unlimited_access(pool, user_id):
+        # Still mirror to usage_tracking so the admin's own analytics
+        # dashboards show real activity — they just don't pay for it.
+        month = _current_month()
+        try:
+            async with pool.acquire() as conn:
+                await conn.execute(
+                    """INSERT INTO usage_tracking (user_id, month, query_count, document_count)
+                       VALUES ($1, $2, 1, 0)
+                       ON CONFLICT (user_id, month) DO UPDATE
+                       SET query_count = usage_tracking.query_count + 1""",
+                    user_id, month,
+                )
+        except Exception as e:
+            logger.debug("increment_query_usage(admin): analytics mirror failed for %s: %s", user_id, e)
+        return
     month = _current_month()
     try:
         async with pool.acquire() as conn:
-            await conn.execute(
-                """INSERT INTO usage_tracking (user_id, month, query_count, document_count)
-                   VALUES ($1, $2, 1, 0)
-                   ON CONFLICT (user_id, month) DO UPDATE
-                   SET query_count = usage_tracking.query_count + 1""",
-                user_id, month,
-            )
+            async with conn.transaction():
+                # Guarded debit: only succeeds if remaining > 0.
+                updated = await conn.fetchval(
+                    """UPDATE subscriptions
+                          SET remaining_queries = remaining_queries - 1,
+                              total_queries_used = total_queries_used + 1,
+                              updated_at = now()
+                        WHERE user_id = $1 AND remaining_queries > 0
+                       RETURNING remaining_queries""",
+                    user_id,
+                )
+                if updated is None:
+                    logger.info("increment_query_usage: user %s has no balance to debit", user_id)
+
+                # Mirror to usage_tracking for analytics continuity.
+                await conn.execute(
+                    """INSERT INTO usage_tracking (user_id, month, query_count, document_count)
+                       VALUES ($1, $2, 1, 0)
+                       ON CONFLICT (user_id, month) DO UPDATE
+                       SET query_count = usage_tracking.query_count + 1""",
+                    user_id, month,
+                )
     except Exception as e:
         logger.warning("increment_query_usage: failed for %s: %s", user_id, e)
+
+
+async def credit_queries(
+    pool,
+    user_id: UUID,
+    queries: int,
+    plan_id: str,
+) -> None:
+    """Add ``queries`` to the user's balance after a successful purchase.
+
+    Called from the payment webhook. ``plan_id`` becomes both the user's
+    current plan and (if it's higher-priced than what they had) their
+    ``last_paid_plan_id`` for feature gating.
+    """
+    if queries <= 0:
+        return
+    try:
+        async with pool.acquire() as conn:
+            await conn.execute(
+                """INSERT INTO subscriptions (
+                       user_id, plan_id, status, remaining_queries,
+                       total_queries_purchased, last_paid_plan_id, updated_at
+                   ) VALUES ($1, $2, 'active', $3, $3, $2, now())
+                   ON CONFLICT (user_id) DO UPDATE SET
+                       remaining_queries = subscriptions.remaining_queries + EXCLUDED.remaining_queries,
+                       total_queries_purchased = subscriptions.total_queries_purchased + EXCLUDED.remaining_queries,
+                       plan_id = EXCLUDED.plan_id,
+                       last_paid_plan_id = (
+                           SELECT id FROM plans
+                            WHERE id IN (subscriptions.last_paid_plan_id, EXCLUDED.plan_id)
+                            ORDER BY price_usd_cents DESC LIMIT 1
+                       ),
+                       status = 'active',
+                       updated_at = now()""",
+                user_id, plan_id, queries,
+            )
+        invalidate_plan_cache(user_id)
+    except Exception as e:
+        logger.error("credit_queries: failed to credit %d queries to %s: %s", queries, user_id, e)
+        raise
 
 
 async def check_agentic_allowed(pool, user_id: UUID) -> None:

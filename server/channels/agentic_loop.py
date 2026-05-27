@@ -34,10 +34,13 @@ from uuid import UUID, uuid4
 
 logger = logging.getLogger(__name__)
 
-_MAX_ITERATIONS = 6
+_MAX_ITERATIONS = 4               # was 6; 4 is enough for any realistic tool chain
 _HISTORY_SUMMARIZE_AT = 40
 _TOKEN_BUDGET = 100_000
 _MODEL = "gpt-4o"
+# Use the cheap model for history summarisation regardless of the turn model.
+# A 500-token recap doesn't justify gpt-4o ($2.50/M in vs $0.15/M for mini).
+_SUMMARIZER_MODEL = "gpt-4o-mini"
 _FALLBACK_MESSAGE = (
     "I wasn't able to complete that request. "
     "Would you like me to connect you with a human agent?"
@@ -210,6 +213,15 @@ async def _summarize_history(history: list[dict], llm_client, model: str = _MODE
     """
     Compress a long history list into one summary system message.
     Falls back to the last 10 messages on any failure.
+
+    Always summarises via the cheap model (_SUMMARIZER_MODEL) regardless of
+    the caller's turn model. The summary is a few hundred tokens — paying
+    gpt-4o or claude-opus rates for it is pure waste.
+
+    Important: when the *turn* model is Anthropic, we still need to summarise
+    using whichever client the caller handed us, because mixing providers
+    mid-turn would require swapping clients. In that case we summarise with
+    the caller's client at its own model rate (rare path).
     """
     history_text = "\n".join(
         f"{m['role'].capitalize()}: {m.get('content') or ''}"
@@ -217,8 +229,14 @@ async def _summarize_history(history: list[dict], llm_client, model: str = _MODE
         if isinstance(m.get("content"), str)
     )[:12_000]
 
+    # Use the cheap summariser when the caller's client supports it (OpenAI).
+    # The Anthropic client's summarize() will accept any of its model names —
+    # for those callers we keep the caller's model.
+    from server.llm_client import ANTHROPIC_MODELS as _ANT
+    summary_model = model if model in _ANT else _SUMMARIZER_MODEL
+
     try:
-        summary = await llm_client.summarize(history_text, model)
+        summary = await llm_client.summarize(history_text, summary_model)
         if summary:
             return [{"role": "system", "content": f"[Prior conversation summary]\n{summary}"}]
     except Exception as exc:

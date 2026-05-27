@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { CheckCircle2, XCircle, Loader2, ExternalLink, AlertCircle, Copy, Check, Send } from "lucide-react";
+import { ComingSoonGate } from "@/components/ComingSoonGate";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -1214,7 +1215,7 @@ function ComingSoonCard({ logo, name, description }: {
 
 // ── Main page ─────────────────────────────────────────────────────────────────
 
-export default function Integrations() {
+function IntegrationsInner() {
   const { token, projectId } = useAuth();
   const { toast } = useToast();
   const [slackRefreshKey, setSlackRefreshKey] = useState(0);
@@ -1266,5 +1267,13 @@ export default function Integrations() {
         <ToolIntegrationsSection token={token} projectId={projectId} />
       </div>
     </div>
+  );
+}
+
+export default function Integrations() {
+  return (
+    <ComingSoonGate flag="integrations">
+      <IntegrationsInner />
+    </ComingSoonGate>
   );
 }

@@ -60,16 +60,28 @@ def test_placeholder_detection_does_not_false_positive(value):
 # ── Production validator behaviour ────────────────────────────────────────────
 
 
+@pytest.fixture(autouse=True)
+def _s3_env_present(monkeypatch):
+    """The validator checks S3_BUCKET / AWS_* env vars when storage_backend=s3.
+    Set them by default so the happy-path tests don't trip; individual tests
+    can monkeypatch.delenv to exercise the missing-creds branch.
+    """
+    monkeypatch.setenv("S3_BUCKET", "test-bucket")
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIATESTKEY")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "test-secret-access-key")
+
+
 def _prod_settings(**overrides) -> Settings:
     base = {
         "environment": "production",
         "database_url": "postgresql://real:real@neon.example.com/db",
         "openai_api_key": "sk-proj-realopenaikey12345",
-        "supabase_jwt_secret": "real-secret-base64-or-similar-string",
+        "supabase_jwt_secret": "real-secret-base64-or-similar-string-long-enough",
         "cors_origins": "https://app.example.com,https://www.example.com",
         "storage_backend": "s3",
         "mock_billing": False,
         "allow_debug_endpoints": False,
+        "public_base_url": "https://api.example.com",
     }
     base.update(overrides)
     return Settings(**base)
@@ -166,3 +178,93 @@ def test_multiple_errors_aggregated(monkeypatch):
         storage_backend="local",
     ))
     assert len(errors) >= 3
+
+
+# ── PUBLIC_BASE_URL ───────────────────────────────────────────────────────────
+
+def test_missing_public_base_url_rejected(monkeypatch):
+    """PUBLIC_BASE_URL is required so embed snippets + payment callbacks work."""
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    monkeypatch.delenv("BOTGPT_BYPASS_PROD_VALIDATOR", raising=False)
+    errors = validate_production_config(_prod_settings(public_base_url=""))
+    assert any("PUBLIC_BASE_URL" in e for e in errors), errors
+
+
+def test_placeholder_public_base_url_rejected(monkeypatch):
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    monkeypatch.delenv("BOTGPT_BYPASS_PROD_VALIDATOR", raising=False)
+    errors = validate_production_config(_prod_settings(
+        public_base_url="https://your-api.example.com",   # 'your-' placeholder pattern
+    ))
+    assert any("PUBLIC_BASE_URL" in e for e in errors), errors
+
+
+def test_http_public_base_url_rejected(monkeypatch):
+    """Plain HTTP (no s) is refused — embed on HTTPS sites blocks mixed content."""
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    monkeypatch.delenv("BOTGPT_BYPASS_PROD_VALIDATOR", raising=False)
+    errors = validate_production_config(_prod_settings(
+        public_base_url="http://api.example.com",
+    ))
+    assert any("HTTPS" in e for e in errors), errors
+
+
+# ── WIDGET_BASE_URL ───────────────────────────────────────────────────────────
+
+def test_widget_base_url_empty_is_ok(monkeypatch):
+    """WIDGET_BASE_URL is optional — empty means 'use PUBLIC_BASE_URL'."""
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    monkeypatch.delenv("BOTGPT_BYPASS_PROD_VALIDATOR", raising=False)
+    assert validate_production_config(_prod_settings(widget_base_url="")) == []
+
+
+def test_http_widget_base_url_rejected(monkeypatch):
+    """If set, WIDGET_BASE_URL must also be HTTPS."""
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    monkeypatch.delenv("BOTGPT_BYPASS_PROD_VALIDATOR", raising=False)
+    errors = validate_production_config(_prod_settings(
+        widget_base_url="http://widget.example.com",
+    ))
+    assert any("WIDGET_BASE_URL" in e and "HTTPS" in e for e in errors), errors
+
+
+# ── S3 storage credentials ────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("missing", [
+    "S3_BUCKET",
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+])
+def test_s3_missing_required_env_rejected(monkeypatch, missing):
+    """Storage backend = s3 but a required env var missing → refuse boot."""
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    monkeypatch.delenv("BOTGPT_BYPASS_PROD_VALIDATOR", raising=False)
+    monkeypatch.delenv(missing, raising=False)
+    errors = validate_production_config(_prod_settings(storage_backend="s3"))
+    assert any(missing in e for e in errors), (
+        f"validator should mention missing var {missing}; got: {errors}"
+    )
+
+
+# ── JWT secret length sanity ──────────────────────────────────────────────────
+
+def test_short_jwt_secret_rejected(monkeypatch):
+    """A short non-placeholder JWT secret is almost certainly a typo —
+    Supabase JWT secrets are ≥40 chars."""
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    monkeypatch.delenv("BOTGPT_BYPASS_PROD_VALIDATOR", raising=False)
+    # 20 chars — too short, but doesn't match any placeholder pattern.
+    errors = validate_production_config(_prod_settings(
+        supabase_jwt_secret="abcdef1234567890XYZW",
+    ))
+    assert any("SUPABASE_JWT_SECRET" in e and "short" in e.lower() for e in errors), errors
+
+
+def test_normal_length_jwt_secret_passes(monkeypatch):
+    """≥32 char JWT secret is fine."""
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    monkeypatch.delenv("BOTGPT_BYPASS_PROD_VALIDATOR", raising=False)
+    errors = validate_production_config(_prod_settings(
+        supabase_jwt_secret="x" * 40,
+    ))
+    assert not any("SUPABASE_JWT_SECRET" in e and "short" in e.lower() for e in errors), errors

@@ -1,9 +1,10 @@
 import { motion } from "framer-motion";
 import {
   UploadCloud, Code, Brain, Key, HelpCircle, CheckCircle,
-  FileText, ChevronDown, Terminal,
+  FileText, ChevronDown, Terminal, AlertCircle,
 } from "lucide-react";
 import { useState } from "react";
+import { HelpAndComplaints } from "@/components/HelpAndComplaints";
 
 // ── Accordion ──────────────────────────────────────────────────────────────────
 function FaqItem({ q, a }: { q: string; a: string }) {
@@ -51,6 +52,12 @@ export default function Help() {
         <h1 className="text-3xl font-semibold tracking-tight">Help & Documentation</h1>
         <p className="text-muted-foreground mt-2">Everything you need to get the most out of BotGPT.</p>
       </div>
+
+      {/* ── Help & Complaints (formal ticketing) — placed at the top so
+          users in distress reach it first; docs sit below for browsing. ── */}
+      <Section icon={AlertCircle} title="Help & Complaints">
+        <HelpAndComplaints />
+      </Section>
 
       {/* ── Getting Started ── */}
       <Section icon={CheckCircle} title="Getting Started">

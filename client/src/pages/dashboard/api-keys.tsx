@@ -8,6 +8,7 @@ import { parseApiError } from "@/lib/api-error";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { validate, apiKeySchema } from "@/lib/validation";
+import { ComingSoonGate } from "@/components/ComingSoonGate";
 
 interface ApiKey {
   id: string;
@@ -32,7 +33,7 @@ function timeAgo(iso: string): string {
   return new Date(iso).toLocaleDateString();
 }
 
-export default function ApiKeys() {
+function ApiKeysInner() {
   const { token } = useAuth();
   const { usage, isLoading: planLoading } = usePlan();
   const [keys, setKeys] = useState<ApiKey[]>([]);
@@ -260,5 +261,13 @@ export default function ApiKeys() {
         </code>
       </div>
     </motion.div>
+  );
+}
+
+export default function ApiKeys() {
+  return (
+    <ComingSoonGate flag="apiKeys">
+      <ApiKeysInner />
+    </ComingSoonGate>
   );
 }

@@ -41,6 +41,7 @@ from server.routes import (
     settings_routes, widget_public,
 )
 from server.routes import conversations, stream, billing, api_keys, handoffs, ai_assist, leads, webhooks as webhooks_routes, templates as templates_routes
+from server.routes import embed_config as embed_config_routes
 from server.routes import slack as slack_routes
 from server.routes import teams as teams_routes
 from server.routes import contacts as contacts_routes
@@ -62,6 +63,21 @@ from server.routes import evals as evals_routes
 from server.routes import egress_log as egress_log_routes
 from server.routes import webhook_receiver as webhook_receiver_routes
 from server.routes import quick_questions as quick_questions_routes
+from server.routes import notifications as notifications_routes
+from server.routes import reviews as reviews_routes
+from server.routes import complaints as complaints_routes
+from server.routes import specific_questions as specific_questions_routes
+from server.routes.admin import (
+    auth as admin_auth_routes,
+    overview as admin_overview_routes,
+    users as admin_users_routes,
+    billing as admin_billing_routes,
+    reviews as admin_reviews_routes,
+    complaints as admin_complaints_routes,
+    notifications as admin_notifications_routes,
+    settings as admin_settings_routes,
+    audit as admin_audit_routes,
+)
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -371,6 +387,85 @@ def _cors_config():
 
 _origins, _credentials = _cors_config()
 
+
+# ── Widget-path CORS middleware (any-origin for public widget surfaces) ───────
+#
+# The standard CORSMiddleware below uses a single allowlist for the whole app,
+# which is correct for the dashboard but wrong for the embed widget — that
+# surface MUST work on any third-party domain (Shopify, WordPress, custom
+# sites, etc.). Security on the widget path is enforced at the route level
+# via the per-project ``allowed_origins`` whitelist + the public widget token,
+# not via CORS.
+#
+# This middleware runs BEFORE the standard CORSMiddleware and short-circuits
+# only on widget paths. Everything else passes through to the standard CORS
+# stack which keeps the dashboard locked to the configured allowlist.
+_WIDGET_CORS_PATH_PREFIXES = (
+    "/api/widget/",
+    "/widget.v1.js",
+    "/widget-preview",
+    # The widget config endpoint is mounted at /api/widget/config and is
+    # already covered by the /api/widget/ prefix above; listed here for clarity.
+)
+
+# Headers the widget actually sends. Keep tight so a stray header doesn't
+# fail the preflight (which would manifest as a silent fetch error in the
+# browser console with no obvious cause).
+_WIDGET_CORS_ALLOW_HEADERS = (
+    "Content-Type, Authorization, X-BotGPT-Project-Id, X-BotGPT-Test, "
+    "X-Requested-With, Accept, Origin, Referer"
+)
+
+_WIDGET_CORS_ALLOW_METHODS = "GET, POST, OPTIONS"
+
+
+def _is_widget_path(path: str) -> bool:
+    """True when ``path`` is a public widget surface that must accept any origin."""
+    return any(path.startswith(p) for p in _WIDGET_CORS_PATH_PREFIXES)
+
+
+class WidgetCORSMiddleware(BaseHTTPMiddleware):
+    """Mirror the requesting Origin on widget paths so the embed works from
+    any customer domain. Non-widget paths fall through to the next middleware.
+
+    Why not ``Access-Control-Allow-Origin: *``?  Browsers refuse ``*`` when
+    ``allow_credentials`` is true; some flows (auth cookies, signed identity
+    tokens) need credentials. Echoing the Origin is the standard pattern when
+    you want to behave like ``*`` but keep credentials open.
+    """
+
+    async def dispatch(self, request: Request, call_next):
+        if not _is_widget_path(request.url.path):
+            return await call_next(request)
+
+        origin = request.headers.get("origin")
+
+        # OPTIONS preflight — answer here without invoking the route. The
+        # actual POST/GET will be sent next; per-project allowed_origins
+        # enforcement happens there.
+        if request.method == "OPTIONS":
+            from starlette.responses import Response as _Resp
+            resp = _Resp(status_code=204)
+        else:
+            resp = await call_next(request)
+
+        if origin:
+            resp.headers["Access-Control-Allow-Origin"] = origin
+            # Tell shared caches (and the browser) that the response varies
+            # by Origin — without this, a CDN could serve a cached response
+            # with the wrong CORS header to a different origin.
+            resp.headers["Vary"] = "Origin"
+            resp.headers["Access-Control-Allow-Credentials"] = "true"
+            resp.headers["Access-Control-Allow-Methods"] = _WIDGET_CORS_ALLOW_METHODS
+            resp.headers["Access-Control-Allow-Headers"] = _WIDGET_CORS_ALLOW_HEADERS
+            resp.headers["Access-Control-Max-Age"] = "86400"
+            # Tell browsers it's safe to fetch this resource cross-origin from
+            # within a different-origin <script>. Required so CDN-served
+            # widget.v1.js loads on embed sites.
+            resp.headers.setdefault("Cross-Origin-Resource-Policy", "cross-origin")
+        return resp
+
+
 # ── HTTPS redirect middleware (production only) ───────────────────────────────
 class HTTPSRedirectMiddleware(BaseHTTPMiddleware):
     """Redirect HTTP → HTTPS in production using X-Forwarded-Proto.
@@ -477,6 +572,15 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# Widget-path CORS middleware: runs BEFORE the standard CORSMiddleware in the
+# request flow (Starlette middleware is LIFO — the last add_middleware call
+# wraps the outermost layer). For widget paths it short-circuits with
+# echoed-Origin headers; for everything else it passes through to the standard
+# CORSMiddleware above. The two together give us:
+#   /api/widget/*  → any origin echoed (widget embed works on any domain)
+#   /api/*  (other) → CORSMiddleware allowlist (dashboard locked down)
+app.add_middleware(WidgetCORSMiddleware)
+
 # F1: GZip compression (minimum 500 bytes — skips small responses)
 from starlette.middleware.gzip import GZipMiddleware
 app.add_middleware(GZipMiddleware, minimum_size=500)
@@ -542,6 +646,10 @@ app.include_router(projects.router)
 app.include_router(documents.router)
 app.include_router(query.router)
 app.include_router(widget_public.router)
+# Lightweight public endpoint that tells the embed-snippet generator which
+# domain hosts widget.v1.js. Lets a production deploy split api.botgpt.com
+# (Cloud Run) from widget.botgpt.com (Cloud Storage + Cloud CDN).
+app.include_router(embed_config_routes.router)
 app.include_router(analytics.router)
 app.include_router(settings_routes.router)
 # Phase B
@@ -549,6 +657,7 @@ app.include_router(conversations.router)
 app.include_router(stream.router)
 # Phase C
 app.include_router(billing.router)
+app.include_router(billing.webhook_router)
 # Phase D
 app.include_router(api_keys.router)
 # Phase 4
@@ -586,6 +695,21 @@ app.include_router(evals_routes.router)
 app.include_router(egress_log_routes.router)
 app.include_router(webhook_receiver_routes.router)
 app.include_router(quick_questions_routes.router)
+app.include_router(notifications_routes.router)
+app.include_router(reviews_routes.router)
+app.include_router(complaints_routes.router)  # support ticketing
+app.include_router(specific_questions_routes.router)
+
+# ----- Admin Console (/api/admin/*) — standalone admin-client subdomain -----
+app.include_router(admin_auth_routes.router)
+app.include_router(admin_overview_routes.router)
+app.include_router(admin_users_routes.router)
+app.include_router(admin_billing_routes.router)
+app.include_router(admin_reviews_routes.router)
+app.include_router(admin_complaints_routes.router)
+app.include_router(admin_notifications_routes.router)
+app.include_router(admin_settings_routes.router)
+app.include_router(admin_audit_routes.router)
 
 
 # ----- Phase 5: Widget (embed script + preview page) -----
@@ -621,18 +745,30 @@ def _widget_response(request: Request):
     ETag, this gives us:
       - one tiny 304 round-trip per page load (no full re-download)
       - widget updates propagate immediately when the file changes
+
+    ``Cross-Origin-Resource-Policy: cross-origin`` is REQUIRED for the
+    script to load on third-party embed sites. Without it, Chrome's CORB
+    blocks the response with a generic "Cross-Origin Read Blocking" error
+    that's notoriously hard to debug. (The WidgetCORSMiddleware also sets
+    this via setdefault, but applying it directly here keeps the header
+    present on the 304 short-circuit path too.)
     """
     if not _widget_js_path.exists():
         return JSONResponse({"error": "Widget not found"}, status_code=404)
     etag = _get_widget_etag()
     if request.headers.get("if-none-match") == etag:
-        return StarletteResponse(status_code=304, headers={"ETag": etag, "Cache-Control": "no-cache"})
+        return StarletteResponse(status_code=304, headers={
+            "ETag": etag,
+            "Cache-Control": "no-cache",
+            "Cross-Origin-Resource-Policy": "cross-origin",
+        })
     return FileResponse(
         str(_widget_js_path),
         media_type="application/javascript",
         headers={
             "Cache-Control": "no-cache, must-revalidate",
             "ETag": etag,
+            "Cross-Origin-Resource-Policy": "cross-origin",
         },
     )
 

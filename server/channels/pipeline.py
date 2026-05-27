@@ -12,11 +12,123 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import threading
 import time
 from typing import Optional
 from uuid import UUID
 
 logger = logging.getLogger(__name__)
+
+
+# Module-level AsyncOpenAI client cache, keyed by api_key. Building a fresh
+# AsyncOpenAI() per request pays the httpx connection-pool setup cost on
+# every chat turn (~5ms wasted + a new TCP/TLS handshake on the first call).
+# `server.llm_client` already does this for the agentic path; we mirror the
+# pattern here so the cheap-and-frequent RAG turns get the same win.
+_openai_clients_cache: dict[str, "object"] = {}
+_openai_clients_lock = threading.Lock()
+
+
+def _get_openai_client(api_key: str):
+    """Return a cached AsyncOpenAI client for *api_key*, building one on first use.
+
+    Threadsafe; safe to call from concurrent coroutines. Keys with empty
+    strings are NOT cached (would mask a missing-key misconfiguration as a
+    silent 401 on every request).
+    """
+    from openai import AsyncOpenAI
+
+    key = (api_key or "").strip()
+    if not key:
+        raise ValueError("OPENAI_API_KEY is not set — required for chat completions")
+    with _openai_clients_lock:
+        client = _openai_clients_cache.get(key)
+        if client is None:
+            client = AsyncOpenAI(api_key=key, timeout=60.0, max_retries=2)
+            _openai_clients_cache[key] = client
+        return client
+
+
+# Per-million USD prices for the models the RAG path actually uses. Mirrors
+# the larger map in ``server.channels.agentic_loop._COST_MAP`` but kept local
+# so the hot path doesn't import from agentic_loop. Keep these two in sync
+# when prices change.
+_RAG_COST_MAP: dict[str, dict[str, float]] = {
+    "gpt-4o-mini": {"in": 0.15 / 1_000_000, "out": 0.60 / 1_000_000, "cached": 0.075 / 1_000_000},
+    "gpt-4o":      {"in": 2.50 / 1_000_000, "out": 10.00 / 1_000_000, "cached": 1.25 / 1_000_000},
+}
+
+# text-embedding-3-small: $0.02 / 1M input tokens. Used to attribute the
+# query-embed step's cost on RAG turns. Embedding tokens are tiny (~30 per
+# query) so the contribution is in the noise, but we still record it so the
+# dashboard shows a true total.
+_EMBEDDING_COST_PER_TOKEN = 0.02 / 1_000_000
+
+
+def _compute_rag_cost(
+    model: str,
+    prompt_tokens: int,
+    completion_tokens: int,
+    cached_tokens: int = 0,
+    embedding_tokens: int = 0,
+) -> float:
+    """Return USD spend for a single RAG turn given the model and token counts.
+
+    Mirrors agentic_loop._estimate_cost but trimmed to the RAG path's two
+    supported models. Unknown models fall back to gpt-4o-mini pricing so
+    we never emit None / 0 silently (cost dashboards then under-count).
+    """
+    rates = _RAG_COST_MAP.get(model) or _RAG_COST_MAP["gpt-4o-mini"]
+    uncached_in = max(0, prompt_tokens - cached_tokens)
+    return (
+        rates["in"] * uncached_in
+        + rates["cached"] * cached_tokens
+        + rates["out"] * completion_tokens
+        + _EMBEDDING_COST_PER_TOKEN * embedding_tokens
+    )
+
+
+async def _log_query_analytics(
+    pool,
+    *,
+    project_id: UUID,
+    question: str,
+    answer: str,
+    sources_json: str,
+    response_time_ms: int,
+    session_id: UUID | None,
+    max_similarity: float | None,
+    tier: str,
+    model: str | None = None,
+    prompt_tokens: int | None = None,
+    completion_tokens: int | None = None,
+    cached_tokens: int | None = None,
+    cost_usd: float | None = None,
+) -> None:
+    """Insert the per-turn analytics row, including token + cost telemetry.
+
+    Designed to be called via ``asyncio.create_task`` so the chat response
+    isn't blocked on the write. Never raises — failures are logged and
+    swallowed.
+    """
+    try:
+        async with pool.acquire() as conn:
+            await conn.execute(
+                """INSERT INTO queries
+                       (project_id, question, answer, sources, response_time_ms,
+                        session_id, max_similarity, tier, model,
+                        prompt_tokens, completion_tokens, cached_tokens, cost_usd)
+                   VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9,
+                           $10, $11, $12, $13)""",
+                project_id, question, answer, sources_json, response_time_ms,
+                session_id, max_similarity, tier, model,
+                prompt_tokens, completion_tokens, cached_tokens, cost_usd,
+            )
+    except Exception:
+        logger.exception(
+            "_log_query_analytics: insert failed project=%s session=%s tier=%s",
+            project_id, session_id, tier,
+        )
 
 
 def _is_conversational(question: str) -> bool:
@@ -122,7 +234,6 @@ async def process_query(
         }
     """
     # Deferred imports to avoid circular dependencies at module load time
-    from openai import AsyncOpenAI
     from server.config import get_settings
     from server.embedding import get_embeddings_batch
     from server.function_tools import execute_tool
@@ -135,7 +246,13 @@ async def process_query(
         max_tokens_for,
     )
     from server.webhooks import fire_webhooks_for_trigger
-    from server.cache import embedding_cache, embedding_key
+    from server.cache import (
+        embedding_cache, embedding_key,
+        query_cache, query_cache_key, cfg_hash_for_cache,
+    )
+    from server.canned_answers import (
+        lookup_specific_answer, lookup_quick_question_answer,
+    )
     from server.routes.widget_public import (
         _build_system_prompt,
         _get_temperature,
@@ -196,7 +313,18 @@ async def process_query(
         logger.exception("process_query: failed to load project config for %s", project_id)
 
     # ── Build system prompt ──────────────────────────────────────────────────
-    system_prompt = _build_system_prompt(settings.rag_system_prompt, bot_name, cfg)
+    # For pure small-talk ("hi", "thanks", "bye") we use a minimal one-line
+    # prompt — saves ~700–1,200 tokens per query that would otherwise carry
+    # the full identity/tone/length/handoff config for no benefit.
+    _is_smalltalk = _is_conversational(question)
+    if _is_smalltalk:
+        _bot_label = bot_name or "Assistant"
+        system_prompt = (
+            f"You are {_bot_label}. Reply briefly and warmly. "
+            "If the user asked who you are, say you're an assistant for this company."
+        )
+    else:
+        system_prompt = _build_system_prompt(settings.rag_system_prompt, bot_name, cfg)
 
     # ── Session management ───────────────────────────────────────────────────
     if session_id:
@@ -328,21 +456,29 @@ async def process_query(
                     "process_query: failed to store messages for session %s", session_id
                 )
 
-        async def _log_agentic_analytics():
-            try:
-                async with pool.acquire() as conn:
-                    await conn.execute(
-                        "INSERT INTO queries "
-                        "(project_id, question, answer, sources, response_time_ms, session_id, max_similarity)"
-                        " VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7)",
-                        project_id, question, answer, src_json, elapsed_ms, session_id, None,
-                    )
-            except Exception:
-                logger.exception(
-                    "process_query: agentic analytics failed session=%s", session_id
-                )
-
-        asyncio.create_task(_log_agentic_analytics())
+        # Agentic turns also log to ``agentic_turns`` (turn_id, tokens, cost)
+        # via run_agentic_turn. We mirror the totals into ``queries`` so the
+        # cost dashboard can roll up across all paths from one table.
+        _agentic_prompt = getattr(final, "prompt_tokens", 0) or 0
+        _agentic_completion = getattr(final, "completion_tokens", 0) or 0
+        _agentic_cached = getattr(final, "cached_tokens", 0) or 0
+        _agentic_cost = float(getattr(final, "estimated_cost_usd", 0.0) or 0.0)
+        asyncio.create_task(_log_query_analytics(
+            pool,
+            project_id=project_id,
+            question=question,
+            answer=answer,
+            sources_json=src_json,
+            response_time_ms=elapsed_ms,
+            session_id=session_id,
+            max_similarity=None,
+            tier="agentic",
+            model=agentic_model,
+            prompt_tokens=_agentic_prompt or None,
+            completion_tokens=_agentic_completion or None,
+            cached_tokens=_agentic_cached or None,
+            cost_usd=_agentic_cost or None,
+        ))
         await increment_query_usage(pool, owner_id)
 
         _wh_payload = {
@@ -373,8 +509,171 @@ async def process_query(
         }
 
     # ── Decide whether RAG retrieval is needed ────────────────────────────────
-    skip_retrieval = _is_conversational(question)
+    # Reuse the small-talk classification from above (set when building the
+    # minimal system prompt) — no need to recompute.
+    skip_retrieval = _is_smalltalk
     logger.info("process_query: channel=%s question=%r skip_retrieval=%s", channel, question, skip_retrieval)
+
+    # ── Canned-answer short-circuit ────────────────────────────────────────────
+    # Priority: Specific Questions (with variants + fuzzy matching) →
+    # Quick Questions with a hardcoded answer (exact match). On a hit we
+    # skip the LLM entirely, persist the user + canned-assistant messages
+    # to the session, bill one query, and return.
+    #
+    # Small-talk and agentic bots bypass this — small-talk answers wouldn't
+    # match canned text anyway, and agentic flows expect tool-mediated
+    # responses.
+    if not _is_smalltalk:
+        try:
+            canned = await lookup_specific_answer(pool, project_id, question)
+            if canned is None:
+                canned = lookup_quick_question_answer(cfg, question)
+        except Exception:
+            logger.exception("process_query: canned-answer lookup failed")
+            canned = None
+
+        if canned is not None:
+            answer = canned["answer"]
+            action_taken = None
+            suggested_topics: list[str] = []
+            elapsed_ms = int((time.monotonic() - t0) * 1000)
+            msg_id = None
+            sources: list[str] = []
+            if session_id:
+                try:
+                    src_json = json.dumps(sources)
+                    async with pool.acquire() as conn:
+                        await conn.execute(
+                            "INSERT INTO messages (session_id, role, content) VALUES ($1, 'user', $2)",
+                            session_id, question,
+                        )
+                        _row = await conn.fetchrow(
+                            "INSERT INTO messages (session_id, role, content, sources, response_time_ms)"
+                            " VALUES ($1, 'assistant', $2, $3::jsonb, $4) RETURNING id",
+                            session_id, answer, src_json, elapsed_ms,
+                        )
+                        await conn.execute(
+                            "UPDATE chat_sessions SET updated_at = now() WHERE id = $1", session_id
+                        )
+                    msg_id = _row["id"] if _row else None
+                except Exception:
+                    logger.exception(
+                        "process_query: failed to store canned messages for session %s",
+                        session_id,
+                    )
+
+            # Analytics + usage. Canned answers still count as a query so
+            # the user sees usage move and we have visibility on which
+            # questions are short-circuiting via the canned path. ``tier``
+            # records which sub-source matched ('specific' vs 'quick_q')
+            # so the dashboard can show what's deflecting traffic.
+            _canned_tier = f"canned_{canned.get('source', 'unknown')}"
+            asyncio.create_task(_log_query_analytics(
+                pool,
+                project_id=project_id,
+                question=question,
+                answer=answer,
+                sources_json=json.dumps(sources),
+                response_time_ms=elapsed_ms,
+                session_id=session_id,
+                max_similarity=None,
+                tier=_canned_tier,
+                model=None,
+                prompt_tokens=None,
+                completion_tokens=None,
+                cached_tokens=None,
+                cost_usd=0.0,  # zero, not NULL — canned really is free
+            ))
+            try:
+                await increment_query_usage(pool, owner_id)
+            except Exception:
+                logger.exception("process_query: canned usage increment failed")
+
+            logger.info(
+                "process_query: CANNED answer matched source=%s project=%s",
+                canned.get("source"), project_id,
+            )
+            return {
+                "answer": answer,
+                "sources": sources,
+                "confidence": 1.0,
+                "low_confidence": False,
+                "session_id": session_id,
+                "message_id": msg_id,
+                "suggested_topics": suggested_topics,
+                "action_taken": action_taken,
+                "_canned_source": canned.get("source"),
+                # Don't cache canned hits — they're already O(ms) and the
+                # operator can edit them at any time.
+                "_skip_cache": True,
+            }
+
+    # ── Response cache lookup ─────────────────────────────────────────────────
+    # Key includes the project, the question, the last 2 user turns (so
+    # follow-ups like "tell me more" cache distinctly), and a hash of the
+    # behavior config that affects answers. The cache is invalidated by
+    # _embed_document_task on doc upload (see documents.py:adelete_prefix).
+    # Small-talk and strict-mode no-context are *not* cached — both can flip
+    # depending on docs uploaded between requests.
+    _cfg_hash = cfg_hash_for_cache(cfg)
+    _cache_key = query_cache_key(
+        str(project_id), question,
+        history_messages=history_messages, cfg_hash=_cfg_hash,
+    )
+    if not _is_smalltalk and bot_type != "agentic":
+        cached = await query_cache.aget(_cache_key)
+        if cached is not None:
+            # Persist the user + assistant messages into the *current* session
+            # so conversation continuity isn't broken by the cache hit. Also
+            # bill the user (they got value out of the cached answer).
+            cached_answer = cached.get("answer", "")
+            cached_sources_json = json.dumps(cached.get("sources") or [])
+            elapsed_ms = int((time.monotonic() - t0) * 1000)
+            msg_id = None
+            if session_id and cached_answer:
+                try:
+                    async with pool.acquire() as conn:
+                        await conn.execute(
+                            "INSERT INTO messages (session_id, role, content) VALUES ($1, 'user', $2)",
+                            session_id, question,
+                        )
+                        _row = await conn.fetchrow(
+                            "INSERT INTO messages (session_id, role, content, sources, response_time_ms)"
+                            " VALUES ($1, 'assistant', $2, $3::jsonb, $4) RETURNING id",
+                            session_id, cached_answer, cached_sources_json, elapsed_ms,
+                        )
+                        await conn.execute(
+                            "UPDATE chat_sessions SET updated_at = now() WHERE id = $1", session_id
+                        )
+                    msg_id = _row["id"] if _row else None
+                except Exception:
+                    logger.exception("process_query: cache-hit message write failed")
+            try:
+                await increment_query_usage(pool, owner_id)
+            except Exception:
+                logger.exception("process_query: cache-hit usage increment failed")
+            # Log the cache hit so the dashboard can show what % of traffic
+            # the response cache is deflecting. cost is exactly 0 — the cache
+            # served the answer without any LLM round-trip.
+            asyncio.create_task(_log_query_analytics(
+                pool,
+                project_id=project_id,
+                question=question,
+                answer=cached_answer,
+                sources_json=cached_sources_json,
+                response_time_ms=elapsed_ms,
+                session_id=session_id,
+                max_similarity=None,
+                tier="cache_hit",
+                model=None,
+                cost_usd=0.0,
+            ))
+            return {
+                **cached,
+                "session_id": session_id,
+                "message_id": msg_id,
+                "_cache_hit": True,
+            }
 
     # ── Embed question (with cache) ───────────────────────────────────────────
     query_embedding = None
@@ -457,29 +756,76 @@ async def process_query(
         action_taken: str | None = None
         _skip_cache = True  # don't cache: new docs may answer this question later
     else:
-        # ── Build final system content ─────────────────────────────────────
+        # ── Cache-friendly layout: keep the system prompt prefix STABLE so
+        # OpenAI auto-caching (≥1024 tokens of identical prefix) kicks in.
+        # RAG context goes inside the final user message instead of being
+        # appended to the system prompt, where it would change per-query and
+        # invalidate the cache.
         if chunks:
             context_text = "\n\n".join(chunks)
             max_chars = rag_profile["max_context_chars"]
             if len(context_text) > max_chars:
                 context_text = context_text[:max_chars]
-            system_content = system_prompt + "\n\nRELEVANT INFORMATION:\n" + context_text
+            # Inline identifier rewrite: 'NPT 4' / 'npt-4' inside the question
+            # are replaced with the canonical 'NPT-004' that matches the docs.
+            # An alias HINT alone (parenthetical "user means NPT-004") wasn't
+            # reliable — gpt-4o-mini at temperature 0.6 ignored it ~30% of the
+            # time and replied "I don't have info on NPT 4". Substituting the
+            # question text itself removes the ambiguity: the LLM only sees
+            # the canonical form that appears in its context window. Gated on
+            # the canonical form actually existing in the context so we never
+            # invent aliases.
+            from server.routes.widget_public import (
+                _normalize_identifiers_in_text,
+            )
+            _q_for_llm, _subs = _normalize_identifiers_in_text(
+                question, context_text.lower()
+            )
+            user_content = (
+                "RELEVANT INFORMATION:\n"
+                f"{context_text}\n\n"
+                f"QUESTION: {_q_for_llm}"
+            )
+            if _subs:
+                logger.debug(
+                    "process_query: identifier rewrite %s", _subs
+                )
         else:
-            system_content = system_prompt
+            user_content = question
 
         # ── Call GPT ───────────────────────────────────────────────────────
+        # enable_actions defaults OFF: the built-in tool catalog adds ~340
+        # tokens per request; only opt in when the project actually uses tools.
         enable_actions = bool(cfg.get("enable_actions", False))
         messages = [
-            {"role": "system", "content": system_content},
+            {"role": "system", "content": system_prompt},
             *history_messages,
-            {"role": "user", "content": question},
+            {"role": "user", "content": user_content},
         ]
         suggested_topics = []
         action_taken = None
+        # Token accumulators — summed across both completion calls when
+        # enable_actions does a tool round-trip. Stay at 0 when the GPT call
+        # raises and we fall through to the fallback string.
+        _rag_prompt_tokens = 0
+        _rag_completion_tokens = 0
+        _rag_cached_tokens = 0
+
+        def _accumulate_usage(resp) -> None:
+            nonlocal _rag_prompt_tokens, _rag_completion_tokens, _rag_cached_tokens
+            usage = getattr(resp, "usage", None)
+            if not usage:
+                return
+            _rag_prompt_tokens += int(getattr(usage, "prompt_tokens", 0) or 0)
+            _rag_completion_tokens += int(getattr(usage, "completion_tokens", 0) or 0)
+            details = getattr(usage, "prompt_tokens_details", None)
+            if details:
+                _rag_cached_tokens += int(getattr(details, "cached_tokens", 0) or 0)
 
         try:
             temperature = _get_temperature(cfg)
-            async_openai = AsyncOpenAI(api_key=settings.openai_api_key)
+            # Module-level client cache: skips httpx pool setup on hot paths.
+            async_openai = _get_openai_client(settings.openai_api_key)
 
             if enable_actions:
                 all_tools = await get_tools_for_project(pool, project_id)
@@ -491,6 +837,7 @@ async def process_query(
                     tools=all_tools,
                     tool_choice="auto",
                 )
+                _accumulate_usage(resp1)
                 first_msg = resp1.choices[0].message
                 tool_calls = first_msg.tool_calls or []
 
@@ -551,6 +898,7 @@ async def process_query(
                         max_tokens=max_tokens,
                         temperature=temperature,
                     )
+                    _accumulate_usage(resp2)
                     answer = (resp2.choices[0].message.content or "").strip() or fallback
                 else:
                     answer = (first_msg.content or "").strip() or fallback
@@ -561,6 +909,7 @@ async def process_query(
                     max_tokens=max_tokens,
                     temperature=temperature,
                 )
+                _accumulate_usage(resp)
                 answer = (resp.choices[0].message.content or "").strip() or fallback
 
         except Exception as e:
@@ -593,20 +942,52 @@ async def process_query(
 
     low_confidence = max_sim is not None and max_sim < 0.2
 
-    # ── Analytics log (fire-and-forget) ──────────────────────────────────────
-    async def _log_analytics():
-        try:
-            async with pool.acquire() as conn:
-                await conn.execute(
-                    "INSERT INTO queries "
-                    "(project_id, question, answer, sources, response_time_ms, session_id, max_similarity)"
-                    " VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7)",
-                    project_id, question, answer, src_json, elapsed_ms, session_id, max_sim,
-                )
-        except Exception:
-            logger.exception("process_query: failed to log analytics for session %s", session_id)
+    # ── Decide which pipeline branch this turn actually went through ──────
+    # The tier label drives the cost dashboard's "where is spend coming from"
+    # rollup. Mutually exclusive — set by the first matching condition.
+    if cfg.get("self_healing") and not skip_retrieval and not cfg.get("enable_actions"):
+        _tier_label = "self_healing"
+    elif cfg.get("strict_mode") and not chunks and not skip_retrieval:
+        _tier_label = "strict_fallback"
+    elif skip_retrieval:
+        _tier_label = "smalltalk"
+    elif rag_profile.get("top_k", 0) >= 12:
+        _tier_label = "rag_higher"
+    else:
+        _tier_label = "rag_lower"
 
-    asyncio.create_task(_log_analytics())
+    # Embedding cost: ~30 tokens per query × $0.02/M. Only paid when we
+    # actually called the embedding model (skipped for small-talk).
+    _embedding_tokens = 0 if skip_retrieval else max(len(question) // 4, 10)
+    _rag_cost = None
+    if _rag_prompt_tokens > 0 or _rag_completion_tokens > 0:
+        _rag_cost = _compute_rag_cost(
+            settings.chat_model,
+            _rag_prompt_tokens,
+            _rag_completion_tokens,
+            _rag_cached_tokens,
+            _embedding_tokens,
+        )
+    elif _tier_label == "strict_fallback":
+        # Embedded the query but never hit the LLM — record the embed cost.
+        _rag_cost = _EMBEDDING_COST_PER_TOKEN * _embedding_tokens
+
+    asyncio.create_task(_log_query_analytics(
+        pool,
+        project_id=project_id,
+        question=question,
+        answer=answer,
+        sources_json=src_json,
+        response_time_ms=elapsed_ms,
+        session_id=session_id,
+        max_similarity=max_sim,
+        tier=_tier_label,
+        model=settings.chat_model if _rag_prompt_tokens > 0 else None,
+        prompt_tokens=_rag_prompt_tokens or None,
+        completion_tokens=_rag_completion_tokens or None,
+        cached_tokens=_rag_cached_tokens or None,
+        cost_usd=_rag_cost,
+    ))
     await increment_query_usage(pool, owner_id)
 
     # ── Fire webhooks ─────────────────────────────────────────────────────────
@@ -639,7 +1020,7 @@ async def process_query(
                                           _webhook_payload, {"confidence": float(max_sim or 0.0)})
             )
 
-    return {
+    result = {
         "answer": answer,
         "sources": sources,
         "confidence": round(float(max_sim or 0.0), 3),
@@ -650,3 +1031,25 @@ async def process_query(
         "action_taken": action_taken,
         "_skip_cache": _skip_cache,
     }
+
+    # Save into the response cache so identical follow-ups (same question +
+    # same last-2-user-turns + same cfg) skip the whole RAG pipeline. We
+    # explicitly do NOT cache: low-confidence fallbacks (the doc set may
+    # grow), action-bearing turns (lead capture, escalation), or anything
+    # the inner flow marked _skip_cache=True (e.g. self-healing fallbacks).
+    if (
+        not _skip_cache
+        and not low_confidence
+        and not action_taken
+        and answer
+        and answer != fallback
+    ):
+        try:
+            # The cached payload is what we return next time — strip session_id
+            # and message_id so the cache hit gets the session that was
+            # actually active at hit time, not the original miss's session.
+            _cacheable = {**result, "session_id": None, "message_id": None}
+            await query_cache.aset(_cache_key, _cacheable)
+        except Exception:
+            logger.exception("process_query: response cache write failed")
+    return result

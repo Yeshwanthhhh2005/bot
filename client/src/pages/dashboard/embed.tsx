@@ -72,6 +72,11 @@ export default function EmbedWidget() {
   const [projectId, setProjectId] = useState(authProjectId ?? "");
   const [config, setConfig] = useState<WidgetConfig>(defaultConfig);
   const [apiBaseUrl, setApiBaseUrl] = useState(""); // auto-detected, not user-editable
+  // Server-supplied URL of the widget.v1.js asset. Set via WIDGET_BASE_URL on
+  // the backend when widget.js is served from a CDN (e.g. widget.botgpt.com)
+  // separate from the API host. Empty → falls back to apiBaseUrl so a single-
+  // domain dev or staging deploy still works without configuration.
+  const [widgetScriptUrl, setWidgetScriptUrl] = useState("");
   const [selectedRole, setSelectedRole] = useState("customer_support");
   const [customRoleName, setCustomRoleName] = useState("");
   const [roleDescription, setRoleDescription] = useState("");
@@ -87,18 +92,44 @@ export default function EmbedWidget() {
   const { toast } = useToast();
 
   useEffect(() => {
-    const origin = typeof window !== "undefined" ? window.location.origin : "";
-    const isDev = origin.includes("5173") || origin.includes("5174") || origin.includes("5175") || origin.includes("3000");
-    // Use the actual hostname the dashboard is loaded from rather than hardcoding
-    // "localhost" — that way, if a user browses the dashboard via the LAN IP
-    // (e.g. http://10.0.0.5:5173), mobile snippets get a URL their phone can reach.
-    let devBase = "http://localhost:5055";
-    if (isDev && typeof window !== "undefined") {
-      const host = window.location.hostname || "localhost";
-      const proto = window.location.protocol || "http:";
-      devBase = `${proto}//${host}:5055`;
-    }
-    setApiBaseUrl((prev) => prev || (isDev ? devBase : origin));
+    // Ask the server which URLs the snippet should bake in. In production this
+    // returns api.botgpt.com + widget.botgpt.com (or a single host); in dev it
+    // returns the same host the dashboard is loaded from. Falls back to
+    // auto-detection on any error so the page still works offline / pre-deploy.
+    let cancelled = false;
+    fetch("/api/embed/config")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (cancelled || !data) return;
+        if (typeof data.api_base === "string" && data.api_base) {
+          setApiBaseUrl((prev) => prev || data.api_base);
+        }
+        if (typeof data.widget_script_url === "string" && data.widget_script_url) {
+          setWidgetScriptUrl(data.widget_script_url);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (cancelled) return;
+        // Defensive: if the server didn't answer (offline dev, broken backend),
+        // fall back to auto-detection from the dashboard's own origin. Keeps
+        // the page useful even when the backend isn't reachable.
+        setApiBaseUrl((prev) => {
+          if (prev) return prev;
+          const origin = typeof window !== "undefined" ? window.location.origin : "";
+          const isDev = /:(5173|5174|5175|3000)(\/|$)/.test(origin);
+          if (!isDev) return origin;
+          const host = window.location.hostname || "localhost";
+          const proto = window.location.protocol || "http:";
+          // Dev backend port is 5055 (see package.json `dev:server`). Hardcoded
+          // because Vite has no way to import the server's port at build time
+          // and overriding via a Vite env var would just push the same value
+          // somewhere else. The detection condition above only matches Vite's
+          // own dev-server ports so this can never trigger in production.
+          return `${proto}//${host}:5055`;
+        });
+      });
+    return () => { cancelled = true; };
   }, []);
 
   useEffect(() => {
@@ -344,9 +375,13 @@ export default function EmbedWidget() {
   // Bug 3 fix: detect dev/localhost so we can warn before users paste a
   // localhost-pointing snippet onto their production site.
   const isLocalBackend = /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)/i.test(base) || /^https?:\/\/.*:5055/i.test(base);
+  // Use the server-supplied widget script URL when set (e.g. CDN-hosted
+  // widget.botgpt.com); fall back to building it off the API base when the
+  // backend doesn't override (single-domain dev / staging / first-deploy).
+  const scriptSrc = (widgetScriptUrl || `${base}/widget.v1.js`).replace(/\/$/, "");
   const widgetSnippet = projectId
-    ? `<script src="${base}/widget.v1.js" data-project-id="${projectId}" data-api-base="${base}"></script>`
-    : `<script src="${base}/widget.v1.js" data-project-id="YOUR-PROJECT-ID" data-api-base="${base}"></script>`;
+    ? `<script src="${scriptSrc}" data-project-id="${projectId}" data-api-base="${base}"></script>`
+    : `<script src="${scriptSrc}" data-project-id="YOUR-PROJECT-ID" data-api-base="${base}"></script>`;
 
   // Mobile fullscreen embed URL — loaded inside a WebView on iOS/Android.
   // The /embed/<id> backend route serves a tiny HTML page that boots the same widget.v1.js in fullscreen mode.
@@ -1598,9 +1633,11 @@ function InlineChatPreview({
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const rec: any = new SpeechRec();
       rec.lang = "en-US";
-      // continuous:true keeps the mic open through natural pauses so the
-      // browser doesn't buffer waiting for a sentence boundary.
-      rec.continuous = true;
+      // continuous:false — Chrome/Edge stream interim results word-by-word in
+      // single-utterance mode and auto-stop on silence (~1-2s). continuous:true
+      // caused many Chromium builds to buffer interim results until the
+      // utterance boundary, making transcription look batched.
+      rec.continuous = false;
       rec.interimResults = true;
       rec.maxAlternatives = 1;
       baseTextRef.current = input.trimEnd();
@@ -1628,10 +1665,9 @@ function InlineChatPreview({
         }
       };
       rec.onend = () => {
-        // Transparent restart on browser-initiated end (silence timeout etc).
-        if (!userStoppedRef.current) {
-          try { rec.start(); return; } catch { /* fall through */ }
-        }
+        // Single-utterance mode: `end` fires when the browser detects silence
+        // (or when the user toggled the button). Auto-stop on silence instead
+        // of auto-restarting so the final transcript stays in the input.
         setListening(false);
       };
       rec.start();

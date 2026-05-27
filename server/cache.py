@@ -184,13 +184,65 @@ def embedding_key(text: str) -> str:
     return "emb:" + hashlib.sha256(normalized.encode()).hexdigest()
 
 
-def query_cache_key(project_id: str, question: str) -> str:
+def query_cache_key(
+    project_id: str,
+    question: str,
+    *,
+    history_messages: list[dict] | None = None,
+    cfg_hash: str | None = None,
+) -> str:
     """Cached RAG-answer key.
 
-    Format: ``q:{project_id}:{sha256-of-question}``. The project_id sits in
-    the literal key (not just the hash) so callers can use
-    ``adelete_prefix(f"q:{project_id}:")`` to invalidate one project's cache
-    without nuking every other project's cached answers.
+    Format: ``q:{project_id}:{sha256(question + last 2 user turns + cfg)}``.
+
+    The project_id sits in the literal key (not just the hash) so callers can
+    use ``adelete_prefix(f"q:{project_id}:")`` to invalidate one project's
+    cache without nuking other projects (we call this from
+    ``_embed_document_task`` when new docs land).
+
+    History is folded in because the same question after different turns
+    means different things ("yes, that one" depends entirely on context).
+    Only the last 2 user messages are hashed — that's enough to disambiguate
+    follow-ups without making the key too sticky to rehit. cfg_hash captures
+    config that changes the answer style (strict_mode, language, etc.) so
+    flipping it doesn't serve a stale answer.
     """
-    qhash = hashlib.sha256(question.lower().strip().encode()).hexdigest()
+    parts: list[str] = [question.lower().strip()]
+
+    if history_messages:
+        recent_user = [
+            (m.get("content") or "").strip().lower()
+            for m in history_messages
+            if m.get("role") == "user"
+        ]
+        # Hash up to the last 2 user turns into the key.
+        for h in recent_user[-2:]:
+            parts.append("U:" + h)
+
+    if cfg_hash:
+        parts.append("C:" + cfg_hash)
+
+    qhash = hashlib.sha256("\n".join(parts).encode()).hexdigest()
     return f"q:{project_id}:{qhash}"
+
+
+def cfg_hash_for_cache(cfg: dict | None) -> str:
+    """Stable short hash of the cfg fields that change the answer.
+
+    Only includes the fields whose change should invalidate the cache (style,
+    strictness, language, role, custom instructions). Things like
+    ``personality`` shifting tone phrasing wouldn't change the *facts*; we
+    still include it because tone difference is user-visible.
+    """
+    if not cfg:
+        return "0"
+    keep = (
+        "strict_mode", "language", "personality", "response_length",
+        "use_emojis", "role", "custom_role_name", "role_description",
+        "custom_instructions", "topics_to_avoid", "fallback_answer",
+        "enable_actions",
+    )
+    snapshot = {k: cfg.get(k) for k in keep}
+    return hashlib.sha256(
+        json.dumps(snapshot, sort_keys=True, default=str).encode()
+    ).hexdigest()[:16]

@@ -1,7 +1,27 @@
 import { QueryClient, QueryFunction } from "@tanstack/react-query";
 import { supabase } from "./supabase";
+import { shouldBlockGatedRequest } from "@/config/featureFlags";
 
 const TOKEN_KEY = "botgpt_token";
+
+/**
+ * Stand-in Response for requests issued from a "Coming Soon" page.
+ *
+ * Returns HTTP 200 with an empty body so:
+ *   - `res.ok` is true → throwIfResNotOk doesn't fire
+ *   - The TanStack `getQueryFn` tries `res.json()` and falls back gracefully
+ *     for handlers that tolerate empty bodies; pages that don't tolerate it
+ *     are gated by `inert` + `pointer-events:none` so the data never renders
+ *
+ * We use 200 (instead of e.g. 423/locked) so React Query doesn't think the
+ * request errored and trigger retries / error UIs.
+ */
+function _blockedResponse(): Response {
+  return new Response("null", {
+    status: 200,
+    headers: { "Content-Type": "application/json" },
+  });
+}
 
 function getAuthHeaders(): Record<string, string> {
   // Supabase persists the access token in its own storage (IndexedDB by
@@ -57,6 +77,19 @@ async function fetchWithAuthRetry(
   input: RequestInfo,
   init: RequestInit = {},
 ): Promise<Response> {
+  // Gate: block all outgoing requests originating from a "Coming Soon" page,
+  // except the small whitelist of layout-critical endpoints (auth, projects,
+  // billing usage, notifications). Returning a stub 200 keeps React Query
+  // calm without triggering retries / error UIs.
+  const url =
+    typeof input === "string"
+      ? input
+      : input instanceof URL
+        ? input.toString()
+        : input.url;
+  if (shouldBlockGatedRequest(url)) {
+    return _blockedResponse();
+  }
   const headers: Record<string, string> = {
     ...(init.headers as Record<string, string> | undefined),
     ...getAuthHeaders(),

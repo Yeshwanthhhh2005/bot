@@ -87,12 +87,23 @@ async def test_get_current_user_valid_jwt():
 # ── API key tests ─────────────────────────────────────────────────────────────
 
 async def test_api_key_valid():
-    """Valid sk-bg- key that matches a DB hash → returns correct TokenData."""
+    """Valid sk-bg- key that matches a DB hash → returns correct TokenData.
+
+    Post-D4: ``_verify_api_key`` reads ``id`` (the api_keys row PK, used to
+    key the per-key rate limiter) and ``project_id`` (the bound project, if
+    any) in addition to user_id + email. Mock must include all four or the
+    rate-limit step raises KeyError.
+    """
     import hashlib
     key = "sk-bg-testkey1234567890"
     key_hash = hashlib.sha256(key.encode()).hexdigest()
 
-    fake_row = {"user_id": uuid.UUID(TEST_USER_ID), "email": TEST_EMAIL}
+    fake_row = {
+        "id": uuid.uuid4(),
+        "user_id": uuid.UUID(TEST_USER_ID),
+        "project_id": None,
+        "email": TEST_EMAIL,
+    }
 
     mock_conn = MagicMock()
     mock_conn.fetchrow = AsyncMock(return_value=fake_row)
@@ -103,7 +114,12 @@ async def test_api_key_valid():
     mock_pool = MagicMock()
     mock_pool.acquire = MagicMock(return_value=ctx)
 
-    with patch("server.database.get_pool", AsyncMock(return_value=mock_pool)):
+    # Per-key rate limit consults get_plan_for_user. Bypass with a high rpm
+    # so the limit doesn't fire on a single test request.
+    plan_with_high_rpm = {"rate_limit_per_min": 9999}
+    with patch("server.database.get_pool", AsyncMock(return_value=mock_pool)), \
+         patch("server.usage.get_plan_for_user",
+               AsyncMock(return_value=plan_with_high_rpm)):
         creds = HTTPAuthorizationCredentials(scheme="Bearer", credentials=key)
         result = await get_current_user(credentials=creds)
 

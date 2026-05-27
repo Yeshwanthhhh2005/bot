@@ -250,6 +250,11 @@ class TestRunLoopTokenBudget:
         """
         The tool_executed analytics event includes input_tokens from the
         token count computed at the start of the iteration.
+
+        Post-Sprint-X the loop reads from ``llm_client.stream_turn(...)``
+        which yields normalised ``{type, ...}`` events (text / tool_call_accum
+        / usage), not raw OpenAI chunks. The mock has to emit the new event
+        shape or no tool call ever materialises.
         """
         logged: list[tuple] = []
 
@@ -259,29 +264,32 @@ class TestRunLoopTokenBudget:
         def _fake_count(_msgs, _tools):
             return 42_000  # stable, under budget
 
-        # First OpenAI call: tool call for rag_search
-        tc_delta = MagicMock()
-        tc_delta.index = 0
-        tc_delta.id = "call_tok1"
-        tc_delta.function = MagicMock()
-        tc_delta.function.name = "rag_search"
-        tc_delta.function.arguments = '{"query":"x"}'
+        # First stream_turn: tool_call_accum events that assemble into rag_search("x")
+        async def _first_stream(*_a, **_kw):
+            yield {"type": "tool_call_accum", "index": 0,
+                   "id": "call_tok1", "name": "rag_search",
+                   "arguments_delta": '{"query":"x"}'}
+            yield {"type": "usage", "prompt_tokens": 50,
+                   "completion_tokens": 5, "cached_tokens": 0,
+                   "cache_creation_tokens": 0}
 
-        tc_chunk = MagicMock()
-        tc_chunk.choices = [MagicMock()]
-        tc_chunk.choices[0].delta = MagicMock()
-        tc_chunk.choices[0].delta.content = None
-        tc_chunk.choices[0].delta.tool_calls = [tc_delta]
+        # Second stream_turn: plain text answer terminates the loop
+        async def _second_stream(*_a, **_kw):
+            yield {"type": "text", "content": "answer"}
+            yield {"type": "usage", "prompt_tokens": 60,
+                   "completion_tokens": 2, "cached_tokens": 0,
+                   "cache_creation_tokens": 0}
 
-        # Second call: final text answer
-        first_stream = _as_async_gen(tc_chunk, _empty_chunk())
-        second_stream = _as_async_gen(_text_chunk("answer"), _empty_chunk())
+        # ``stream_turn`` is itself a coroutine that returns an async iterator
+        # when awaited — match that shape by returning the generator object.
+        call_count = {"n": 0}
+
+        def _stream_turn(*a, **kw):
+            call_count["n"] += 1
+            return _first_stream() if call_count["n"] == 1 else _second_stream()
 
         mock_client = MagicMock()
-        mock_client.chat.completions.create = AsyncMock(side_effect=[
-            MagicMock(__aiter__=lambda s: first_stream.__aiter__()),
-            MagicMock(__aiter__=lambda s: second_stream.__aiter__()),
-        ])
+        mock_client.stream_turn = _stream_turn
 
         exec_result = MagicMock()
         exec_result.status = "ok"
@@ -317,5 +325,5 @@ class TestRunLoopTokenBudget:
             )
 
         executed = [e for e in logged if e[0] == "tool_executed"]
-        assert executed, "Expected a tool_executed analytics event"
+        assert executed, f"Expected a tool_executed analytics event; got {[e[0] for e in logged]}"
         assert executed[0][1]["input_tokens"] == 42_000

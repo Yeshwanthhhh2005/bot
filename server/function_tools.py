@@ -123,6 +123,60 @@ async def _handle_escalate(
     reason = (args.get("reason") or "").strip()
     user_message = (args.get("user_message") or "").strip()
     note = f"{reason}: {user_message}" if user_message else reason
+
+    # Pre-flight: plan + toggle + triggers. The LLM might emit this tool call
+    # against any agentic project; we must NOT create a handoff_requests row
+    # unless the operator has explicitly opted in AND their plan allows it.
+    # Returning an error-shaped dict (vs raising) keeps the agentic loop
+    # alive — the model sees the failure and can answer the user normally.
+    try:
+        async with pool.acquire() as conn:
+            proj_row = await conn.fetchrow(
+                """SELECT user_id, handoff_enabled, handoff_triggers
+                   FROM projects WHERE id = $1""",
+                project_id,
+            )
+    except Exception:
+        logger.exception("_handle_escalate: project lookup failed")
+        return {"status": "error", "message": "Failed to create handoff request"}
+
+    if not proj_row or not proj_row["user_id"]:
+        return {"status": "error", "message": "Handoff is not available for this project."}
+
+    # Plan gate — free / trial users never reach the DB insert.
+    from server.usage import check_feature_access
+    try:
+        await check_feature_access(pool, proj_row["user_id"], "handoff")
+    except Exception:
+        # check_feature_access raises HTTPException(402) on disallow; convert
+        # to a clean tool-result dict so the agentic loop can continue.
+        return {
+            "status": "error",
+            "message": "Human handoff is not available on this plan.",
+        }
+
+    # Toggle gate — schema default is FALSE, so this is the canonical check
+    # that protects every project where the operator hasn't enabled handoff.
+    if not bool(proj_row["handoff_enabled"]):
+        return {
+            "status": "error",
+            "message": "Handoff is not enabled for this bot.",
+        }
+
+    # Trigger-list gate — matches the SSE sentinel path and the widget endpoint
+    # so all three creation paths agree on the precondition.
+    raw_triggers = proj_row["handoff_triggers"]
+    if isinstance(raw_triggers, str):
+        try:
+            raw_triggers = json.loads(raw_triggers)
+        except json.JSONDecodeError:
+            raw_triggers = []
+    if not [t for t in (raw_triggers or []) if str(t).strip()]:
+        return {
+            "status": "error",
+            "message": "Handoff has no triggers configured.",
+        }
+
     try:
         async with pool.acquire() as conn:
             await conn.execute(

@@ -37,6 +37,12 @@ from server.main import app  # noqa: E402  (must come after env setup)
 # that True value. Force it off so quota gate tests can fire.
 import server.usage as _usage  # noqa: E402
 _usage._MOCK_BILLING = False
+
+# Re-clear the env var AFTER .env was loaded by server.config. Code that
+# reads os.getenv("MOCK_BILLING") at request time (e.g. the widget config
+# endpoint's themes/handoff gate) would otherwise see "true" and skip plan
+# checks — which makes plan-gate tests pass when they shouldn't.
+os.environ["MOCK_BILLING"] = "false"
 try:
     import server.auth as _auth  # noqa: E402
     if hasattr(_auth, "_MOCK_BILLING"):
@@ -120,7 +126,10 @@ def _smart_fetchrow_default(sql: str, *args):
     if "from team_members" in sql_low:
         return None  # not a team-member by default
     if "from users" in sql_low:
-        return {"id": TEST_USER_ID, "email": TEST_EMAIL}
+        # `is_admin` was added during the admin-bypass work; readers default
+        # to False if missing but explicit indexed access (`row["is_admin"]`)
+        # raises KeyError on the dict-backed mocks below — include it here.
+        return {"id": TEST_USER_ID, "email": TEST_EMAIL, "is_admin": False}
     if "from api_keys" in sql_low:
         # api_key auth path reads id, user_id, project_id, email
         return {
@@ -129,8 +138,27 @@ def _smart_fetchrow_default(sql: str, *args):
             "project_id": None,
             "email": TEST_EMAIL,
         }
+    if "from subscriptions" in sql_low:
+        # Phase Query-Packs added remaining_queries / total_queries_purchased /
+        # total_queries_used. is_quota_exhausted + check_query_limit read these
+        # directly; missing them produces KeyError under the dict-row mock.
+        # Default to a healthy balance so quota checks pass by default — tests
+        # that want to exercise the gate explicitly override via fetchrow_result.
+        return {
+            "remaining_queries": 1_000_000,
+            "total_queries_purchased": 1_000_000,
+            "total_queries_used": 0,
+            "plan_id": "pro",
+            "plan_name": "Pro",
+            "status": "active",
+            "stripe_customer_id": None,
+            "user_id": TEST_USER_ID,
+            "queries_included": 1_000_000,
+            "current_period_end": None,
+            "stripe_subscription_id": None,
+        }
     if "from plans" in sql_low:
-        # Fall back to free plan when a route looks up the user's plan.
+        # Fall back to a Pro plan when a route looks up the user's plan.
         return {
             "id": "pro", "name": "Pro",
             "query_limit": 999_999, "document_limit": 999, "project_limit": 99,
@@ -144,6 +172,13 @@ def _smart_fetchrow_default(sql: str, *args):
             "analytics_level": "advanced", "themes_available": "all",
             "support_level": "priority", "price_usd_cents": 9900,
             "price_inr_paise": 0,
+            # Phase Query-Packs columns — readers do `int(r["queries_included"])`
+            # / `r["is_one_time"]` which would KeyError without these.
+            "queries_included": 1_000_000,
+            "is_one_time": True,
+            "sort_order": 99,
+            "stripe_price_id_usd": None,
+            "stripe_price_id_inr": None,
         }
     return None
 
@@ -202,6 +237,8 @@ _DEFAULT_TEST_PLAN: dict = {
     "analytics_level": "advanced", "themes_available": "all",
     "support_level": "priority", "price_usd_cents": 9900,
     "price_inr_paise": 0,
+    "queries_included": 1_000_000,
+    "is_one_time": True,
 }
 
 

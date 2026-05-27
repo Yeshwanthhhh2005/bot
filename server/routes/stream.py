@@ -191,7 +191,15 @@ async def _build_sse_response(
     except Exception:
         logger.exception("stream: failed to load project config %s", project_id)
 
-    system_prompt = _build_system_prompt(settings.rag_system_prompt, bot_name, cfg)
+    # Small-talk gets a minimal system prompt (saves ~1K tokens/turn). The
+    # full identity/tone/length/restricted-topics block is overkill for "hi".
+    _is_smalltalk = _is_conversational(question)
+    if _is_smalltalk:
+        system_prompt = (
+            f"You are {bot_name or 'Assistant'}. Reply briefly and warmly."
+        )
+    else:
+        system_prompt = _build_system_prompt(settings.rag_system_prompt, bot_name, cfg)
     max_tokens = max_tokens_for(rag_profile, cfg.get("response_length", "medium"))
 
     # Ensure session
@@ -212,11 +220,11 @@ async def _build_sse_response(
     except Exception:
         pass
 
-    # Embed question unless conversational
+    # Embed question unless conversational (reuse the classification above)
     chunks: list[str] = []
     sources: list[str] = []
     max_sim = 0.0
-    skip_retrieval = _is_conversational(question)
+    skip_retrieval = _is_smalltalk
     if not skip_retrieval:
         try:
             vecs = await get_embeddings_batch([question.strip()])
@@ -225,15 +233,19 @@ async def _build_sse_response(
         except Exception as e:
             logger.exception("stream: embedding/retrieval failed: %s", e)
 
-    # Build context
+    # Cache-friendly layout: chunks in user message, not system prompt.
     if chunks:
         context_text = "\n\n".join(chunks)
         max_chars = rag_profile["max_context_chars"]
         if len(context_text) > max_chars:
             context_text = context_text[:max_chars]
-        system_content = system_prompt + "\n\nRELEVANT INFORMATION:\n" + context_text
+        user_content = (
+            "RELEVANT INFORMATION:\n"
+            f"{context_text}\n\n"
+            f"QUESTION: {question}"
+        )
     else:
-        system_content = system_prompt
+        user_content = question
 
     # Strict mode + no context → fallback immediately
     if cfg.get("strict_mode") and not chunks and not skip_retrieval:
@@ -244,9 +256,9 @@ async def _build_sse_response(
         return
 
     messages_payload = [
-        {"role": "system", "content": system_content},
+        {"role": "system", "content": system_prompt},
         *history_messages,
-        {"role": "user", "content": question},
+        {"role": "user", "content": user_content},
     ]
 
     # Stream tokens

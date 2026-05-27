@@ -113,8 +113,15 @@ class TestFullUserJourney:
 
     async def test_list_projects_returns_owned_projects(self, async_client: AsyncClient):
         """GET /api/projects returns projects belonging to the user."""
+        # ``list_projects`` selects bot_type, agentic_model, per_customer_hourly_limit,
+        # strict_rules in addition to id/name — every column the SELECT reads must
+        # be present in the mock row or the ProjectOut list-comp raises KeyError.
         project_rows = [
-            {"id": TEST_PROJECT_ID, "name": "Customer Support Bot"},
+            {
+                "id": TEST_PROJECT_ID, "name": "Customer Support Bot",
+                "bot_type": "rag_faq", "agentic_model": "gpt-4o",
+                "per_customer_hourly_limit": 30, "strict_rules": True,
+            },
         ]
         pool = _make_pool(fetch_return=project_rows)
         with patch("server.routes.projects.get_pool", AsyncMock(return_value=pool)):
@@ -131,7 +138,10 @@ class TestFullUserJourney:
     async def test_create_project(self, async_client: AsyncClient):
         """POST /api/projects creates a project and returns it."""
         count_row = {"n": 0}                                         # project count for limit check
-        insert_row = {"id": TEST_PROJECT_ID, "name": "My Bot"}       # INSERT RETURNING
+        insert_row = {
+            "id": TEST_PROJECT_ID, "name": "My Bot",
+            "bot_type": "rag_faq", "agentic_model": "gpt-4o",
+        }                                                            # INSERT RETURNING
         pool = _make_pool(fetchrow_side_effect=[count_row, insert_row])
 
         with patch("server.routes.projects.get_pool", AsyncMock(return_value=pool)), \
@@ -176,8 +186,15 @@ class TestFullUserJourney:
         assert data[0]["name"] == "notes.txt"
 
     async def test_upload_disallows_invalid_extension(self, async_client: AsyncClient):
-        """POST /api/documents/upload rejects disallowed file extensions."""
-        pool = _make_pool()
+        """POST /api/documents/upload rejects disallowed file extensions.
+
+        The route now runs check_project_permission first, which reads
+        ``projects.user_id``. The mock must satisfy that ownership check or
+        the route returns 404 before the extension validator ever fires.
+        """
+        perm_row = {"user_id": TEST_USER_ID}       # ownership ok
+        count_row = {"n": 0}                       # document_limit check passes
+        pool = _make_pool(fetchrow_side_effect=[perm_row, count_row])
         with patch("server.routes.documents.get_pool", AsyncMock(return_value=pool)), \
              patch("server.usage.get_plan_for_user", AsyncMock(return_value=FREE_PLAN)):
             files = {"files": ("script.exe", io.BytesIO(b"MZ"), "application/octet-stream")}
@@ -197,72 +214,100 @@ class TestBillingJourney:
     """Billing: public plans listing and authenticated usage summary."""
 
     async def test_list_plans_global(self, async_client: AsyncClient):
-        """GET /api/billing/plans returns plans in USD for global region."""
+        """GET /api/billing/plans returns plans in USD for global region.
+
+        Pricing now uses the new ``country`` param (still accepts legacy
+        ``region`` via the back-compat shim). The endpoint also requires
+        ``queries_included`` / ``is_one_time`` / ``allow_agentic`` columns
+        added by the Phase Query-Packs migration (016).
+        """
         plan_row = {
             "id": "free", "name": "Free",
-            "query_limit": 100, "document_limit": 3, "project_limit": 1,
+            "query_limit": 100, "queries_included": 15, "is_one_time": True,
+            "document_limit": 3, "project_limit": 1,
             "max_file_size_mb": 5, "max_api_keys": 0, "max_scrape_pages": 0,
             "rate_limit_per_min": 5,
             "allow_streaming": False, "allow_handoff": False, "allow_export": False,
             "allow_remove_branding": False, "allow_custom_css": False,
-            "allow_url_scraping": False, "analytics_level": "basic",
+            "allow_url_scraping": False, "allow_agentic": False,
+            "analytics_level": "basic",
             "themes_available": "limited", "support_level": "none",
             "price_usd_cents": 0, "price_inr_paise": 0, "sort_order": 0,
         }
         pool = _make_pool(fetch_return=[plan_row])
         with patch("server.routes.billing.get_pool", AsyncMock(return_value=pool)):
-            resp = await async_client.get("/api/billing/plans?region=global")
+            resp = await async_client.get("/api/billing/plans?country=US")
 
         assert resp.status_code == 200
         data = resp.json()
         assert data["currency"] == "usd"
         assert data["currency_symbol"] == "$"
+        assert data["gateway"] == "stripe"
         assert len(data["plans"]) == 1
         assert data["plans"][0]["id"] == "free"
         assert data["plans"][0]["price"] == 0.0
 
     async def test_list_plans_india(self, async_client: AsyncClient):
-        """GET /api/billing/plans?region=in returns prices in INR (₹)."""
+        """GET /api/billing/plans?country=IN returns prices in INR (₹).
+
+        India uses the explicit ``price_inr_paise`` column (native currency)
+        rather than USD-converted pricing.
+        """
         plan_row = {
             "id": "starter", "name": "Starter",
-            "query_limit": 500, "document_limit": 10, "project_limit": 3,
+            "query_limit": 500, "queries_included": 700, "is_one_time": True,
+            "document_limit": 10, "project_limit": 3,
             "max_file_size_mb": 10, "max_api_keys": 2, "max_scrape_pages": 5,
             "rate_limit_per_min": 20,
             "allow_streaming": True, "allow_handoff": False, "allow_export": False,
             "allow_remove_branding": False, "allow_custom_css": False,
-            "allow_url_scraping": False, "analytics_level": "basic",
+            "allow_url_scraping": False, "allow_agentic": False,
+            "analytics_level": "basic",
             "themes_available": "limited", "support_level": "email",
-            "price_usd_cents": 1200, "price_inr_paise": 49900, "sort_order": 1,
+            "price_usd_cents": 500, "price_inr_paise": 41500, "sort_order": 1,
         }
         pool = _make_pool(fetch_return=[plan_row])
         with patch("server.routes.billing.get_pool", AsyncMock(return_value=pool)):
-            resp = await async_client.get("/api/billing/plans?region=in")
+            resp = await async_client.get("/api/billing/plans?country=IN")
 
         assert resp.status_code == 200
         data = resp.json()
         assert data["currency"] == "inr"
         assert data["plans"][0]["price_display"].startswith("₹")
+        # Gateway routing: India → PhonePe when configured, else Stripe-INR.
+        assert data["gateway"] in ("phonepe", "stripe")
 
     async def test_get_usage(self, async_client: AsyncClient):
-        """GET /api/billing/usage returns usage counts and plan features."""
-        sub_row = {
-            "plan_name": "Free", "query_limit": 100, "document_limit": 3,
-            "project_limit": 1, "max_api_keys": 0,
-            "region": "global", "currency": "usd", "status": "active",
-            "current_period_end": None, "stripe_subscription_id": None,
-            "stripe_customer_id": None, "user_id": TEST_USER_ID, "plan_id": "free",
-        }
-        # Calls after _get_or_create_subscription (1 fetchrow) and get_plan_for_user (mocked):
-        usage_row = {"query_count": 5, "document_count": 2}
-        doc_row = {"n": 2}
-        proj_row = {"n": 1}
-        key_row = {"n": 0}
+        """GET /api/billing/usage returns the query-pack balance + plan features.
 
-        pool = _make_pool(
-            fetchrow_side_effect=[sub_row, usage_row, doc_row, proj_row, key_row]
-        )
+        After Phase Query-Packs, the response shape changed:
+          * ``queries`` block reports {remaining, purchased, used, current_bundle}
+          * old ``usage.documents`` block was removed (documents aren't billed)
+          * ``status`` still comes off the subscriptions row
+        """
+        sub_row = {
+            "plan_name": "Free", "plan_id": "free", "status": "active",
+            "stripe_customer_id": None, "stripe_subscription_id": None,
+            "user_id": TEST_USER_ID, "current_period_end": None,
+            "queries_included": 15,
+            # Query-pack balance columns:
+            "remaining_queries": 10, "total_queries_purchased": 0,
+            "total_queries_used": 5,
+        }
+        # _get_or_create_subscription (1 fetchrow) then get_query_balance (1 fetchrow).
+        balance_row = {
+            "remaining_queries": 10, "total_queries_purchased": 0,
+            "total_queries_used": 5,
+        }
+        pool = _make_pool(fetchrow_side_effect=[sub_row, balance_row])
+        # ``server.routes.billing`` does ``from server.usage import get_plan_for_user``
+        # so the route has its own binding — patching ``server.usage.*`` does NOT
+        # redirect it. Patch the route's namespace directly.
         with patch("server.routes.billing.get_pool", AsyncMock(return_value=pool)), \
-             patch("server.usage.get_plan_for_user", AsyncMock(return_value=FREE_PLAN)):
+             patch("server.routes.billing.get_plan_for_user", AsyncMock(return_value=FREE_PLAN)), \
+             patch("server.routes.billing.get_query_balance", AsyncMock(return_value={
+                 "remaining": 10, "purchased": 0, "used": 5,
+             })):
             resp = await async_client.get(
                 "/api/billing/usage",
                 headers={"Authorization": "Bearer fake"},
@@ -272,8 +317,11 @@ class TestBillingJourney:
         data = resp.json()
         assert data["plan"] == "free"
         assert data["status"] == "active"
+        assert data["queries"]["remaining"] == 10
+        assert data["queries"]["used"] == 5
+        # Back-compat block still present and consistent with the new fields.
         assert data["usage"]["queries"]["used"] == 5
-        assert data["usage"]["documents"]["used"] == 2
+        assert data["usage"]["queries"]["remaining"] == 10
 
 
 # ── TestAccountJourney ────────────────────────────────────────────────────────
@@ -358,9 +406,13 @@ class TestWidgetPublicJourney:
 
     async def test_get_widget_config_found(self, async_client: AsyncClient):
         """GET /api/widget/config returns widget appearance for a valid project."""
+        # Mock row must include the handoff_* columns added by migration 015 —
+        # the endpoint reads them to compute the handoff_available flag.
         project_row = {
             "widget_config": '{"bot_name": "Aria", "theme_color": "#ff0000", "welcome_message": "Hi!"}',
             "chatbot_config": '{"language": "en"}',
+            "handoff_enabled": False,
+            "handoff_triggers": [],
         }
         owner_row = {"user_id": TEST_USER_ID}
         pool = _make_pool(fetchrow_side_effect=[project_row, owner_row])
@@ -392,6 +444,8 @@ class TestWidgetPublicJourney:
         project_row = {
             "widget_config": None,
             "chatbot_config": None,
+            "handoff_enabled": False,
+            "handoff_triggers": [],
         }
         owner_row = {"user_id": TEST_USER_ID}
         another_project_id = uuid.UUID("00000000-0000-0000-0000-000000000066")
