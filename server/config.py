@@ -50,7 +50,12 @@ class Settings(BaseSettings):
     # Server
     host: str = "127.0.0.1"
     port: int = 5000
-    environment: Literal["development", "production"] = "development"
+    # 'staging' is a valid third value that skips the production validator
+    # (see validate_production_config) but enables every other prod-flagged
+    # behaviour. Use it for test/preview deploys on Cloud Run / Render where
+    # you want HTTPS + production-grade hardening minus the strict env-var
+    # requirements (S3, PUBLIC_BASE_URL, etc).
+    environment: Literal["development", "staging", "production"] = "development"
 
     # Optional: serve built frontend from this server
     serve_static: bool = True

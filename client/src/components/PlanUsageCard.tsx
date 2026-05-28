@@ -14,7 +14,8 @@
  * No hardcoded numbers — every value is derived from the API response.
  */
 import { Link } from "wouter";
-import { Package, Zap } from "lucide-react";
+import { Package, Zap, LogIn, AlertCircle } from "lucide-react";
+import { useAuth } from "@/hooks/useAuth";
 import { usePlan } from "@/hooks/usePlan";
 
 interface PlanUsageCardProps {
@@ -36,8 +37,11 @@ function _barColour(percent: number): { bar: string; text: string } {
 }
 
 export function PlanUsageCard({ className = "" }: PlanUsageCardProps) {
+  const { token } = useAuth();
   const { planName, usage, isLoading } = usePlan();
 
+  // Skeleton while the query is in flight. Same shape as the real card so
+  // there's no layout shift when data arrives.
   if (isLoading) {
     return (
       <div
@@ -52,7 +56,65 @@ export function PlanUsageCard({ className = "" }: PlanUsageCardProps) {
     );
   }
 
-  if (!usage?.queries) return null;
+  // Three "empty" branches — each renders SOMETHING visible instead of null,
+  // so a missing card is never silently invisible. (We learned this the hard
+  // way: returning null made the slot vanish with no feedback, which looked
+  // identical to "feature is broken" vs "you're not signed in".)
+
+  if (!token) {
+    // Not signed in — link to the login page so the slot is still useful.
+    return (
+      <Link
+        href="/login"
+        className={`block rounded-xl border border-border bg-card p-3 hover:bg-muted/40 transition-colors ${className}`}
+      >
+        <div className="flex items-center gap-2">
+          <div className="w-6 h-6 rounded-md bg-muted flex items-center justify-center shrink-0">
+            <LogIn className="w-3.5 h-3.5 text-muted-foreground" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="text-[10px] uppercase tracking-wide text-muted-foreground font-medium leading-none">
+              Plan & Usage
+            </p>
+            <p className="text-sm font-medium leading-tight mt-0.5">Sign in</p>
+          </div>
+        </div>
+        <p className="text-[11px] text-muted-foreground mt-2">
+          Log in to see your remaining queries.
+        </p>
+      </Link>
+    );
+  }
+
+  if (!usage?.queries) {
+    // Token present but the usage endpoint didn't return data — most likely
+    // a transient 401/500 or a new account where the subscription row hasn't
+    // been seeded yet. Render a "loading state" prompt so the user knows the
+    // slot exists and can refresh if needed.
+    return (
+      <div
+        className={`rounded-xl border border-border bg-card p-3 ${className}`}
+        title="Usage data unavailable — try refreshing the page."
+      >
+        <div className="flex items-center gap-2">
+          <div className="w-6 h-6 rounded-md bg-amber-500/10 flex items-center justify-center shrink-0">
+            <AlertCircle className="w-3.5 h-3.5 text-amber-500" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="text-[10px] uppercase tracking-wide text-muted-foreground font-medium leading-none">
+              Plan & Usage
+            </p>
+            <p className="text-sm font-medium leading-tight mt-0.5">
+              {planName ? `${planName} Plan` : "Loading…"}
+            </p>
+          </div>
+        </div>
+        <p className="text-[11px] text-muted-foreground mt-2">
+          Usage info loading — refresh if it doesn't appear.
+        </p>
+      </div>
+    );
+  }
 
   const { used, limit, remaining, percent } = usage.queries;
   const safePercent = Math.min(100, Math.max(0, percent ?? 0));

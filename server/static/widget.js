@@ -258,10 +258,19 @@
       "#botgpt-root .botgpt-panel.animating-in{animation:botgpt-in .28s cubic-bezier(.22,1,.36,1) both}" +
       "#botgpt-root .botgpt-panel.animating-out{animation:botgpt-out .2s ease-in both}" +
 
-      /* ── MOBILE FULL SCREEN ── */
-      "@media(max-width:500px){" +
+      /* ── MOBILE FULL SCREEN ──
+         Breakpoint bumped from 500 → 768 to cover phones + small tablets.
+         100dvh (dynamic viewport height) is critical on iOS Safari — using
+         100vh leaves the input area trapped behind the URL bar / keyboard.
+         Safe-area insets respect the notch and home indicator. */
+      "@media(max-width:768px){" +
         "#botgpt-root .botgpt-btn-wrap{bottom:16px;right:16px}" +
-        "#botgpt-root .botgpt-panel{bottom:0;right:0;left:0;width:100%;max-width:100%;height:100%;max-height:100%;border-radius:0;border-bottom-left-radius:0;border-bottom-right-radius:0}" +
+        "#botgpt-root .botgpt-panel{top:0;bottom:0;right:0;left:0;width:100vw;max-width:100vw;height:100dvh;max-height:100dvh;border-radius:0;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom);padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right);box-sizing:border-box}" +
+        // Spec fix: hide the floating launcher button when the chat panel is
+        // open. Without this, on mobile the launcher floats over the chat UI
+        // because the panel is positioned full-screen. The botgpt-panel-open
+        // class is added to root when the panel opens (see open/close toggle).
+        "#botgpt-root.botgpt-panel-open .botgpt-btn-wrap{display:none}" +
       "}" +
 
       /* ── EXPLICIT FULLSCREEN (for /embed/<id> mobile WebView page) ── */
@@ -1471,6 +1480,9 @@
         panel.classList.add("animating-out");
         setTimeout(function () { panel.classList.add("hidden"); panel.classList.remove("animating-out"); }, 200);
       }
+      // Spec fix: re-show the floating launcher button when the chat closes.
+      // The CSS rule that hides it is scoped to this class on root.
+      if (root) root.classList.remove("botgpt-panel-open");
     } else {
       loadConfig(function () {
         applyConfig(); open = true;
@@ -1481,6 +1493,9 @@
           renderWelcome();
           if (inputEl) inputEl.focus();
         }
+        // Spec fix: mark root as "panel-open" so the @media (max-width:768px)
+        // CSS rule hides the floating launcher behind the now-fullscreen chat.
+        if (root) root.classList.add("botgpt-panel-open");
       });
     }
   }

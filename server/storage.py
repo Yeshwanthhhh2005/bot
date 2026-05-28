@@ -101,13 +101,31 @@ class S3Storage:
                 "S3_BUCKET environment variable is required when STORAGE_BACKEND=s3"
             )
 
-        kwargs: dict = {
-            "region_name": os.environ.get("S3_REGION", "us-east-1"),
-            "config": botocore.config.Config(
-                retries={"max_attempts": 3, "mode": "adaptive"},
-            ),
-        }
         endpoint = os.environ.get("S3_ENDPOINT_URL", "").strip()
+
+        # Non-AWS S3-compatible providers (GCS, Cloudflare R2, MinIO) require
+        # path-style addressing — https://endpoint/BUCKET/key, not the default
+        # virtual-hosted https://BUCKET.endpoint/key. Force it whenever a
+        # custom endpoint is set, otherwise GCS rejects PutObject with
+        # SignatureDoesNotMatch. AWS S3 supports both, so this override is
+        # harmless when no endpoint is set.
+        config_kwargs: dict = {"retries": {"max_attempts": 3, "mode": "adaptive"}}
+        if endpoint:
+            config_kwargs["s3"] = {"addressing_style": "path"}
+
+        # GCS's S3-compat layer rejects signatures generated with region
+        # 'auto' (it's an R2-ism that confuses botocore's SigV4). Coerce
+        # any non-AWS value that looks suspect back to us-east-1, which
+        # both GCS and R2 accept. AWS-side deploys keep whatever region
+        # the operator sets.
+        region = (os.environ.get("S3_REGION") or "us-east-1").strip()
+        if region.lower() in {"auto", ""}:
+            region = "us-east-1"
+
+        kwargs: dict = {
+            "region_name": region,
+            "config": botocore.config.Config(**config_kwargs),
+        }
         if endpoint:
             kwargs["endpoint_url"] = endpoint
 

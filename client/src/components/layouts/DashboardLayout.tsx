@@ -321,7 +321,7 @@ function NavContent({
           return (
             <Link key={item.name} href={item.href}>
               <div
-                className={`flex items-center gap-3 px-3 py-2.5 rounded-lg cursor-pointer transition-all duration-200 ${
+                className={`flex items-center gap-3 px-3 py-2.5 min-h-[44px] lg:min-h-0 rounded-lg cursor-pointer transition-all duration-200 ${
                   isActive
                     ? "bg-primary/10 text-primary font-medium"
                     : "text-muted-foreground hover:bg-muted hover:text-foreground"

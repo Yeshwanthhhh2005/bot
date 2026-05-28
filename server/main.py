@@ -886,10 +886,19 @@ def widget_preview(project_id: str = ""):
 # In development, the backend port is API-only; use the frontend dev server (e.g. port 5173) for the UI.
 
 def _should_serve_spa() -> bool:
-    """Serve built SPA from backend only in production (or when SERVE_STATIC=1 in production)."""
+    """Serve the built SPA from the backend in production OR staging.
+
+    Development uses the Vite dev server (port 5173) for hot-reload, so the
+    backend stays API-only. Staging mirrors production hosting — same Cloud
+    Run container serves both the API and the dashboard SPA — so without
+    this it'd 404 the entire dashboard for staging deploys.
+
+    Honor SERVE_STATIC=0 as an explicit opt-out for any environment that
+    truly wants to split the SPA off (e.g. CDN-only deploys).
+    """
     from server.config import get_settings
     s = get_settings()
-    if s.environment != "production":
+    if s.environment not in ("production", "staging"):
         return False
     return os.getenv("SERVE_STATIC", "1") != "0"
 

@@ -1,0 +1,39 @@
+# Quick cloud build for the "throw it on Cloud Run" test path.
+# Used by scripts/quick-deploy.sh when local Docker push is unreliable
+# (e.g. flaky Docker Desktop proxy on Windows).
+#
+# Differs from the production cloudbuild.yaml:
+#  - Substitutions are passed via --substitutions= on the CLI (no Secret Manager)
+#  - No staging/prod separation
+#  - No smoke-test step
+substitutions:
+  _IMAGE: ''
+  _VITE_SUPABASE_URL: ''
+  _VITE_SUPABASE_ANON_KEY: ''
+  _VITE_API_BASE_URL: ''
+  _VITE_RELEASE: 'quick'
+
+# Default machine type (E2_MEDIUM, free tier). Premium types like E2_HIGHCPU_8
+# require quota not granted to trial accounts.
+options:
+  logging: CLOUD_LOGGING_ONLY
+
+steps:
+  - id: build
+    name: gcr.io/cloud-builders/docker
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -euo pipefail
+        docker build \
+          --build-arg VITE_SUPABASE_URL="${_VITE_SUPABASE_URL}" \
+          --build-arg VITE_SUPABASE_ANON_KEY="${_VITE_SUPABASE_ANON_KEY}" \
+          --build-arg VITE_API_BASE_URL="${_VITE_API_BASE_URL}" \
+          --build-arg VITE_RELEASE="${_VITE_RELEASE}" \
+          -t "${_IMAGE}" .
+
+images:
+  - '${_IMAGE}'
+
+timeout: 1200s

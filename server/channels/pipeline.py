@@ -316,13 +316,34 @@ async def process_query(
     # For pure small-talk ("hi", "thanks", "bye") we use a minimal one-line
     # prompt — saves ~700–1,200 tokens per query that would otherwise carry
     # the full identity/tone/length/handoff config for no benefit.
+    #
+    # IMPORTANT: identity questions ("who are you?", "what's your name?") are
+    # classified as small-talk too — but answering them generically here means
+    # the operator's role_description gets ignored on the most visible turn
+    # of the whole conversation. So when a role_description is set, fold it
+    # into the small-talk prompt. Still much shorter than the full system
+    # prompt, so the token savings mostly hold.
     _is_smalltalk = _is_conversational(question)
     if _is_smalltalk:
         _bot_label = bot_name or "Assistant"
-        system_prompt = (
-            f"You are {_bot_label}. Reply briefly and warmly. "
-            "If the user asked who you are, say you're an assistant for this company."
-        )
+        _role_desc = (cfg.get("role_description") or "").strip()
+        if _role_desc:
+            # Cap at 1500 chars defensively — matches _safe_for_prompt's
+            # ceiling so a runaway role description can't blow the small-talk
+            # path's cache key out of proportion.
+            _role_desc = _role_desc[:1500]
+            system_prompt = (
+                f"You are {_bot_label}. Reply briefly and warmly.\n\n"
+                "ROLE (always follow this, even on small-talk turns):\n"
+                f"{_role_desc}\n\n"
+                "If the user asked who you are or what you do, answer per "
+                "the ROLE above — not as a generic AI assistant."
+            )
+        else:
+            system_prompt = (
+                f"You are {_bot_label}. Reply briefly and warmly. "
+                "If the user asked who you are, say you're an assistant for this company."
+            )
     else:
         system_prompt = _build_system_prompt(settings.rag_system_prompt, bot_name, cfg)
 

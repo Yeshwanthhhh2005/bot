@@ -1,5 +1,11 @@
 # BotGPT Backend - Phase 1+
 fastapi>=0.115.0
+# Required by FastAPI for multipart/form-data parsing — every file-upload
+# endpoint imports indirectly. App refuses to even import without it.
+python-multipart>=0.0.9
+# Required by Pydantic EmailStr at module-import time (e.g. lead-capture
+# schema). App crashes on startup with ImportError without it.
+email-validator>=2.2.0
 uvicorn[standard]>=0.32.0
 asyncpg>=0.30.0
 pgvector>=0.3.0

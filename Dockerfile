@@ -14,16 +14,22 @@ ARG VITE_RELEASE=""
 ENV VITE_SUPABASE_URL=$VITE_SUPABASE_URL \
     VITE_SUPABASE_ANON_KEY=$VITE_SUPABASE_ANON_KEY \
     VITE_API_BASE_URL=$VITE_API_BASE_URL \
-    VITE_RELEASE=$VITE_RELEASE \
-    NODE_ENV=production
+    VITE_RELEASE=$VITE_RELEASE
 
-# Install deps first (cached layer)
+# Install deps first (cached layer).
+# Use --include=dev explicitly: vite and the React plugin are devDependencies,
+# and `npm ci` skips them whenever NODE_ENV=production is set elsewhere. We
+# set NODE_ENV=production AFTER this step so `vite build` still sees it for
+# the bundle optimisation pass.
 COPY package.json package-lock.json ./
-RUN npm ci
+RUN npm ci --include=dev
+ENV NODE_ENV=production
 
-# Copy only files needed for the build
+# Copy only files needed for the build. The repo previously had a `shared/`
+# folder for cross-frontend/backend types but it's been removed — leaving the
+# COPY here causes `failed to compute cache key` since BuildKit can't ref a
+# nonexistent path.
 COPY client/ ./client/
-COPY shared/ ./shared/
 COPY vite.config.ts tsconfig.json components.json postcss.config.js ./
 # vite-plugin-meta-images is imported by vite.config.ts
 COPY vite-plugin-meta-images.ts ./
@@ -58,7 +64,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Copy backend source
 COPY --chown=app:app server/        ./server/
 COPY --chown=app:app alembic.ini    ./alembic.ini
-COPY --chown=app:app shared/        ./shared/
+# shared/ removed — see comment in stage 1
 
 # Pull in built frontend from stage 1
 COPY --from=frontend --chown=app:app /app/dist/public ./dist/public

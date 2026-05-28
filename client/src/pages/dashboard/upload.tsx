@@ -715,7 +715,7 @@ export default function FileUpload() {
 
       {/* ── Stats row ───────────────────────────────────────────────────────── */}
       {documents.length > 0 && (
-        <div className="grid grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <StatCard icon={Database}   label="Total Documents" value={documents.length} color="bg-primary/10 text-primary" />
           <StatCard icon={FileCheck}  label="Trained & Ready"  value={doneCount}        color="bg-emerald-500/10 text-emerald-400" />
           <StatCard icon={Loader2}    label="Processing"        value={processingCount}  color="bg-amber-500/10 text-amber-400" />

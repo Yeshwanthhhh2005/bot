@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { Link } from "wouter";
 import {
   Bell, Check, Trash2, AlertCircle, CheckCircle2, AlertTriangle,
@@ -86,6 +86,10 @@ function relativeTime(iso: string): string {
 
 export function NotificationBell() {
   const [open, setOpen] = useState(false);
+  // Which notification (if any) has its inline detail panel expanded.
+  // Spec says clicking View should expand the notification in-place + auto-
+  // mark it read, NOT navigate away from the dropdown.
+  const [expandedId, setExpandedId] = useState<string | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const queryClient = useQueryClient();
 
@@ -217,6 +221,23 @@ export function NotificationBell() {
                   const CatIcon = categoryIcon(n.category);
                   const SevIcon = severityIcon(n.severity);
                   const sevClasses = severityClasses(n.severity);
+                  const isExpanded = expandedId === n.id;
+
+                  // Toggle the inline detail view. Spec requirements covered
+                  // here: (1) e.stopPropagation so the outside-click handler
+                  // doesn't fire; (2) panel stays open (no setOpen(false));
+                  // (3) auto-mark-read on first open so the bell badge ticks
+                  // down immediately via the markOneRead → refresh chain.
+                  const onViewClick = (e: ReactMouseEvent) => {
+                    e.stopPropagation();
+                    e.preventDefault();
+                    const opening = !isExpanded;
+                    setExpandedId(opening ? n.id : null);
+                    if (opening && !n.read) {
+                      markOneRead.mutate(n.id);
+                    }
+                  };
+
                   return (
                     <li
                       key={n.id}
@@ -238,7 +259,7 @@ export function NotificationBell() {
                               {n.title}
                             </p>
                           </div>
-                          {n.description && (
+                          {n.description && !isExpanded && (
                             <p className="text-xs text-muted-foreground mt-0.5 line-clamp-2">
                               {n.description}
                             </p>
@@ -248,22 +269,20 @@ export function NotificationBell() {
                               {relativeTime(n.created_at)}
                             </span>
                             <div className="flex items-center gap-1">
-                              {n.link && (
-                                <Link href={n.link}>
-                                  <span
-                                    onClick={() => {
-                                      if (!n.read) markOneRead.mutate(n.id);
-                                      setOpen(false);
-                                    }}
-                                    className="text-[11px] font-medium text-primary hover:underline cursor-pointer"
-                                  >
-                                    View
-                                  </span>
-                                </Link>
-                              )}
-                              {!n.read && (
+                              <button
+                                type="button"
+                                onClick={onViewClick}
+                                className="text-[11px] font-medium text-primary hover:underline cursor-pointer bg-transparent border-0 p-0"
+                                aria-expanded={isExpanded}
+                              >
+                                {isExpanded ? "Hide" : "View"}
+                              </button>
+                              {!n.read && !isExpanded && (
                                 <button
-                                  onClick={() => markOneRead.mutate(n.id)}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    markOneRead.mutate(n.id);
+                                  }}
                                   className="text-[11px] text-muted-foreground hover:text-foreground"
                                   title="Mark as read"
                                 >
@@ -272,6 +291,48 @@ export function NotificationBell() {
                               )}
                             </div>
                           </div>
+
+                          {/* Inline detail view — shown only when this row is
+                              expanded. Renders the full title (un-truncated),
+                              full description, formatted timestamp, category
+                              tag, and a "Go to" link if a link was supplied
+                              (so the route-navigation behaviour is preserved
+                              but as a SECONDARY action, not the View button). */}
+                          {isExpanded && (
+                            <div className="mt-3 pt-3 border-t border-border/60 space-y-2">
+                              <p className="text-sm font-semibold text-foreground break-words">
+                                {n.title}
+                              </p>
+                              {n.description && (
+                                <p className="text-xs text-foreground/80 whitespace-pre-wrap break-words leading-relaxed">
+                                  {n.description}
+                                </p>
+                              )}
+                              <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                                <span className="capitalize px-1.5 py-0.5 rounded bg-muted">
+                                  {n.category}
+                                </span>
+                                <span className={`capitalize px-1.5 py-0.5 rounded ${sevClasses}`}>
+                                  {n.severity}
+                                </span>
+                                <span>•</span>
+                                <span>{new Date(n.created_at).toLocaleString()}</span>
+                              </div>
+                              {n.link && (
+                                <Link href={n.link}>
+                                  <span
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setOpen(false);
+                                    }}
+                                    className="inline-block text-[11px] font-medium text-primary hover:underline cursor-pointer"
+                                  >
+                                    Go to {n.link} →
+                                  </span>
+                                </Link>
+                              )}
+                            </div>
+                          )}
                         </div>
                       </div>
                     </li>

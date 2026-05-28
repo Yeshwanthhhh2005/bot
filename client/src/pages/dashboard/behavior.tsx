@@ -663,7 +663,7 @@ export default function Behavior() {
             <p className="text-xs text-muted-foreground mt-0.5 mb-3">
               How long the bot's answers should be.
             </p>
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               {RESPONSE_LENGTHS.map(({ value, label, desc, Icon }) => {
                 const active = config.response_length === value;
                 return (

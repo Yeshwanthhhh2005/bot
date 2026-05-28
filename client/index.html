@@ -32,7 +32,14 @@
 <body>
   <div id="root"></div>
   <script type="module" src="/src/main.tsx"></script>
-  <script src="http://localhost:5055/widget.v1.js" data-project-id="2de3e978-abb5-473a-9809-5310f267fa25" data-api-base="http://localhost:5055"></script>
+  <!--
+    Self-embedded BotGPT widget. Dogfooding: the dashboard hosts its own
+    chatbot so we test the embed path on every page load. Points at the live
+    Cloud Run URL (same-origin with the dashboard → satisfies the strict
+    `script-src 'self'` CSP). Replace data-project-id with a different bot's
+    UUID to swap which assistant appears here.
+  -->
+  <script src="https://botgpt-test-508798627755.asia-south1.run.app/widget.v1.js" data-project-id="50faa20a-4bb9-4715-9a89-80248773d968" data-api-base="https://botgpt-test-508798627755.asia-south1.run.app"></script>
 </body>
 
 </html>
