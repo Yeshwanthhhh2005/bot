@@ -1,4 +1,4 @@
-# BotGPT — Security Posture
+# BotBlend — Security Posture
 
 A summary of the security controls that ship in this repo and a contact for
 responsible disclosure.

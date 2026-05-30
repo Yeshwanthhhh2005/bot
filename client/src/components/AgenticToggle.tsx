@@ -244,12 +244,14 @@ export function AgenticToggle({ token, projectId }: Props) {
         <ChevronDown size={11} className={`transition-transform ${open ? "rotate-180" : ""}`} />
       </button>
 
-      {/* Dropdown panel — anchored to the LEFT edge of the trigger button so
-          it opens AWAY from the sidebar. Previously used `right-0` which
-          made the panel extend leftward and slide under the fixed sidebar
-          when the button sat on the left side of the header. */}
+      {/* Dropdown panel — on desktop the panel is anchored to the LEFT edge
+          of the trigger button so it opens AWAY from the sidebar (previously
+          used `right-0` which slid the panel under the fixed sidebar).
+          On mobile the trigger sits next to the logo in a cramped top bar,
+          so an `absolute w-80` would punch off-screen. We switch to a
+          viewport-anchored `fixed` panel under the header on phones. */}
       {open && (
-        <div className="absolute left-0 top-full mt-2 w-80 bg-popover border border-border rounded-2xl shadow-xl z-50 flex flex-col overflow-hidden">
+        <div className="fixed inset-x-2 top-[60px] w-auto max-w-[calc(100vw-1rem)] sm:absolute sm:inset-x-auto sm:left-0 sm:top-full sm:mt-2 sm:w-80 sm:max-w-none bg-popover border border-border rounded-2xl shadow-xl z-50 flex flex-col overflow-hidden">
           {agenticGated && (
             <div className="px-3 pt-3">
               <ComingSoonBanner />

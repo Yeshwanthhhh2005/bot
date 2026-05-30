@@ -1,5 +1,5 @@
 """
-Audit log utility for BotGPT.
+Audit log utility for BotBlend.
 All writes are fire-and-forget: failures are logged but never raise.
 """
 from __future__ import annotations

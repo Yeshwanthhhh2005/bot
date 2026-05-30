@@ -100,7 +100,7 @@ async def _lookup_via_ipapi(ip: str) -> Optional[str]:
     url = f"https://ipapi.co/{ip}/country/"
     try:
         async with httpx.AsyncClient(timeout=_LOOKUP_TIMEOUT_SEC) as client:
-            resp = await client.get(url, headers={"User-Agent": "BotGPT/1.0"})
+            resp = await client.get(url, headers={"User-Agent": "BotBlend/1.0"})
     except Exception as exc:
         logger.info("geo: ipapi.co lookup failed for %s: %s", ip, exc)
         return None

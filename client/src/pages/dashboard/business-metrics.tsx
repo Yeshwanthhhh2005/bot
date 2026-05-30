@@ -191,21 +191,23 @@ export default function BusinessMetricsPage() {
 
   return (
     <div className="p-6 max-w-5xl mx-auto space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
+      {/* Header — matches the dashboard standard (title text-2xl→3xl,
+          description text-sm→base mt-1.5). The segmented period selector
+          stays segmented (it's the action control) but goes full-width on
+          mobile so each option gets equal share via flex-1. */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <div className="flex items-center gap-2">
-            <BarChart2 className="text-blue-600 dark:text-blue-400" size={20} />
-            <h1 className="text-xl font-semibold text-foreground">Business Metrics</h1>
-          </div>
-          <p className="mt-1 text-sm text-muted-foreground">ROI, deflection, and performance insights for your AI agent.</p>
+          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight">Business Metrics</h1>
+          <p className="text-sm sm:text-base text-muted-foreground mt-1.5">
+            ROI, deflection, and performance insights for your AI agent.
+          </p>
         </div>
-        <div className="flex rounded-lg border border-border overflow-hidden">
+        <div className="flex w-full sm:w-auto rounded-lg border border-border overflow-hidden">
           {PERIODS.map((p) => (
             <button
               key={p.value}
               onClick={() => setPeriod(p.value)}
-              className={`px-3 py-1.5 text-xs font-medium transition-colors ${
+              className={`flex-1 sm:flex-none px-3 py-1.5 text-xs font-medium transition-colors ${
                 period === p.value ? "bg-blue-600 text-white" : "text-muted-foreground hover:bg-muted"
               }`}
             >

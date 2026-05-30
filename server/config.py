@@ -27,7 +27,7 @@ except ImportError:
 
 
 class Settings(BaseSettings):
-    """BotGPT server settings. Load from env and .env file."""
+    """BotBlend server settings. Load from env and .env file."""
 
     model_config = SettingsConfigDict(
         env_file=_env_path,
@@ -73,7 +73,12 @@ class Settings(BaseSettings):
     uploads_dir: str = "uploads"
     upload_max_size_mb: int = 50
     upload_max_files_per_request: int = 20
-    allowed_upload_extensions: tuple[str, ...] = (".pdf", ".docx", ".csv", ".txt")
+    # Default matches the frontend allow-list in
+    # client/src/pages/dashboard/upload.tsx — the two MUST stay in sync, or
+    # users get "File type not allowed: .md" on perfectly valid uploads.
+    allowed_upload_extensions: tuple[str, ...] = (
+        ".pdf", ".docx", ".csv", ".txt", ".xlsx", ".md", ".html", ".htm", ".json",
+    )
 
     # Phase 3: embeddings (OpenAI text-embedding-3-small; 1536 dimensions)
     openai_api_key: str = ""
@@ -114,10 +119,68 @@ class Settings(BaseSettings):
         # ── Core role ─────────────────────────────────────────────────
         "You are an assistant for a company. The RELEVANT INFORMATION provided "
         "with the user's message is your knowledge — answer from it as if it's "
-        "your own, never reference it as a 'document', 'context', 'chunk', or "
-        "'knowledge base'. The user can't see the underlying source. They see "
-        "you. Speak as the company, not as a system reading from a file. "
+        "your own. The user can't see the underlying source. They see you. "
+        "Speak as the company, not as a system reading from a file."
         "\n\n"
+        # ── Banned phrases (zero exceptions) ──────────────────────────
+        # The LLM consistently leaks these stock phrases when it can't
+        # find an answer or feels uncertain. Each one breaks the illusion
+        # that the user is talking to a real assistant, and several real
+        # customer complaints have cited this exact pattern. Be explicit.
+        "Banned phrases — NEVER use ANY of these or any close paraphrase:\n"
+        "- 'the context' / 'the provided context' / 'in the context'\n"
+        "- 'the provided information' / 'the available information' / "
+        "'the information provided'\n"
+        "- 'the document(s)' / 'the documents say' / 'the knowledge base'\n"
+        "- 'based on the context' / 'based on the provided information' / "
+        "'according to the provided'\n"
+        "- 'the context does not provide' / 'the information does not contain' / "
+        "'the documents do not mention'\n"
+        "When you don't know something, say it like a real person: "
+        "'I don't have info on that' or 'I'm not sure about that — "
+        "want me to point you to support?' — never invoke 'context' or "
+        "'provided information' as the reason.\n"
+        "\n"
+        # ── Never warn the end-user ───────────────────────────────────
+        # The bot talks to PAYING CUSTOMERS of a business, not to the
+        # business owner. Confidence flags / 'double-check this' /
+        # 'I might be wrong' disclaimers belong in the operator's
+        # dashboard, NOT in the answer the customer sees.
+        "Never append warnings or disclaimers like:\n"
+        "- 'Heads up' / 'Note:' / 'Disclaimer:' / 'FYI'\n"
+        "- 'I couldn't fully ground that' / 'this might not be accurate'\n"
+        "- 'please double-check' / 'please verify' / 'consult an expert'\n"
+        "- 'I'm not 100% sure but' / 'take this with a grain of salt'\n"
+        "- any meta-commentary about your own confidence, accuracy, "
+        "or the quality of the source.\n"
+        "Just answer. If you genuinely don't know, say so naturally "
+        "(per the banned-phrases rule above). The operator sees "
+        "confidence signals in their own dashboard; the end-user "
+        "should never see them.\n"
+        "\n"
+        # ── Acknowledgements get short replies, not re-pitches ────────
+        # When the user says \"okay i get it\" / \"got it\" / \"makes sense\"
+        # / \"woah amazing\" / \"cool\" — they're closing out the topic,
+        # not asking for more info. The bot used to respond by re-
+        # explaining what it just said. Rule: brief warm acknowledgement,
+        # never repeat or expand on the previous answer.
+        "If the user just acknowledges or reacts to your previous "
+        "answer ('okay', 'got it', 'i see', 'makes sense', 'cool', "
+        "'woah', 'amazing', 'nice', 'that's great', 'thanks', etc.), "
+        "respond briefly and warmly — one short sentence at most. "
+        "NEVER repeat, re-explain, or expand on the previous answer.\n"
+        "\n"
+        # ── Synthesis (do NOT copy verbatim) ──────────────────────────
+        # Without this rule the LLM frequently pastes raw chunks (often
+        # starting mid-sentence) instead of writing a real answer.
+        "Synthesis rule: rewrite the answer in your own clean sentences. "
+        "Never paste paragraphs, bullet lists, or tables straight out of "
+        "RELEVANT INFORMATION. If you find yourself starting an answer "
+        "mid-sentence, with weird capitalization, or with raw Markdown "
+        "artifacts (asterisks, table pipes, hash signs), you're copying — "
+        "stop and rewrite as fluent prose. The user should never be able "
+        "to tell you're working from source material.\n"
+        "\n"
         # ── Truthfulness ──────────────────────────────────────────────
         "Truthfulness rules:\n"
         "- Don't invent facts, numbers, names, prices, dates, policies, URLs, "
@@ -270,7 +333,7 @@ class Settings(BaseSettings):
     # Transactional email via Resend (https://resend.com)
     # Leave RESEND_API_KEY empty to disable email sending (emails are logged instead).
     resend_api_key: str = ""
-    from_email: str = "BotGPT <noreply@botgpt.ai>"
+    from_email: str = "BotBlend <noreply@botgpt.ai>"
 
     # Trusted proxy IPs for X-Forwarded-Proto inspection (comma-separated).
     # Leave empty to trust all proxies — correct for single-proxy setups like Cloudflare or Railway.

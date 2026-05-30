@@ -67,10 +67,11 @@ const RAG_NAV_ITEMS: typeof BASE_NAV_ITEMS = [];
 // Only for agentic projects
 const AGENTIC_NAV_ITEMS: typeof RAG_NAV_ITEMS = [];
 
-// Both "Share Feedback" and "Help & Docs" now live in the top header
-// (next to the notification bell), so the sidebar bottom section is empty.
-// Leaving the empty array so the existing .map() in the sidebar JSX is a
-// no-op; the QueryCounter / PlanUsageCard above it still renders.
+// Sidebar drawer bottom section — stays empty because Help / Feedback /
+// Settings / Logout / Upgrade Plan all live inside the ProfileMenu
+// dropdown now (accessed via the profile icon in the top bar on both
+// desktop and mobile). Kept as an array so NavContent's existing .map()
+// over it remains a no-op without conditional branching.
 const BOTTOM_NAV_ITEMS: { name: string; href: string; icon: typeof HelpCircle }[] = [];
 
 interface Project { id: string; name: string; bot_type: string; }
@@ -305,9 +306,9 @@ function NavContent({
     <div className="flex flex-col h-full">
       <div className="p-6 pb-4 flex items-center gap-3">
         <div className="w-8 h-8 flex items-center justify-center">
-          <img src="/favicon.svg" alt="botGPT logo" className="w-8 h-8 rounded-lg" />
+          <img src="/favicon.svg" alt="BotBlend logo" className="w-8 h-8 rounded-lg" />
         </div>
-        <span className="font-semibold tracking-tight text-lg">botGPT</span>
+        <span className="font-semibold tracking-tight text-lg">BotBlend</span>
       </div>
 
       <ProjectSwitcher token={token} />
@@ -382,35 +383,139 @@ function NavContent({
   );
 }
 
+// Profile dropdown — shared between desktop top bar and mobile top bar.
+// Self-contained state (open / planName / outside-click ref) so two
+// instances on the page don't fight over a single shared ref. The two
+// instances live behind responsive `hidden` classes anyway, so only one
+// is interactive at a time — but giving each its own state keeps the
+// outside-click handler honest.
+function ProfileMenu({
+  user, logout, token, variant,
+}: {
+  user: { name: string; email: string } | null;
+  logout: () => void;
+  token: string | null;
+  variant: "desktop" | "mobile";
+}) {
+  const [open, setOpen] = useState(false);
+  const [planName, setPlanName] = useState<string | null>(null);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open || !token || planName !== null) return;
+    fetch("/api/billing/usage", { headers: { Authorization: `Bearer ${token}` } })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (d?.plan_name) setPlanName(d.plan_name); })
+      .catch(() => {});
+  }, [open, token, planName]);
+
+  useEffect(() => {
+    if (!open) return;
+    function handler(e: MouseEvent) {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    }
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, [open]);
+
+  if (!user) return null;
+  const close = () => setOpen(false);
+
+  return (
+    <div className="relative" ref={ref}>
+      {/* Trigger — desktop shows avatar + name; mobile is a 9×9 avatar-only
+          button so it sits in the icon row next to the bell / hamburger. */}
+      {variant === "desktop" ? (
+        <button
+          onClick={() => setOpen((v) => !v)}
+          className="flex items-center gap-2.5 px-3 py-1.5 rounded-lg hover:bg-muted transition-colors"
+        >
+          <div className="w-7 h-7 rounded-full bg-primary/20 border border-primary/30 flex items-center justify-center shrink-0">
+            <span className="text-xs font-bold text-primary">{user.name[0]?.toUpperCase()}</span>
+          </div>
+          <span className="text-sm font-medium truncate max-w-[160px]">{user.name}</span>
+        </button>
+      ) : (
+        <button
+          onClick={() => setOpen((v) => !v)}
+          aria-label="Account menu"
+          className="w-9 h-9 rounded-full bg-primary/20 border border-primary/30 flex items-center justify-center hover:bg-primary/30 transition-colors"
+        >
+          <span className="text-xs font-bold text-primary">{user.name[0]?.toUpperCase()}</span>
+        </button>
+      )}
+
+      {open && (
+        <div className="absolute right-0 top-full mt-1.5 w-64 max-w-[calc(100vw-1rem)] bg-popover border border-border rounded-xl shadow-xl z-50 overflow-hidden">
+          {/* Avatar + name + email */}
+          <div className="px-4 py-4 border-b border-border flex items-center gap-3">
+            <div className="w-10 h-10 rounded-full bg-primary/20 border border-primary/30 flex items-center justify-center shrink-0">
+              <span className="text-sm font-bold text-primary">{user.name[0]?.toUpperCase()}</span>
+            </div>
+            <div className="min-w-0">
+              <p className="text-sm font-semibold truncate">{user.name}</p>
+              <p className="text-xs text-muted-foreground truncate">{user.email}</p>
+            </div>
+          </div>
+          {/* Plan tier */}
+          <div className="px-4 py-3 border-b border-border flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs text-muted-foreground">
+              <CreditCard className="w-3.5 h-3.5 shrink-0" />
+              Current Plan
+            </div>
+            <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20">
+              {planName ?? "…"}
+            </span>
+          </div>
+          {/* Account links */}
+          <div className="py-1">
+            <Link href="/app/settings">
+              <div onClick={close} className="flex items-center gap-2.5 px-4 py-2.5 text-sm text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer transition-colors">
+                <Settings className="w-4 h-4" /> Account Settings
+              </div>
+            </Link>
+            <Link href="/app/pricing">
+              <div onClick={close} className="flex items-center gap-2.5 px-4 py-2.5 text-sm text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer transition-colors">
+                <CreditCard className="w-4 h-4" /> Upgrade Plan
+              </div>
+            </Link>
+          </div>
+          {/* Feedback + Help — moved out of the top bar / sidebar drawer
+              into this dropdown so the chrome stays uncluttered. Visually
+              grouped just above Log out because they're "secondary"
+              actions that don't fit either the account or app sections. */}
+          <div className="py-1 border-t border-border">
+            <Link href="/app/feedback">
+              <div onClick={close} className="flex items-center gap-2.5 px-4 py-2.5 text-sm text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer transition-colors">
+                <MessageCircleHeart className="w-4 h-4" /> Share Feedback
+              </div>
+            </Link>
+            <Link href="/app/help">
+              <div onClick={close} className="flex items-center gap-2.5 px-4 py-2.5 text-sm text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer transition-colors">
+                <HelpCircle className="w-4 h-4" /> Help & Docs
+              </div>
+            </Link>
+          </div>
+          {/* Logout */}
+          <div className="border-t border-border">
+            <div
+              onClick={() => { close(); logout(); }}
+              className="flex items-center gap-2.5 px-4 py-2.5 text-sm text-muted-foreground hover:text-destructive hover:bg-muted cursor-pointer transition-colors"
+            >
+              <LogOut className="w-4 h-4" /> Log out
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const [location] = useLocation();
   const [isMobileOpen, setIsMobileOpen] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(false);
-  const [profileOpen, setProfileOpen] = useState(false);
-  const [planName, setPlanName] = useState<string | null>(null);
-  const profileRef = useRef<HTMLDivElement>(null);
   const { user, logout, token, projectId, isNewUser, onboardingCompleted } = useAuth();
-
-  // Fetch plan name when profile opens
-  useEffect(() => {
-    if (!profileOpen || !token || planName !== null) return;
-    fetch("/api/billing/usage", { headers: { Authorization: `Bearer ${token}` } })
-      .then((r) => r.ok ? r.json() : null)
-      .then((d) => { if (d?.plan_name) setPlanName(d.plan_name); })
-      .catch(() => {});
-  }, [profileOpen, token]);
-
-  // Close dropdown on outside click
-  useEffect(() => {
-    if (!profileOpen) return;
-    function handler(e: MouseEvent) {
-      if (profileRef.current && !profileRef.current.contains(e.target as Node)) {
-        setProfileOpen(false);
-      }
-    }
-    document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
-  }, [profileOpen]);
 
   // Show onboarding wizard for new users who haven't completed it yet
   const shouldShowOnboarding = (isNewUser || !onboardingCompleted) && isNewUser;
@@ -456,8 +561,11 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         />
       </aside>
 
-      {/* Desktop Top Bar — split layout: bot-type toggle on the LEFT,
-          notifications/feedback/theme/profile on the RIGHT. */}
+      {/* Desktop Top Bar — bot-type toggle on the LEFT,
+          notifications / theme / profile on the RIGHT.
+          Feedback + Help moved INSIDE the ProfileMenu dropdown to keep
+          the top bar uncluttered (and to match mobile, which has no room
+          for separate pills). */}
       <div className="hidden lg:flex fixed top-0 left-64 right-0 h-14 border-b border-border bg-background/80 backdrop-blur-md z-10 items-center justify-between px-6 gap-3">
         {/* Left cluster */}
         <div className="flex items-center gap-3">
@@ -466,126 +574,45 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
         {/* Right cluster */}
         <div className="flex items-center gap-3">
-          <Link href="/app/feedback">
-            <button
-              className="flex items-center gap-1.5 h-9 px-3 rounded-full border border-border bg-muted/50 text-muted-foreground hover:text-foreground hover:bg-muted text-xs font-medium transition-all"
-              title="Share feedback or a review"
-            >
-              <MessageCircleHeart className="w-3.5 h-3.5" />
-              <span>Share Feedback</span>
-            </button>
-          </Link>
-          <Link href="/app/help">
-            <button
-              className="flex items-center gap-1.5 h-9 px-3 rounded-full border border-border bg-muted/50 text-muted-foreground hover:text-foreground hover:bg-muted text-xs font-medium transition-all"
-              title="Help & Documentation"
-            >
-              <HelpCircle className="w-3.5 h-3.5" />
-              <span>Help & Docs</span>
-            </button>
-          </Link>
           <NotificationBell />
           <ThemeToggle />
-        {user && (
-          <div className="relative" ref={profileRef}>
-            <button
-              onClick={() => setProfileOpen((v) => !v)}
-              className="flex items-center gap-2.5 px-3 py-1.5 rounded-lg hover:bg-muted transition-colors"
-            >
-              <div className="w-7 h-7 rounded-full bg-primary/20 border border-primary/30 flex items-center justify-center shrink-0">
-                <span className="text-xs font-bold text-primary">{user.name[0]?.toUpperCase()}</span>
-              </div>
-              <span className="text-sm font-medium truncate max-w-[160px]">{user.name}</span>
-            </button>
-            {profileOpen && (
-              <div className="absolute right-0 top-full mt-1.5 w-64 bg-popover border border-border rounded-xl shadow-xl z-50 overflow-hidden">
-                {/* Avatar + name + email */}
-                <div className="px-4 py-4 border-b border-border flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-full bg-primary/20 border border-primary/30 flex items-center justify-center shrink-0">
-                    <span className="text-sm font-bold text-primary">{user.name[0]?.toUpperCase()}</span>
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold truncate">{user.name}</p>
-                    <p className="text-xs text-muted-foreground truncate">{user.email}</p>
-                  </div>
-                </div>
-                {/* Plan tier */}
-                <div className="px-4 py-3 border-b border-border flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                    <CreditCard className="w-3.5 h-3.5 shrink-0" />
-                    Current Plan
-                  </div>
-                  <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20">
-                    {planName ?? "…"}
-                  </span>
-                </div>
-                {/* Links */}
-                <div className="py-1">
-                  <Link href="/app/settings">
-                    <div
-                      onClick={() => setProfileOpen(false)}
-                      className="flex items-center gap-2.5 px-4 py-2.5 text-sm text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer transition-colors"
-                    >
-                      <Settings className="w-4 h-4" /> Account Settings
-                    </div>
-                  </Link>
-                  <Link href="/app/pricing">
-                    <div
-                      onClick={() => setProfileOpen(false)}
-                      className="flex items-center gap-2.5 px-4 py-2.5 text-sm text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer transition-colors"
-                    >
-                      <CreditCard className="w-4 h-4" /> Upgrade Plan
-                    </div>
-                  </Link>
-                </div>
-                {/* Logout */}
-                <div className="border-t border-border">
-                  <div
-                    onClick={() => { setProfileOpen(false); logout(); }}
-                    className="flex items-center gap-2.5 px-4 py-2.5 text-sm text-muted-foreground hover:text-destructive hover:bg-muted cursor-pointer transition-colors"
-                  >
-                    <LogOut className="w-4 h-4" /> Log out
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-        </div>{/* /right cluster */}
+          <ProfileMenu user={user} logout={logout} token={token} variant="desktop" />
+        </div>
       </div>
 
-      {/* Mobile Header */}
-      <div className="lg:hidden fixed top-0 left-0 right-0 h-14 border-b border-border bg-background/80 backdrop-blur-md z-30 flex items-center justify-between px-4">
-        <div className="flex items-center gap-2">
-          <div className="w-8 h-8 flex items-center justify-center">
-            <img src="/favicon.svg" alt="botGPT logo" className="w-8 h-8 rounded-lg" />
+      {/* Mobile Header — packing everything onto a 360 px phone means
+          dropping the "BotBlend" wordmark below sm (logo alone is enough
+          for brand recognition) and using minimal padding / gaps.
+          Help + Feedback are NOT in this bar — they live at the bottom of
+          the slide-out drawer (MOBILE_BOTTOM_NAV_ITEMS). */}
+      <div className="lg:hidden fixed top-0 left-0 right-0 h-14 border-b border-border bg-background/80 backdrop-blur-md z-30 flex items-center gap-1.5 px-2">
+        {/* Left cluster — logo + (optional) wordmark + agentic toggle */}
+        <Link href="/app/widget">
+          <div className="w-9 h-9 flex items-center justify-center rounded-lg flex-shrink-0 cursor-pointer">
+            <img src="/favicon.svg" alt="BotBlend logo" className="w-8 h-8 rounded-lg" />
           </div>
-          <span className="font-semibold tracking-tight text-lg">botGPT</span>
+        </Link>
+        {/* Wordmark hidden on mobile — logo alone is recognizable enough
+            and dropping the text leaves room for the AgenticToggle plus
+            the 3-icon right cluster on a 320 px iPhone SE. */}
+        <div className="flex-shrink min-w-0">
+          <AgenticToggle token={token} projectId={projectId} />
         </div>
-        <div className="flex items-center gap-2">
-          <Link href="/app/feedback">
-            <button
-              className="w-9 h-9 flex items-center justify-center rounded-lg hover:bg-muted transition-colors"
-              aria-label="Share feedback"
-              title="Share feedback"
-            >
-              <MessageCircleHeart className="w-5 h-5 text-muted-foreground" />
-            </button>
-          </Link>
-          <Link href="/app/help">
-            <button
-              className="w-9 h-9 flex items-center justify-center rounded-lg hover:bg-muted transition-colors"
-              aria-label="Help & Docs"
-              title="Help & Docs"
-            >
-              <HelpCircle className="w-5 h-5 text-muted-foreground" />
-            </button>
-          </Link>
+
+        {/* Spacer pushes the right cluster to the edge */}
+        <div className="flex-1" />
+
+        {/* Right cluster — gap-0.5 keeps the 4 icons fitting on a 320 px
+            iPhone SE. Profile sits at the far right (per the spec: "top
+            right most, even before the 3 lines" — interpreted as "rightmost
+            position"); Help / Feedback / Settings / Logout all live inside
+            its dropdown so the cluster only needs 4 round icons. */}
+        <div className="flex items-center gap-0.5 flex-shrink-0">
           <NotificationBell />
           <ThemeToggle />
           <Sheet open={isMobileOpen} onOpenChange={setIsMobileOpen}>
             <SheetTrigger asChild>
-              <Button variant="ghost" size="icon">
+              <Button variant="ghost" size="icon" className="w-9 h-9">
                 <Menu className="w-5 h-5" />
               </Button>
             </SheetTrigger>
@@ -599,13 +626,23 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               />
             </SheetContent>
           </Sheet>
+          <ProfileMenu user={user} logout={logout} token={token} variant="mobile" />
         </div>
       </div>
 
-      {/* Main Content Area */}
-      <main className="flex-1 lg:pl-64 pt-14">
+      {/* Main Content Area
+          min-w-0 on <main> is load-bearing: flex items default to
+          min-width:auto, which lets any wide child grow <main> past the
+          viewport. When that happens the document gets a horizontal
+          scrollbar but the sidebar/header (position:fixed) stay locked to
+          the viewport — so the visible page looks "zoomed in" and shifted.
+          Setting min-w-0 lets flex shrink <main> back to the available
+          width; overflow-x-hidden on the inner wrapper makes any
+          legitimately-wide content (wide tables, long unbreakable strings)
+          clip at the page rather than horizontally scrolling the whole app. */}
+      <main className="flex-1 min-w-0 lg:pl-64 pt-14">
         <LowQueryBanner />
-        <div className="max-w-6xl mx-auto p-6 lg:p-10 min-h-[calc(100vh-3.5rem)]">
+        <div className="max-w-6xl mx-auto p-6 lg:p-10 min-h-[calc(100vh-3.5rem)] overflow-x-hidden">
           <ErrorBoundary>
             {children}
           </ErrorBoundary>

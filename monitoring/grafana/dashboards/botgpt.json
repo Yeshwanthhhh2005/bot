@@ -1,7 +1,7 @@
 {
   "uid": "botgpt-overview",
-  "title": "BotGPT Overview",
-  "description": "Application metrics for the BotGPT platform",
+  "title": "BotBlend Overview",
+  "description": "Application metrics for the BotBlend platform",
   "tags": ["botgpt"],
   "schemaVersion": 38,
   "version": 1,

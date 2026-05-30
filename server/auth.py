@@ -1,5 +1,5 @@
 """
-Supabase JWT verification for BotGPT.
+Supabase JWT verification for BotBlend.
 
 Newer Supabase projects sign user access tokens with ES256 (ECDSA).
 We verify them using Supabase's JWKS endpoint.
@@ -260,7 +260,7 @@ async def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
     token = credentials.credentials
-    # D4: API key auth — sk-bg- prefix indicates a BotGPT API key
+    # D4: API key auth — sk-bg- prefix indicates a BotBlend API key
     if token.startswith("sk-bg-"):
         return await _verify_api_key(token)
     return await verify_token(token)

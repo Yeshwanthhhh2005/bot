@@ -1,4 +1,4 @@
-# BotGPT
+# BotBlend
 
 RAG-powered chatbot platform: upload FAQ/docs, embed into a vector DB, answer questions via GPT-4o.
 

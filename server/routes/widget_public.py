@@ -631,6 +631,18 @@ def _is_conversational(question: str) -> bool:
     # Truly empty or single letter (e.g. "k")
     if len(q) == 0 or (len(q) <= 1 and q.isalpha()):
         return True
+    # Typo-tolerant greetings — catches "helo", "helllo", "hii", "hiiii",
+    # "heyy", "heeyyy" etc. that wouldn't survive an exact-match check and
+    # otherwise get routed into RAG (where they match nothing and trigger
+    # the "I don't have info" fallback). Each base is a regex of the form
+    # "h+e+l+l*o+|h+i+|h+e+y+|hola+|yo+" so doubled / typo'd letters all
+    # collapse to the same greeting. Single-token only — anything with a
+    # space goes through normal exact-matching above so we don't swallow
+    # real questions like "hi how does your product work".
+    if " " not in q:
+        import re as _re
+        if _re.fullmatch(r"h+e+l+l*o+|h+i+|h+e+y+|hola+|yo+|sup+", q):
+            return True
     return False
 
 
@@ -898,7 +910,14 @@ _RERANK_MIN_N = 2   # always keep at least this many to avoid starving the LLM
 # generic ≥ 0.90 numbers you see in cross-encoder / OpenAI-Ada-002 guides:
 # this model's similarity for paraphrase-of-the-target-chunk lands in
 # 0.45–0.70, not 0.85–1.0. We confirmed by measuring real NPT queries.
-TIER1_SIMILARITY_FLOOR = 0.60   # ≥ this: return the top chunk verbatim, zero LLM tokens.
+# Tier 1 used to fire at 0.60 — way too eager. It was shipping mid-sentence
+# raw chunks (with markdown artifacts, headings inlined, etc.) for moderate
+# matches like "what is X?" against an FAQ chunk. The user-visible result was
+# answers that looked copy-pasted from a doc, because they were. Lifted to
+# 0.92 so the verbatim path only fires when the top chunk is essentially a
+# perfect paraphrase — everything else flows through Tier 2 / Tier 3 where
+# the LLM synthesizes.
+TIER1_SIMILARITY_FLOOR = 0.92   # ≥ this: return the top chunk verbatim, zero LLM tokens.
 TIER2_SIMILARITY_FLOOR = 0.40   # ≥ this: cheap LLM + lean prompt + tight max_tokens.
 
 # Tier 1 validation thresholds — a high similarity score is necessary but
@@ -909,13 +928,92 @@ TIER1_MIN_CHUNK_LENGTH_CHARS = 200       # too-short chunks demote to Tier 2
 TIER1_MIN_QUESTION_OVERLAP   = 0.20      # token overlap floor: question vs chunk
 TIER2_MODEL = "gpt-4o-mini"     # Cheap synthesis model.
 TIER2_MAX_TOKENS = 300          # Tight cap — factual lookups don't need essays.
+# Rewritten to force natural synthesis. The old prompt said "Only say the
+# answer isn't available if the context contains absolutely nothing" —
+# which the model dutifully paraphrased as the exact stilted phrase "The
+# answer isn't available." Real customers got that on a typo'd greeting.
+# This version never invokes "context" or "available" as the failure mode.
 TIER2_SYSTEM_PROMPT = (
-    "Answer the user's question using only the provided context. Read the "
-    "entire context — the answer may be phrased differently than the question "
-    "or spread across multiple sections. Use partial matches when they help. "
-    "Only say the answer isn't available if the context contains absolutely "
-    "nothing related to the question. Be concise and accurate."
+    "You are the company's assistant. Answer the user's question by "
+    "REWRITING information from the knowledge provided in the user's "
+    "message into your own clean sentences — never paste raw paragraphs, "
+    "headings, bullet lists, or markdown artifacts. If the answer is "
+    "phrased differently than the question, or split across sections, "
+    "stitch the right pieces together. Use partial matches when they help.\n"
+    "\n"
+    "Never use these phrases (or close paraphrases): 'the context', "
+    "'the provided context', 'the provided information', 'the available "
+    "information', 'the documents', 'the knowledge base', 'based on the "
+    "context', 'the context does not provide', 'the answer isn't available', "
+    "'information is not available'. When you genuinely cannot answer, say "
+    "it like a real person: \"I don't have info on that — want me to point "
+    "you to support?\"\n"
+    "\n"
+    "Be concise, accurate, and conversational. Two to four sentences for "
+    "most questions."
 )
+
+
+def _handoff_rule_block(triggers: list[str]) -> str:
+    """The HANDOFF system-prompt block. Built once and reused by both
+    Tier 2 (cheap synth) and Tier 3 (full prompt) so the wording stays
+    consistent. The block is placed at the TOP of the system prompt so
+    the model evaluates it before its synthesis instinct kicks in.
+    Returns empty string when there are no triggers.
+    """
+    cleaned = [_safe_for_prompt(t, limit=200) for t in (triggers or [])[:20]]
+    bullets = "\n".join(f"- {t}" for t in cleaned if t)
+    if not bullets:
+        return ""
+    return (
+        # Imperative, all-caps, single-sentence rule with an explicit
+        # don't-answer clause. Small models (gpt-4o-mini, Llama 3) ignore
+        # a polite "MUST begin with" when retrieval handed them a clear
+        # answer to give — they default to helpfulness. The
+        # "DO NOT answer / DO NOT explain" lines are needed to override
+        # that instinct, and putting the rule FIRST in the prompt gives
+        # it priority over synthesis rules that follow.
+        "===== HANDOFF CHECK (RUN THIS FIRST, BEFORE EVERYTHING ELSE) =====\n"
+        "Compare the user's latest message to the trigger conditions "
+        "below. If the user's intent matches ANY trigger — even loosely, "
+        "even if you know the answer, even if context contains the "
+        "information — STOP. Your ENTIRE reply must be only:\n"
+        f"{HANDOFF_SENTINEL}\n"
+        "Nothing else. No explanation. No greeting. No answer. No "
+        "apology. Just the sentinel. The system will replace it with "
+        "the operator's escalation message — your job is solely to "
+        "detect the match and emit the sentinel.\n"
+        "\n"
+        "<handoff_triggers>\n"
+        f"{bullets}\n"
+        "</handoff_triggers>\n"
+        "\n"
+        "EXAMPLES (so the rule is unambiguous):\n"
+        "- User: 'how do I get a refund?'  → if 'refund' is a trigger, "
+        f"reply: {HANDOFF_SENTINEL}\n"
+        "- User: 'what's your refund policy?'  → still matches, reply: "
+        f"{HANDOFF_SENTINEL}\n"
+        "- User: 'i want my money back'  → semantically matches a "
+        f"refund trigger, reply: {HANDOFF_SENTINEL}\n"
+        "- User: 'do you take returns?'  → if 'refund' is a trigger, "
+        f"reply: {HANDOFF_SENTINEL}\n"
+        "===== END HANDOFF CHECK =====\n"
+    )
+
+
+def _tier2_prompt_with_handoff(triggers: list[str]) -> str:
+    """Return Tier 2 system prompt with the HANDOFF rule PREPENDED (not
+    appended). Tier 2 normally uses the lean prompt, which strips out
+    the operator's escalation rules — so well-matched RAG queries like
+    "I want a refund" silently bypass operator-configured handoff. This
+    helper preserves the Tier 2 cost optimisation while letting the LLM
+    emit the [[HANDOFF]] sentinel when a trigger matches.
+    """
+    rule = _handoff_rule_block(triggers)
+    if not rule:
+        return TIER2_SYSTEM_PROMPT
+    # Rule FIRST so the model evaluates it before synthesis rules below.
+    return rule + "\n" + TIER2_SYSTEM_PROMPT
 
 
 # Common PDF text-extraction artifacts. PyMuPDF emits these for bullets and
@@ -1237,6 +1335,116 @@ HANDOFF_DEFAULT_FALLBACK = (
 )
 
 
+# ── Stream-side disclaimer scrubber ─────────────────────────────────────────
+# The LLM sometimes appends owner-facing meta-warnings ("Heads up — I
+# couldn't fully ground that…", "please double-check") despite the prompt
+# ban. By the time process_query's post-strip runs, the user has already
+# seen the live stream. This filter watches the stream as it flows and
+# cuts emission the moment a disclaimer phrase begins. Operates as a
+# 25-char sliding window so we never emit a partial trigger word; the
+# small lag is invisible to the user.
+_STREAM_DISCLAIMER_TRIGGERS = (
+    "heads up",
+    "couldn't fully ground",
+    "could not fully ground",
+    "couldn't ground",
+    "i'm not 100",
+    "im not 100",
+    "i am not 100",
+    "please double-check",
+    "please double check",
+    "please verify",
+    "this might not be accurate",
+    "this may not be accurate",
+    "take this with a grain",
+    "disclaimer:",
+    "please note that this information may",
+    "please note that this answer may",
+    "fyi:",
+)
+
+
+class DisclaimerStreamFilter:
+    """Sliding-window scanner that drops disclaimer sentences mid-stream.
+
+    Buffers the most-recent ``LOOK_AHEAD`` chars of streamed output so we
+    can detect a disclaimer fragment before it reaches the client. When a
+    trigger appears, we truncate the buffer at the start of the offending
+    sentence (walking back past any markdown italic / quote markers) and
+    silently drop everything that follows.
+
+    The ``flush()`` method should be called at end-of-stream to release
+    any buffered text that didn't contain a trigger.
+    """
+
+    LOOK_AHEAD = 30  # chars to hold before emitting
+
+    def __init__(self) -> None:
+        self._buffer = ""
+        self._stopped = False
+
+    def _scan_for_trigger(self, text: str) -> int:
+        """Return the start index of the earliest trigger in ``text`` (case-
+        insensitive), or -1 if none. Returns the position of the trigger
+        itself; the caller is responsible for walking back through
+        whitespace / markdown markers.
+        """
+        lower = text.lower()
+        earliest = -1
+        for frag in _STREAM_DISCLAIMER_TRIGGERS:
+            idx = lower.find(frag)
+            if idx >= 0 and (earliest < 0 or idx < earliest):
+                earliest = idx
+        return earliest
+
+    @staticmethod
+    def _walk_back(text: str, idx: int) -> int:
+        """Adjust ``idx`` left past markdown / whitespace so we don't leave
+        a dangling "_ " or " — " before the dropped disclaimer."""
+        while idx > 0 and text[idx - 1] in "*_> \t\n—-–":
+            idx -= 1
+        return idx
+
+    def process(self, token: str) -> str:
+        if self._stopped or not token:
+            return ""
+        self._buffer += token
+
+        trigger = self._scan_for_trigger(self._buffer)
+        if trigger >= 0:
+            # Cut at trigger, walk back past markdown markers / whitespace,
+            # emit prefix, drop the rest.
+            cut = self._walk_back(self._buffer, trigger)
+            emit = self._buffer[:cut]
+            self._buffer = ""
+            self._stopped = True
+            return emit
+
+        # No trigger — emit everything except the trailing LOOK_AHEAD chars
+        # (so a partial trigger word doesn't slip through). On the rare case
+        # the buffer is shorter than LOOK_AHEAD, hold all of it.
+        if len(self._buffer) <= self.LOOK_AHEAD:
+            return ""
+        emit = self._buffer[: -self.LOOK_AHEAD]
+        self._buffer = self._buffer[-self.LOOK_AHEAD :]
+        return emit
+
+    def flush(self) -> str:
+        """Drain remaining buffer at end of stream. Last chance to spot a
+        trigger that landed entirely within the LOOK_AHEAD tail."""
+        if self._stopped:
+            return ""
+        trigger = self._scan_for_trigger(self._buffer)
+        if trigger >= 0:
+            cut = self._walk_back(self._buffer, trigger)
+            emit = self._buffer[:cut]
+        else:
+            emit = self._buffer
+        self._buffer = ""
+        self._stopped = True
+        return emit
+
+
 class HandoffStreamFilter:
     """Buffers the first tokens of an LLM stream to detect the [[HANDOFF]]
     sentinel before any of it reaches the user.
@@ -1389,10 +1597,18 @@ def _build_system_prompt(
         parts.append(f"Always respond in {lang_name} only, regardless of the user's language.")
 
     if cfg.get("strict_mode"):
+        # Reworded from a hard "reply exactly: ..." rule. The old version
+        # made the bot sound like a recording any time it had a gap; this
+        # version preserves the no-hallucination rule but lets the bot
+        # phrase the gap naturally (per the banned-phrase rules above).
         parts.append(
-            "STRICT MODE: answer ONLY from the RELEVANT INFORMATION block in the "
-            "user message. If not found there, reply exactly: "
-            "\"I don't have that information. Is there something else I can help you with?\""
+            "STRICT MODE: only state facts that are present in the user "
+            "message's RELEVANT INFORMATION block — never invent specifics. "
+            "If the answer genuinely isn't there, say so warmly and "
+            "conversationally (e.g. \"I don't have info on that — "
+            "want me to point you to support?\"). NEVER use the phrases "
+            "\"the context\", \"the provided information\", or \"the answer "
+            "isn't available\"."
         )
 
     topics = _safe_for_prompt(cfg.get("topics_to_avoid") or "", limit=1000)
@@ -1416,14 +1632,13 @@ def _build_system_prompt(
 
     triggers_list = [str(t).strip() for t in (handoff_triggers or []) if str(t).strip()]
     if handoff_enabled and triggers_list:
-        cleaned = [_safe_for_prompt(t, limit=200) for t in triggers_list[:20]]
-        bullets = "\n".join(f"- {t}" for t in cleaned if t)
-        parts.append(
-            "HANDOFF: if the user's latest turn matches ANY trigger below, your "
-            f"reply MUST begin with the exact sentinel {HANDOFF_SENTINEL} (no "
-            "whitespace before). Anything after the sentinel is discarded.\n"
-            f"<handoff_triggers>\n{bullets}\n</handoff_triggers>"
-        )
+        # PREPEND the HANDOFF rule — model attention follows position, so the
+        # rule lands first in the prompt and gets evaluated before the
+        # synthesis instinct kicks in. Same block helper as Tier 2 for
+        # consistency. See _handoff_rule_block for the rationale.
+        rule = _handoff_rule_block(triggers_list)
+        if rule:
+            parts.insert(0, rule)
 
     return "\n\n".join(parts)
 
@@ -1702,7 +1917,11 @@ async def widget_query_stream(request: Request, req: WidgetStreamIn) -> Streamin
         raise HTTPException(503, detail="Service unavailable")
 
     # ── Test mode: authenticated workspace owners only ────────────────────────
-    is_test_mode = request.headers.get("X-BotGPT-Test") == "1"
+    # Accept both new and legacy header names during rebrand transition.
+    is_test_mode = (
+        request.headers.get("X-BotBlend-Test") == "1"
+        or request.headers.get("X-BotBlend-Test") == "1"
+    )
     if is_test_mode:
         _auth_hdr = request.headers.get("authorization", "")
         if not _auth_hdr.lower().startswith("bearer "):
@@ -1853,11 +2072,30 @@ async def widget_query_stream(request: Request, req: WidgetStreamIn) -> Streamin
     if bot_type == "agentic" and not is_test_mode:
         await check_agentic_call_quota(pool, req.project_id)
 
-    # Small-talk shortcut: skip the full system-prompt build for "hi"/"thanks"/etc.
-    # Saves ~1K tokens per turn for messages that need no behavior config.
-    # NOTE: agentic bots still need the full prompt because tools rely on tone
-    # + restricted-topics + handoff rules; only short-circuit pure RAG bots.
-    _is_smalltalk_w = (bot_type != "agentic") and _is_conversational(clean_question)
+    # Zero-LLM small-talk: when the message matches a curated pattern
+    # (greeting, thanks, "how are you", identity question, reaction,
+    # acknowledgement, frustration, etc.) we serve a hand-written response
+    # instantly without spending any LLM tokens. Always try the matcher
+    # FIRST — _is_conversational only knows about classic greetings, so
+    # gating on it would skip "woah amazing", "okay i get it", "what?".
+    _small_talk_reply: Optional[str] = None
+    if bot_type != "agentic":
+        try:
+            from server.small_talk import match_small_talk
+            _small_talk_reply = match_small_talk(clean_question, bot_name)
+        except Exception:
+            logger.exception("widget_stream: small_talk lookup failed")
+            _small_talk_reply = None
+
+    # _is_smalltalk_w still gates the rest of the pipeline (skipping the
+    # full system prompt, the canned-answer lookup, etc.). A small_talk
+    # match always counts; otherwise fall back to the classic greeting
+    # detector for things that need the cheaper smalltalk prompt but
+    # don't have a curated reply.
+    _is_smalltalk_w = (bot_type != "agentic") and (
+        _small_talk_reply is not None or _is_conversational(clean_question)
+    )
+
     if _is_smalltalk_w:
         system_prompt = (
             f"You are {bot_name or 'Assistant'}. Reply briefly and warmly."
@@ -2010,6 +2248,78 @@ async def widget_query_stream(request: Request, req: WidgetStreamIn) -> Streamin
     # Test mode skips persistence + usage debit but still serves the canned
     # answer so operators can validate Quick/Specific question setup from
     # the dashboard "Test Agent" panel.
+    # ── Zero-LLM small-talk short-circuit ─────────────────────────────────────
+    # When `_small_talk_reply` is set (curated greeting / thanks / how-are-you
+    # / identity / etc. matched in server/small_talk.py), stream that reply
+    # immediately and return. Persists the turn + increments usage so the
+    # dashboard analytics stay accurate, but spends ZERO LLM tokens. Modelled
+    # on the canned-answer path below.
+    if _is_smalltalk_w and _small_talk_reply is not None:
+        _st_msg_id = None
+        if session_id and not is_test_mode:
+            try:
+                async with pool.acquire() as conn:
+                    await conn.execute(
+                        "INSERT INTO messages (session_id, role, content) VALUES ($1, 'user', $2)",
+                        session_id, clean_question,
+                    )
+                    _row = await conn.fetchrow(
+                        "INSERT INTO messages (session_id, role, content, response_time_ms)"
+                        " VALUES ($1, 'assistant', $2, 0) RETURNING id",
+                        session_id, _small_talk_reply,
+                    )
+                    await conn.execute(
+                        "UPDATE chat_sessions SET updated_at = now() WHERE id = $1",
+                        session_id,
+                    )
+                _st_msg_id = _row["id"] if _row else None
+            except Exception:
+                logger.exception(
+                    "widget_stream: failed to persist small-talk turn for session %s",
+                    session_id,
+                )
+        if not is_test_mode:
+            try:
+                async with pool.acquire() as conn:
+                    await conn.execute(
+                        "INSERT INTO queries"
+                        " (project_id, question, answer, sources, response_time_ms, session_id, max_similarity)"
+                        " VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7)",
+                        req.project_id, clean_question, _small_talk_reply, json.dumps([]),
+                        0, session_id, None,
+                    )
+            except Exception:
+                logger.exception("widget_stream: small-talk analytics insert failed")
+            try:
+                await increment_query_usage(pool, owner_id)
+            except Exception:
+                logger.exception("widget_stream: small-talk usage increment failed")
+
+        logger.info(
+            "widget_stream: SMALL_TALK match project=%s session=%s",
+            req.project_id, session_id,
+        )
+        _session_id_local = session_id
+        _msg_id_local = _st_msg_id
+
+        async def _st_stream():
+            if _session_id_local:
+                yield "data: " + json.dumps({"type": "session_id", "content": str(_session_id_local)}) + "\n\n"
+            yield "data: " + json.dumps({"type": "token", "content": _small_talk_reply}) + "\n\n"
+            if _msg_id_local:
+                yield "data: " + json.dumps({"type": "message_id", "content": str(_msg_id_local)}) + "\n\n"
+            yield "data: " + json.dumps({
+                "type": "done",
+                "session_id": str(_session_id_local) if _session_id_local else None,
+                "canned_source": "small_talk",
+            }) + "\n\n"
+
+        return StreamingResponse(
+            _st_stream(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
     if bot_type != "agentic" and not _is_smalltalk_w:
         try:
             from server.canned_answers import (
@@ -2255,13 +2565,34 @@ async def widget_query_stream(request: Request, req: WidgetStreamIn) -> Streamin
     max_tokens_for_response: int = max_tokens
     response_tier: int = 3
 
+    # Tier 1 is verbatim chunk return — no LLM is called at all, so it
+    # cannot possibly emit the [[HANDOFF]] sentinel. When handoff triggers
+    # are active we must skip Tier 1 entirely; the same chunk gets handed
+    # to Tier 2 where the LLM can decide whether to escalate.
+    #
+    # Tier 2 IS an LLM call, just with a slim prompt. To make handoff work
+    # there we inject the same HANDOFF rule into the Tier 2 system prompt
+    # below (see `_handoff_rule_for_tier2`). This keeps the cost
+    # optimisation for normal queries while letting trigger-matching
+    # turns escalate properly.
+    #
+    # Both behaviours are gated on (handoff_enabled AND triggers AND
+    # plan-allows-handoff). For free / starter plans the plan-gating check
+    # at line ~1996 above already zeroes out handoff_triggers, so this
+    # block is a no-op for them — they get the original Tier 1/2 speed.
+    _has_active_handoff = handoff_enabled and bool(handoff_triggers)
     if (
         bot_type != "agentic"
         and not _is_smalltalk_w
         and chunks
         and retrieval_max_sim is not None
     ):
-        if retrieval_max_sim >= TIER1_SIMILARITY_FLOOR:
+        # Skip Tier 1 when handoff is active — verbatim path can't escalate.
+        _tier1_eligible = (
+            retrieval_max_sim >= TIER1_SIMILARITY_FLOOR
+            and not _has_active_handoff
+        )
+        if _tier1_eligible:
             # Tier 1 — return the top chunk directly, no LLM. The chunk text
             # already starts at the matched user-story marker (NPT-aware
             # chunker), so we can stream it verbatim with light cleanup.
@@ -2295,10 +2626,16 @@ async def widget_query_stream(request: Request, req: WidgetStreamIn) -> Streamin
                 )
                 # Fall through to Tier 2: the same top chunk gets handed
                 # to gpt-4o-mini for proper synthesis. No early-return here.
+                # Handoff prompt augmentation handled identically to the
+                # direct Tier 2 path below.
                 response_tier = 2
                 chat_model_to_use = TIER2_MODEL
                 max_tokens_for_response = min(max_tokens, TIER2_MAX_TOKENS)
-                system_prompt = TIER2_SYSTEM_PROMPT
+                system_prompt = (
+                    _tier2_prompt_with_handoff(handoff_triggers)
+                    if _has_active_handoff
+                    else TIER2_SYSTEM_PROMPT
+                )
                 history_messages = []
             else:
                 # ── Tier 1 validation passed — direct chunk return path ──
@@ -2390,10 +2727,16 @@ async def widget_query_stream(request: Request, req: WidgetStreamIn) -> Streamin
 
         elif retrieval_max_sim >= TIER2_SIMILARITY_FLOOR:
             # Tier 2 — cheap synthesis model + lean prompt + tight cap.
+            # If handoff is active, fold the HANDOFF rule into the lean
+            # prompt so the LLM can still emit the escalation sentinel.
             response_tier = 2
             chat_model_to_use = TIER2_MODEL
             max_tokens_for_response = min(max_tokens, TIER2_MAX_TOKENS)
-            system_prompt = TIER2_SYSTEM_PROMPT
+            system_prompt = (
+                _tier2_prompt_with_handoff(handoff_triggers)
+                if _has_active_handoff
+                else TIER2_SYSTEM_PROMPT
+            )
             # Drop conversation history for high-confidence factual lookups —
             # the question + retrieved chunks are sufficient and history just
             # burns tokens.
@@ -2646,6 +2989,10 @@ async def widget_query_stream(request: Request, req: WidgetStreamIn) -> Streamin
                         temperature=temperature,
                         stream=True,
                     )
+                # Owner-facing disclaimer scrubber — drops "Heads up — please
+                # double-check" sentences mid-stream so the end-user never sees
+                # them. See DisclaimerStreamFilter.
+                disclaimer_filter = DisclaimerStreamFilter()
                 if stream_resp is not None:
                     _ix = 0
                     try:
@@ -2664,8 +3011,10 @@ async def widget_query_stream(request: Request, req: WidgetStreamIn) -> Streamin
                                 if handoff_filter.triggered:
                                     break  # stop reading the LLM stream entirely
                                 if forward:
-                                    full_answer += forward
-                                    yield f"data: {json.dumps({'type': 'token', 'content': forward})}\n\n"
+                                    forward = disclaimer_filter.process(forward)
+                                    if forward:
+                                        full_answer += forward
+                                        yield f"data: {json.dumps({'type': 'token', 'content': forward})}\n\n"
                     finally:
                         try:
                             if hasattr(stream_resp, "aclose"):
@@ -2676,8 +3025,12 @@ async def widget_query_stream(request: Request, req: WidgetStreamIn) -> Streamin
                     # that never reached the sentinel-length threshold).
                     tail = handoff_filter.flush()
                     if tail:
-                        full_answer += tail
-                        yield f"data: {json.dumps({'type': 'token', 'content': tail})}\n\n"
+                        tail = disclaimer_filter.process(tail)
+                    tail2 = disclaimer_filter.flush()
+                    final_tail = (tail or "") + (tail2 or "")
+                    if final_tail:
+                        full_answer += final_tail
+                        yield f"data: {json.dumps({'type': 'token', 'content': final_tail})}\n\n"
 
                 if not full_answer and not handoff_filter.triggered:
                     full_answer = fallback
@@ -2690,6 +3043,7 @@ async def widget_query_stream(request: Request, req: WidgetStreamIn) -> Streamin
                     temperature=temperature,
                     stream=True,
                 )
+                disclaimer_filter = DisclaimerStreamFilter()
                 _ix = 0
                 try:
                     async for chunk in stream_resp:
@@ -2707,8 +3061,10 @@ async def widget_query_stream(request: Request, req: WidgetStreamIn) -> Streamin
                             if handoff_filter.triggered:
                                 break
                             if forward:
-                                full_answer += forward
-                                yield f"data: {json.dumps({'type': 'token', 'content': forward})}\n\n"
+                                forward = disclaimer_filter.process(forward)
+                                if forward:
+                                    full_answer += forward
+                                    yield f"data: {json.dumps({'type': 'token', 'content': forward})}\n\n"
                 finally:
                     try:
                         if hasattr(stream_resp, "aclose"):
@@ -2717,8 +3073,12 @@ async def widget_query_stream(request: Request, req: WidgetStreamIn) -> Streamin
                         logger.debug("widget stream: aclose failed", exc_info=True)
                 tail = handoff_filter.flush()
                 if tail:
-                    full_answer += tail
-                    yield f"data: {json.dumps({'type': 'token', 'content': tail})}\n\n"
+                    tail = disclaimer_filter.process(tail)
+                tail2 = disclaimer_filter.flush()
+                final_tail = (tail or "") + (tail2 or "")
+                if final_tail:
+                    full_answer += final_tail
+                    yield f"data: {json.dumps({'type': 'token', 'content': final_tail})}\n\n"
 
                 if not full_answer and not handoff_filter.triggered:
                     full_answer = fallback
@@ -2784,15 +3144,17 @@ async def widget_query_stream(request: Request, req: WidgetStreamIn) -> Streamin
                     req.project_id, response_tier, _cr.verdict, _cr.used_llm, _cr.reason,
                 )
                 if _cr.verdict == "FAIL":
-                    # Append a soft caveat to the streamed answer rather than
-                    # blocking it. We can't easily re-stream from scratch
-                    # mid-response; a transparent warning is the honest path.
-                    _caveat = (
-                        "\n\n_Heads up — I couldn't fully ground that answer in your "
-                        "knowledge base, so please double-check it before relying on it._"
-                    )
-                    full_answer = (full_answer or "") + _caveat
-                    yield f"data: {json.dumps({'type': 'token', 'content': _caveat})}\n\n"
+                    # Critic flagged the answer as poorly grounded. The
+                    # verdict still flows through to the operator: it's
+                    # logged above (line 3044), it gates the response
+                    # cache below (line 3079), and `_critic_verdict` is
+                    # surfaced in dashboard analytics. We deliberately do
+                    # NOT append a user-facing caveat — end-users are
+                    # paying customers of the business, not the business
+                    # owner, and confidence disclaimers in chat erode trust
+                    # in the bot. The Knowledge Gaps page is where this
+                    # signal belongs.
+                    pass
             except Exception:
                 logger.exception("widget_stream: critic call failed; not blocking answer")
 
@@ -2832,6 +3194,17 @@ async def widget_query_stream(request: Request, req: WidgetStreamIn) -> Streamin
 
         # Store messages (skipped entirely in test mode — no session exists)
         # For agentic resumption turns, skip the user message insert (already stored originally).
+        # Strip owner-facing disclaimers from the persisted answer so the
+        # conversation history (analytics, audit trail, re-render on
+        # refresh) is clean. The stream itself can't be retroactively
+        # edited — the prompt's "never warn the end user" rule is the
+        # primary defence for the live stream.
+        try:
+            from server.channels.pipeline import _strip_user_facing_disclaimers
+            full_answer = _strip_user_facing_disclaimers(full_answer)
+        except Exception:
+            logger.exception("widget_stream: disclaimer strip failed")
+
         _store_user_msg = bool(clean_question) and not is_test_mode
         msg_id = None
         if session_id and not is_test_mode:

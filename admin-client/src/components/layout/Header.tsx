@@ -1,4 +1,4 @@
-import { Moon, Sun, LogOut, User as UserIcon } from "lucide-react";
+import { Menu, Moon, Sun, LogOut, User as UserIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -11,7 +11,16 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useAuth } from "@/hooks/useAuth";
 
-export function Header({ title, subtitle, actions }: { title: string; subtitle?: string; actions?: React.ReactNode }) {
+export function Header({
+  title, subtitle, actions, onOpenMobileNav,
+}: {
+  title: string;
+  subtitle?: string;
+  actions?: React.ReactNode;
+  // Hamburger handler — wired by AdminLayout. Visible only below md, where
+  // the desktop sidebar is hidden.
+  onOpenMobileNav?: () => void;
+}) {
   const { user, logout } = useAuth();
   const [dark, setDark] = useState(() => document.documentElement.classList.contains("dark"));
 
@@ -32,10 +41,23 @@ export function Header({ title, subtitle, actions }: { title: string; subtitle?:
     .join("");
 
   return (
-    <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-4 border-b border-border bg-background/80 backdrop-blur px-6">
-      <div className="min-w-0">
-        <h1 className="text-lg font-semibold leading-tight truncate">{title}</h1>
-        {subtitle && <p className="text-xs text-muted-foreground truncate">{subtitle}</p>}
+    <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-2 sm:gap-4 border-b border-border bg-background/80 backdrop-blur px-3 sm:px-6">
+      <div className="flex items-center gap-2 min-w-0 flex-1">
+        {/* Mobile hamburger — visible only below md (the desktop sidebar is
+            `hidden md:flex`, so this is the only nav entry point on phones). */}
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={onOpenMobileNav}
+          className="md:hidden shrink-0"
+          aria-label="Open navigation menu"
+        >
+          <Menu className="h-5 w-5" />
+        </Button>
+        <div className="min-w-0">
+          <h1 className="text-base sm:text-lg font-semibold leading-tight truncate">{title}</h1>
+          {subtitle && <p className="text-[11px] sm:text-xs text-muted-foreground truncate">{subtitle}</p>}
+        </div>
       </div>
       <div className="flex items-center gap-2">
         {actions}

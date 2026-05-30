@@ -16,6 +16,7 @@ from server.admin_auth import (
     require_roles,
 )
 from server.database import get_pool
+from server.supabase_admin import delete_supabase_auth_user
 
 logger = logging.getLogger(__name__)
 
@@ -250,6 +251,21 @@ async def delete_user(
     user_id: UUID,
     caller: AdminCaller = Depends(require_roles("super_admin")),
 ):
+    """Hard-delete a non-admin user from Supabase Auth AND local Postgres.
+
+    Order matters:
+      1. Supabase auth row first — if it fails (network, missing key, etc.)
+         we refuse the delete so the local row stays consistent. A surviving
+         Supabase account would otherwise let the user log back in and
+         silently re-create their local row via /api/auth/me.
+      2. Pre-clean FK references that don't have ``ON DELETE CASCADE`` —
+         ``team_members.invited_by`` and ``audit_log.user_id`` are nullable
+         references with no cascade rule, so a raw DELETE on the user would
+         hit a FK violation if either table has any rows pointing at them.
+      3. Delete the local row — CASCADE handles projects / subscriptions /
+         transactions / usage_tracking / api_keys / notifications / reviews /
+         complaints / team_members / per-project audit_log entries.
+    """
     pool = await get_pool()
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
@@ -260,11 +276,33 @@ async def delete_user(
             raise HTTPException(404, "User not found")
         if row["admin_role"]:
             raise HTTPException(409, "Use the admin-removal endpoint to remove admin accounts")
-        await conn.execute("DELETE FROM users WHERE id = $1", user_id)
+
+    # ── 1. Supabase first ────────────────────────────────────────────────────
+    sb_ok, sb_msg = await delete_supabase_auth_user(user_id)
+    if not sb_ok:
+        # Don't touch local data — return the Supabase error so the admin
+        # can fix the misconfig or retry. 502 because the failure is
+        # upstream (Supabase), not invalid input.
+        raise HTTPException(502, detail=f"Supabase delete failed — local row not touched. {sb_msg}")
+
+    # ── 2 + 3. Pre-clean + cascade delete in one transaction ────────────────
+    async with pool.acquire() as conn:
+        async with conn.transaction():
+            await conn.execute(
+                "UPDATE team_members SET invited_by = NULL WHERE invited_by = $1",
+                user_id,
+            )
+            await conn.execute(
+                "UPDATE audit_log SET user_id = NULL WHERE user_id = $1",
+                user_id,
+            )
+            await conn.execute("DELETE FROM users WHERE id = $1", user_id)
+
     await audit_log(
         caller,
-        action="Deleted user account",
+        action="Deleted user account (Supabase + Postgres)",
         target_type="user",
         target_id=str(user_id),
         target_label=row["email"],
+        detail=f"supabase: {sb_msg}",
     )

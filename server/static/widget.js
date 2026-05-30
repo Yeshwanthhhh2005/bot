@@ -1,5 +1,5 @@
 /**
- * BotGPT Embeddable Chat Widget (vanilla JS). v3.1
+ * BotBlend Embeddable Chat Widget (vanilla JS). v3.1
  * Features: SSE streaming, textarea input, timestamps, copy button,
  *   mobile full-screen, starter-question PILL BAR (above input), i18n (9 langs + RTL), handoff UI.
  * Load via: <script src="https://your-api.com/widget.js" data-project-id="UUID" data-api-base="https://your-api.com"></script>
@@ -23,7 +23,7 @@
   //                closing the panel auto-restores it.
   const BOTGPT_WIDGET_VERSION = "1.3.1";
   try { window.BOTGPT_WIDGET_VERSION = BOTGPT_WIDGET_VERSION; } catch (_) {}
-  try { console.log("BotGPT widget v" + BOTGPT_WIDGET_VERSION + " — voice input prewarmed; set window.BOTGPT_DEBUG_VOICE=true to log timing"); } catch (_) {}
+  try { console.log("BotBlend widget v" + BOTGPT_WIDGET_VERSION + " — voice input prewarmed; set window.BOTGPT_DEBUG_VOICE=true to log timing"); } catch (_) {}
 
   var script = document.currentScript;
   var projectId = script && script.getAttribute("data-project-id");
@@ -33,13 +33,13 @@
   var fullscreen = !!(script && script.getAttribute("data-fullscreen") === "1");
 
   if (!projectId) {
-    console.error("BotGPT: data-project-id attribute is required.");
+    console.error("BotBlend: data-project-id attribute is required.");
     document.addEventListener("DOMContentLoaded", function () {
       var root = document.createElement("div");
       root.id = "botgpt-root";
       root.style.cssText = "position:fixed;bottom:20px;right:20px;width:300px;padding:16px;background:#fee2e2;color:#991b1b;border-radius:12px;font-family:system-ui;border:1px solid #fecaca;z-index:2147483646;";
       var errStrong = document.createElement("strong");
-      errStrong.textContent = "⚠️ BotGPT Error";
+      errStrong.textContent = "⚠️ BotBlend Error";
       root.appendChild(errStrong);
       root.appendChild(document.createElement("br"));
       root.appendChild(document.createTextNode("Missing data-project-id. Copy the embed code from your dashboard."));
@@ -50,15 +50,15 @@
 
   // ── i18n ─────────────────────────────────────────────────────────────────────
   var I18N = {
-    en: { placeholder: "Type a message…", send: "Send", powered: "Powered by BotGPT", typing: "Typing…", copy: "Copy", copied: "Copied!", helpful: "Helpful", not_helpful: "Not helpful", handoff_prompt: "Would you like to speak with a human agent?", handoff_yes: "Yes, connect me", handoff_no: "No thanks", handoff_email_label: "Your email address", handoff_email_placeholder: "you@example.com", handoff_submit: "Submit", handoff_confirm: "A human agent will reach out to you shortly.", handoff_skip: "Skip", mic_start: "Start voice input", mic_stop: "Stop voice input", maximize: "Maximize", minimize: "Restore size" },
-    es: { placeholder: "Escribe un mensaje…", send: "Enviar", powered: "Desarrollado por BotGPT", typing: "Escribiendo…", copy: "Copiar", copied: "¡Copiado!", helpful: "Útil", not_helpful: "No útil", handoff_prompt: "¿Deseas hablar con un agente humano?", handoff_yes: "Sí, conéctame", handoff_no: "No, gracias", handoff_email_label: "Tu correo electrónico", handoff_email_placeholder: "tu@ejemplo.com", handoff_submit: "Enviar", handoff_confirm: "Un agente humano se pondrá en contacto contigo pronto.", handoff_skip: "Omitir" },
-    fr: { placeholder: "Tapez un message…", send: "Envoyer", powered: "Propulsé par BotGPT", typing: "En train d'écrire…", copy: "Copier", copied: "Copié !", helpful: "Utile", not_helpful: "Pas utile", handoff_prompt: "Souhaitez-vous parler à un agent humain ?", handoff_yes: "Oui, connectez-moi", handoff_no: "Non merci", handoff_email_label: "Votre adresse e-mail", handoff_email_placeholder: "vous@exemple.fr", handoff_submit: "Envoyer", handoff_confirm: "Un agent humain vous contactera sous peu.", handoff_skip: "Ignorer" },
-    de: { placeholder: "Nachricht eingeben…", send: "Senden", powered: "Bereitgestellt von BotGPT", typing: "Tippt…", copy: "Kopieren", copied: "Kopiert!", helpful: "Hilfreich", not_helpful: "Nicht hilfreich", handoff_prompt: "Möchten Sie mit einem menschlichen Agenten sprechen?", handoff_yes: "Ja, verbinden", handoff_no: "Nein danke", handoff_email_label: "Ihre E-Mail-Adresse", handoff_email_placeholder: "sie@beispiel.de", handoff_submit: "Senden", handoff_confirm: "Ein menschlicher Agent wird sich in Kürze bei Ihnen melden.", handoff_skip: "Überspringen" },
-    pt: { placeholder: "Digite uma mensagem…", send: "Enviar", powered: "Desenvolvido por BotGPT", typing: "Digitando…", copy: "Copiar", copied: "Copiado!", helpful: "Útil", not_helpful: "Não útil", handoff_prompt: "Gostaria de falar com um agente humano?", handoff_yes: "Sim, conecte-me", handoff_no: "Não, obrigado", handoff_email_label: "Seu endereço de e-mail", handoff_email_placeholder: "voce@exemplo.com", handoff_submit: "Enviar", handoff_confirm: "Um agente humano entrará em contato em breve.", handoff_skip: "Pular" },
-    hi: { placeholder: "संदेश टाइप करें…", send: "भेजें", powered: "BotGPT द्वारा संचालित", typing: "टाइप हो रहा है…", copy: "कॉपी करें", copied: "कॉपी हो गया!", helpful: "सहायक", not_helpful: "असहायक", handoff_prompt: "क्या आप किसी मानव एजेंट से बात करना चाहते हैं?", handoff_yes: "हाँ, जोड़ें", handoff_no: "नहीं धन्यवाद", handoff_email_label: "आपका ईमेल पता", handoff_email_placeholder: "aap@udaharan.com", handoff_submit: "सबमिट करें", handoff_confirm: "एक मानव एजेंट जल्द ही आपसे संपर्क करेगा।", handoff_skip: "छोड़ें" },
-    ja: { placeholder: "メッセージを入力…", send: "送信", powered: "BotGPT powered", typing: "入力中…", copy: "コピー", copied: "コピーしました!", helpful: "役に立った", not_helpful: "役に立たなかった", handoff_prompt: "人間のエージェントと話しますか？", handoff_yes: "はい、接続して", handoff_no: "いいえ、結構です", handoff_email_label: "メールアドレス", handoff_email_placeholder: "you@example.com", handoff_submit: "送信", handoff_confirm: "担当者が間もなくご連絡いたします。", handoff_skip: "スキップ" },
-    zh: { placeholder: "输入消息…", send: "发送", powered: "由 BotGPT 提供支持", typing: "正在输入…", copy: "复制", copied: "已复制！", helpful: "有帮助", not_helpful: "没有帮助", handoff_prompt: "您想与人工客服交流吗？", handoff_yes: "是的，请连接", handoff_no: "不，谢谢", handoff_email_label: "您的电子邮件地址", handoff_email_placeholder: "您@示例.com", handoff_submit: "提交", handoff_confirm: "人工客服将很快与您联系。", handoff_skip: "跳过" },
-    ar: { placeholder: "اكتب رسالة…", send: "إرسال", powered: "مدعوم من BotGPT", typing: "يكتب…", copy: "نسخ", copied: "تم النسخ!", helpful: "مفيد", not_helpful: "غير مفيد", handoff_prompt: "هل تريد التحدث مع وكيل بشري؟", handoff_yes: "نعم، وصّلني", handoff_no: "لا شكراً", handoff_email_label: "عنوان بريدك الإلكتروني", handoff_email_placeholder: "you@example.com", handoff_submit: "إرسال", handoff_confirm: "سيتواصل معك وكيل بشري قريباً.", handoff_skip: "تخطى" },
+    en: { placeholder: "Type a message…", send: "Send", powered: "Powered by BotBlend", typing: "Typing…", copy: "Copy", copied: "Copied!", helpful: "Helpful", not_helpful: "Not helpful", handoff_prompt: "Would you like to speak with a human agent?", handoff_yes: "Yes, connect me", handoff_no: "No thanks", handoff_email_label: "Your email address", handoff_email_placeholder: "you@example.com", handoff_submit: "Submit", handoff_confirm: "A human agent will reach out to you shortly.", handoff_skip: "Skip", mic_start: "Start voice input", mic_stop: "Stop voice input", maximize: "Maximize", minimize: "Restore size" },
+    es: { placeholder: "Escribe un mensaje…", send: "Enviar", powered: "Desarrollado por BotBlend", typing: "Escribiendo…", copy: "Copiar", copied: "¡Copiado!", helpful: "Útil", not_helpful: "No útil", handoff_prompt: "¿Deseas hablar con un agente humano?", handoff_yes: "Sí, conéctame", handoff_no: "No, gracias", handoff_email_label: "Tu correo electrónico", handoff_email_placeholder: "tu@ejemplo.com", handoff_submit: "Enviar", handoff_confirm: "Un agente humano se pondrá en contacto contigo pronto.", handoff_skip: "Omitir" },
+    fr: { placeholder: "Tapez un message…", send: "Envoyer", powered: "Propulsé par BotBlend", typing: "En train d'écrire…", copy: "Copier", copied: "Copié !", helpful: "Utile", not_helpful: "Pas utile", handoff_prompt: "Souhaitez-vous parler à un agent humain ?", handoff_yes: "Oui, connectez-moi", handoff_no: "Non merci", handoff_email_label: "Votre adresse e-mail", handoff_email_placeholder: "vous@exemple.fr", handoff_submit: "Envoyer", handoff_confirm: "Un agent humain vous contactera sous peu.", handoff_skip: "Ignorer" },
+    de: { placeholder: "Nachricht eingeben…", send: "Senden", powered: "Bereitgestellt von BotBlend", typing: "Tippt…", copy: "Kopieren", copied: "Kopiert!", helpful: "Hilfreich", not_helpful: "Nicht hilfreich", handoff_prompt: "Möchten Sie mit einem menschlichen Agenten sprechen?", handoff_yes: "Ja, verbinden", handoff_no: "Nein danke", handoff_email_label: "Ihre E-Mail-Adresse", handoff_email_placeholder: "sie@beispiel.de", handoff_submit: "Senden", handoff_confirm: "Ein menschlicher Agent wird sich in Kürze bei Ihnen melden.", handoff_skip: "Überspringen" },
+    pt: { placeholder: "Digite uma mensagem…", send: "Enviar", powered: "Desenvolvido por BotBlend", typing: "Digitando…", copy: "Copiar", copied: "Copiado!", helpful: "Útil", not_helpful: "Não útil", handoff_prompt: "Gostaria de falar com um agente humano?", handoff_yes: "Sim, conecte-me", handoff_no: "Não, obrigado", handoff_email_label: "Seu endereço de e-mail", handoff_email_placeholder: "voce@exemplo.com", handoff_submit: "Enviar", handoff_confirm: "Um agente humano entrará em contato em breve.", handoff_skip: "Pular" },
+    hi: { placeholder: "संदेश टाइप करें…", send: "भेजें", powered: "BotBlend द्वारा संचालित", typing: "टाइप हो रहा है…", copy: "कॉपी करें", copied: "कॉपी हो गया!", helpful: "सहायक", not_helpful: "असहायक", handoff_prompt: "क्या आप किसी मानव एजेंट से बात करना चाहते हैं?", handoff_yes: "हाँ, जोड़ें", handoff_no: "नहीं धन्यवाद", handoff_email_label: "आपका ईमेल पता", handoff_email_placeholder: "aap@udaharan.com", handoff_submit: "सबमिट करें", handoff_confirm: "एक मानव एजेंट जल्द ही आपसे संपर्क करेगा।", handoff_skip: "छोड़ें" },
+    ja: { placeholder: "メッセージを入力…", send: "送信", powered: "BotBlend powered", typing: "入力中…", copy: "コピー", copied: "コピーしました!", helpful: "役に立った", not_helpful: "役に立たなかった", handoff_prompt: "人間のエージェントと話しますか？", handoff_yes: "はい、接続して", handoff_no: "いいえ、結構です", handoff_email_label: "メールアドレス", handoff_email_placeholder: "you@example.com", handoff_submit: "送信", handoff_confirm: "担当者が間もなくご連絡いたします。", handoff_skip: "スキップ" },
+    zh: { placeholder: "输入消息…", send: "发送", powered: "由 BotBlend 提供支持", typing: "正在输入…", copy: "复制", copied: "已复制！", helpful: "有帮助", not_helpful: "没有帮助", handoff_prompt: "您想与人工客服交流吗？", handoff_yes: "是的，请连接", handoff_no: "不，谢谢", handoff_email_label: "您的电子邮件地址", handoff_email_placeholder: "您@示例.com", handoff_submit: "提交", handoff_confirm: "人工客服将很快与您联系。", handoff_skip: "跳过" },
+    ar: { placeholder: "اكتب رسالة…", send: "إرسال", powered: "مدعوم من BotBlend", typing: "يكتب…", copy: "نسخ", copied: "تم النسخ!", helpful: "مفيد", not_helpful: "غير مفيد", handoff_prompt: "هل تريد التحدث مع وكيل بشري؟", handoff_yes: "نعم، وصّلني", handoff_no: "لا شكراً", handoff_email_label: "عنوان بريدك الإلكتروني", handoff_email_placeholder: "you@example.com", handoff_submit: "إرسال", handoff_confirm: "سيتواصل معك وكيل بشري قريباً.", handoff_skip: "تخطى" },
   };
 
   var lang = "en";
@@ -106,7 +106,7 @@
   var sessionId = (function () {
     try { return localStorage.getItem("botgpt_session_" + projectId) || null; } catch (_) { return null; }
   }());
-  var userIdentity = null; // set via BotGPT.identify()
+  var userIdentity = null; // set via BotBlend.identify()
   var messages = [];
   var open = false;
   var btn = null;
@@ -727,7 +727,7 @@
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            "X-BotGPT-Project-Id": String(projectId || ""),
+            "X-BotBlend-Project-Id": String(projectId || ""),
           },
           body: JSON.stringify(body),
         }).catch(function () {});
@@ -792,7 +792,7 @@
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "X-BotGPT-Project-Id": String(projectId || ""),
+          "X-BotBlend-Project-Id": String(projectId || ""),
         },
         body: JSON.stringify(body),
       })
@@ -1023,7 +1023,7 @@
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "X-BotGPT-Project-Id": String(projectId || ""),
+        "X-BotBlend-Project-Id": String(projectId || ""),
       },
       body: JSON.stringify(body),
     })
@@ -1630,7 +1630,7 @@
               e.preventDefault(); e.stopPropagation();
               try { window.parent && window.parent.postMessage("botgpt:close", "*"); } catch (_) {}
               try { window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.botgpt && window.webkit.messageHandlers.botgpt.postMessage("close"); } catch (_) {}
-              try { window.BotGPTAndroid && window.BotGPTAndroid.onClose && window.BotGPTAndroid.onClose(); } catch (_) {}
+              try { window.BotBlendAndroid && window.BotBlendAndroid.onClose && window.BotBlendAndroid.onClose(); } catch (_) {}
             }, true);
           }
         } catch (_) {}
@@ -1642,9 +1642,9 @@
   else { init(); }
 
   // ── Public API ───────────────────────────────────────────────────────────────
-  // Host sites call BotGPT.identify({email, external_id, signed_jwt}) to pass
+  // Host sites call BotBlend.identify({email, external_id, signed_jwt}) to pass
   // an authenticated customer identity into the bot session.
-  window.BotGPT = {
+  window.BotBlend = {
     identify: function (identity) {
       if (identity && typeof identity === "object") {
         userIdentity = identity;

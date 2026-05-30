@@ -32,7 +32,7 @@ async def send_email(to: str, subject: str, html_body: str) -> None:
 
     s = get_settings()
     api_key = (s.resend_api_key or "").strip()
-    from_addr = (s.from_email or "BotGPT <noreply@botgpt.ai>").strip()
+    from_addr = (s.from_email or "BotBlend <noreply@botgpt.ai>").strip()
 
     if not api_key:
         logger.warning(
@@ -111,7 +111,7 @@ def _wrap(inner: str) -> str:
         <tr>
           <td style="background:#4f46e5;padding:20px 32px;">
             <span style="font-family:sans-serif;font-size:20px;font-weight:700;color:#fff;">
-              BotGPT
+              BotBlend
             </span>
           </td>
         </tr>
@@ -122,7 +122,7 @@ def _wrap(inner: str) -> str:
         </tr>
         <tr>
           <td style="{_MUTED}padding:16px 32px 32px;border-top:1px solid #f3f4f6;">
-            This email was sent by BotGPT. If you have questions, reply to this email.
+            This email was sent by BotBlend. If you have questions, reply to this email.
           </td>
         </tr>
       </table>
@@ -141,7 +141,7 @@ def render_team_invite(
     invite_url: str,
 ) -> tuple[str, str]:
     """Return (subject, html) for a team-invitation email."""
-    subject = f"You've been invited to join {project_name} on BotGPT"
+    subject = f"You've been invited to join {project_name} on BotBlend"
     inner = f"""
 <h2 style="margin:0 0 16px;font-size:22px;font-weight:700;">You have a team invitation</h2>
 <p style="margin:0 0 16px;">
@@ -165,7 +165,7 @@ def render_handoff_notification(
     dashboard_url: str,
 ) -> tuple[str, str]:
     """Return (subject, html) for a human-handoff notification email."""
-    subject = f"[BotGPT] Human handoff requested — {project_name}"
+    subject = f"[BotBlend] Human handoff requested — {project_name}"
     preview = _esc((user_message or "").strip()[:400]) or "No message provided."
     inner = f"""
 <h2 style="margin:0 0 16px;font-size:22px;font-weight:700;">Human handoff requested</h2>
@@ -186,7 +186,7 @@ def render_handoff_notification(
   <a href="{dashboard_url}" style="{_BTN}">View in Dashboard</a>
 </p>
 <p style="{_MUTED}margin:0;">
-  Log in to your BotGPT dashboard to respond and mark the request resolved.
+  Log in to your BotBlend dashboard to respond and mark the request resolved.
 </p>"""
     return subject, _wrap(inner)
 
@@ -197,7 +197,7 @@ def render_lead_notification(
     dashboard_url: str,
 ) -> tuple[str, str]:
     """Return (subject, html) for a new-lead notification email."""
-    subject = f"[BotGPT] New lead captured — {project_name}"
+    subject = f"[BotBlend] New lead captured — {project_name}"
 
     field_rows = ""
     for key, label in [
@@ -232,6 +232,6 @@ def render_lead_notification(
   <a href="{dashboard_url}" style="{_BTN}">View All Leads</a>
 </p>
 <p style="{_MUTED}margin:0;">
-  Manage and export your leads from the Leads section of your BotGPT dashboard.
+  Manage and export your leads from the Leads section of your BotBlend dashboard.
 </p>"""
     return subject, _wrap(inner)

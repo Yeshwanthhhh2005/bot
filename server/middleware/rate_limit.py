@@ -173,7 +173,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
          widget surface): ``widget_rpm`` (defaults to 30/min per
          (project_id, ip)). The bucket is keyed by *both* project_id and
          client IP so that a 200-employee corporate NAT sharing one egress
-         IP across multiple BotGPT customers doesn't share a single bucket.
+         IP across multiple BotBlend customers doesn't share a single bucket.
 
     A global per-IP fallback (``widget_rpm_global_ip``, defaults to 600/min)
     catches the "no project_id in URL" enumeration cases and prevents abuse

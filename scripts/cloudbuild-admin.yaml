@@ -1,0 +1,29 @@
+# Cloud Build config for the admin console (admin-client/).
+# Mirrors scripts/cloudbuild-quick.yaml in shape:
+#   - image tag passed via _IMAGE substitution
+#   - backend URL baked in at build time via _VITE_ADMIN_API_BASE
+#   - no Secret Manager / staging-prod split (this is a small standalone app)
+substitutions:
+  _IMAGE: ''
+  _VITE_ADMIN_API_BASE: ''
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+
+steps:
+  - id: build-admin
+    name: gcr.io/cloud-builders/docker
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -euo pipefail
+        cd admin-client
+        docker build \
+          --build-arg VITE_ADMIN_API_BASE="${_VITE_ADMIN_API_BASE}" \
+          -t "${_IMAGE}" .
+
+images:
+  - '${_IMAGE}'
+
+timeout: 1200s

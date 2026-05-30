@@ -1,5 +1,5 @@
 """
-OpenAI function-calling tool definitions and execution for BotGPT.
+OpenAI function-calling tool definitions and execution for BotBlend.
 
 Three built-in tools:
   1. escalate_to_human      — triggers a human handoff request

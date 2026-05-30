@@ -1,5 +1,5 @@
 """
-BotGPT load-test harness.
+BotBlend load-test harness.
 
 Hits SAFE endpoints (no OpenAI billing, no Stripe, no destructive writes):
   /health                          — liveness, no DB

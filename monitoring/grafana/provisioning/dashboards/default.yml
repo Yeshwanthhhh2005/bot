@@ -1,7 +1,7 @@
 apiVersion: 1
 
 providers:
-  - name: BotGPT
+  - name: BotBlend
     type: file
     disableDeletion: true
     updateIntervalSeconds: 30

@@ -1,4 +1,4 @@
-# botGPT Platform: PDF Requirements vs Codebase Verification
+# BotBlend Platform: PDF Requirements vs Codebase Verification
 
 This document compares the **Product Vision & Technical Requirements** PDF against the current codebase and states what is implemented, partially implemented, or not implemented.
 

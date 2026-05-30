@@ -1,4 +1,4 @@
-# BotGPT — Operational Runbook
+# BotBlend — Operational Runbook
 
 For on-call. Find the closest matching symptom; follow the steps.
 

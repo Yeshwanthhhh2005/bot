@@ -544,19 +544,21 @@ export default function Behavior() {
   return (
     <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="max-w-3xl space-y-6">
 
-      {/* Header */}
-      <div className="flex items-center justify-between">
+      {/* Header — on mobile the title, description, and action buttons stack
+          vertically (otherwise the two right-aligned buttons collide with the
+          title and overflow the viewport on phones). */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-3xl font-semibold tracking-tight">Behavior</h1>
-          <p className="text-muted-foreground mt-1.5">
+          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight">Behavior</h1>
+          <p className="text-sm sm:text-base text-muted-foreground mt-1.5">
             Control how your chatbot thinks, responds, and communicates.
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <Button variant="outline" onClick={() => setLocation("/app/templates")} className="rounded-full gap-2 px-4">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+          <Button variant="outline" onClick={() => setLocation("/app/templates")} className="rounded-full gap-2 px-4 w-full sm:w-auto">
             <LayoutTemplate className="w-4 h-4" />Templates
           </Button>
-          <Button onClick={handleSave} disabled={saving} className="rounded-full gap-2 px-5">
+          <Button onClick={handleSave} disabled={saving} className="rounded-full gap-2 px-5 w-full sm:w-auto">
             {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
             {saving ? "Saving…" : "Save Changes"}
           </Button>

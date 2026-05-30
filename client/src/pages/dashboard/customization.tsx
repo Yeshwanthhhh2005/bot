@@ -421,13 +421,14 @@ export default function Customization() {
 
   return (
     <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="max-w-6xl space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
+      {/* Header — stacks vertically on mobile so the Save button doesn't
+          collide with (or get pushed off) the title on small viewports. */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-3xl font-semibold tracking-tight">Customization</h1>
-          <p className="text-muted-foreground mt-1.5">Design your chatbot's look, feel, and personality.</p>
+          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight">Customization</h1>
+          <p className="text-sm sm:text-base text-muted-foreground mt-1.5">Design your chatbot's look, feel, and personality.</p>
         </div>
-        <Button onClick={handleSave} disabled={saving} className="rounded-full gap-2 px-5">
+        <Button onClick={handleSave} disabled={saving} className="rounded-full gap-2 px-5 w-full sm:w-auto">
           {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
           {saving ? "Saving…" : "Save Changes"}
         </Button>

@@ -50,7 +50,7 @@ export default function Help() {
     >
       <div>
         <h1 className="text-3xl font-semibold tracking-tight">Help & Documentation</h1>
-        <p className="text-muted-foreground mt-2">Everything you need to get the most out of BotGPT.</p>
+        <p className="text-muted-foreground mt-2">Everything you need to get the most out of BotBlend.</p>
       </div>
 
       {/* ── Help & Complaints (formal ticketing) — placed at the top so
@@ -163,7 +163,7 @@ export default function Help() {
       <Section icon={Key} title="API Access">
         <div className="space-y-4 text-sm text-muted-foreground">
           <p>
-            Use API keys to integrate BotGPT into your own applications. Keys are created in the{" "}
+            Use API keys to integrate BotBlend into your own applications. Keys are created in the{" "}
             <strong className="text-foreground">API Keys</strong> page.
           </p>
           <div className="space-y-2">
@@ -202,7 +202,7 @@ export default function Help() {
       <Section icon={Terminal} title="SDK & API">
         <div className="space-y-6 text-sm text-muted-foreground">
           <p>
-            Integrate BotGPT programmatically using our official SDKs or the raw HTTP streaming API.
+            Integrate BotBlend programmatically using our official SDKs or the raw HTTP streaming API.
           </p>
 
           {/* JavaScript */}
@@ -216,9 +216,9 @@ export default function Help() {
 npm install @botgpt/sdk
 
 # Basic usage
-import { BotGPT } from "@botgpt/sdk";
+import { BotBlend } from "@botgpt/sdk";
 
-const bot = new BotGPT({
+const bot = new BotBlend({
   projectId: "YOUR_PROJECT_ID",
   baseUrl: "https://your-domain.com",
 });
@@ -245,9 +245,9 @@ for await (const token of bot.stream("What's your return policy?")) {
 pip install botgpt
 
 # Sync client
-from botgpt import BotGPT
+from botgpt import BotBlend
 
-bot = BotGPT(project_id="YOUR_PROJECT_ID", base_url="https://your-domain.com")
+bot = BotBlend(project_id="YOUR_PROJECT_ID", base_url="https://your-domain.com")
 result = bot.ask("How do I reset my password?")
 print(result.answer)
 
@@ -257,10 +257,10 @@ for token in bot.stream("What's your return policy?"):
 
 # Async client
 import asyncio
-from botgpt import AsyncBotGPT
+from botgpt import AsyncBotBlend
 
 async def main():
-    bot = AsyncBotGPT(project_id="YOUR_PROJECT_ID", base_url="https://your-domain.com")
+    bot = AsyncBotBlend(project_id="YOUR_PROJECT_ID", base_url="https://your-domain.com")
     async for token in bot.stream("Tell me about shipping"):
         print(token, end="", flush=True)
 

@@ -103,7 +103,7 @@ def verify_totp(secret: str, code: str) -> bool:
 
 
 def totp_provisioning_uri(secret: str, email: str) -> str:
-    return pyotp.TOTP(secret).provisioning_uri(name=email, issuer_name="BotGPT Admin")
+    return pyotp.TOTP(secret).provisioning_uri(name=email, issuer_name="BotBlend Admin")
 
 
 # ── JWT issuance ──────────────────────────────────────────────────────────────

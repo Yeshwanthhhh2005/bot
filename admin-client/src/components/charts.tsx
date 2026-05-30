@@ -37,7 +37,7 @@ export function TrendArea({ data, height = 220, color = "#0ea5e9" }: { data: Tim
           </linearGradient>
         </defs>
         <CartesianGrid stroke="hsl(var(--border))" vertical={false} />
-        <XAxis dataKey="date" tick={{ fontSize: 10, fill: "hsl(var(--muted-foreground))" }} tickLine={false} axisLine={false} interval={Math.floor(data.length / 6)} />
+        <XAxis dataKey="date" tick={{ fontSize: 10, fill: "hsl(var(--muted-foreground))" }} tickLine={false} axisLine={false} interval="preserveStartEnd" minTickGap={32} />
         <YAxis tick={{ fontSize: 10, fill: "hsl(var(--muted-foreground))" }} tickLine={false} axisLine={false} width={40} />
         <Tooltip contentStyle={tooltipStyle} />
         <Area type="monotone" dataKey="value" stroke={color} fill={`url(#g-${color})`} strokeWidth={2} />
@@ -51,7 +51,7 @@ export function TrendLine({ data, height = 220, color = "#22c55e" }: { data: Tim
     <ResponsiveContainer width="100%" height={height}>
       <LineChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
         <CartesianGrid stroke="hsl(var(--border))" vertical={false} />
-        <XAxis dataKey="date" tick={{ fontSize: 10, fill: "hsl(var(--muted-foreground))" }} tickLine={false} axisLine={false} interval={Math.floor(data.length / 6)} />
+        <XAxis dataKey="date" tick={{ fontSize: 10, fill: "hsl(var(--muted-foreground))" }} tickLine={false} axisLine={false} interval="preserveStartEnd" minTickGap={32} />
         <YAxis tick={{ fontSize: 10, fill: "hsl(var(--muted-foreground))" }} tickLine={false} axisLine={false} width={40} />
         <Tooltip contentStyle={tooltipStyle} />
         <Line type="monotone" dataKey="value" stroke={color} strokeWidth={2} dot={false} />
@@ -65,7 +65,7 @@ export function TrendBar({ data, height = 220, color = "#a855f7" }: { data: Time
     <ResponsiveContainer width="100%" height={height}>
       <BarChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
         <CartesianGrid stroke="hsl(var(--border))" vertical={false} />
-        <XAxis dataKey="date" tick={{ fontSize: 10, fill: "hsl(var(--muted-foreground))" }} tickLine={false} axisLine={false} interval={Math.floor(data.length / 6)} />
+        <XAxis dataKey="date" tick={{ fontSize: 10, fill: "hsl(var(--muted-foreground))" }} tickLine={false} axisLine={false} interval="preserveStartEnd" minTickGap={32} />
         <YAxis tick={{ fontSize: 10, fill: "hsl(var(--muted-foreground))" }} tickLine={false} axisLine={false} width={40} />
         <Tooltip contentStyle={tooltipStyle} />
         <Bar dataKey="value" fill={color} radius={[4, 4, 0, 0]} />

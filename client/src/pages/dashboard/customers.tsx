@@ -194,7 +194,7 @@ function IdentitySecretPanel({
 
       <p className="text-[11px] text-muted-foreground">
         Sign customer JWTs with this secret and pass them via{" "}
-        <code className="font-mono text-[10px] bg-muted px-1 rounded">BotGPT.identify(&#123; signed_jwt: "..." &#125;)</code>
+        <code className="font-mono text-[10px] bg-muted px-1 rounded">BotBlend.identify(&#123; signed_jwt: "..." &#125;)</code>
       </p>
     </div>
   );
@@ -478,7 +478,7 @@ export default function Customers() {
                     <p className="text-sm font-medium text-muted-foreground">No customers yet</p>
                     <p className="text-xs text-muted-foreground mt-1 max-w-xs mx-auto">
                       Customers are created when the widget calls{" "}
-                      <code className="font-mono text-[10px] bg-muted px-1 rounded">BotGPT.identify()</code>
+                      <code className="font-mono text-[10px] bg-muted px-1 rounded">BotBlend.identify()</code>
                     </p>
                   </td>
                 </tr>

@@ -1,5 +1,5 @@
 """
-Webhook execution engine for BotGPT.
+Webhook execution engine for BotBlend.
 
 Flow:
   fire_webhooks_for_trigger()

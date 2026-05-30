@@ -7,11 +7,11 @@ _Last updated: [DATE]._
 
 ## 1. Acceptance
 
-By accessing BotGPT you agree to these Terms.
+By accessing BotBlend you agree to these Terms.
 
 ## 2. Service description
 
-BotGPT lets you build AI-powered chatbots from your documents and tools.
+BotBlend lets you build AI-powered chatbots from your documents and tools.
 
 ## 3. Your account
 
@@ -49,7 +49,7 @@ service. See [/legal/PRIVACY-POLICY.md].
 
 ## 7. Our content
 
-The BotGPT software, brand, and documentation are our property. We grant
+The BotBlend software, brand, and documentation are our property. We grant
 you a non-exclusive, non-transferable licence to use the service while
 your subscription is active.
 

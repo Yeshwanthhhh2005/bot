@@ -1,6 +1,6 @@
-# BotGPT Admin Console
+# BotBlend Admin Console
 
-A **standalone** admin dashboard for the BotGPT platform. This app lives in its own folder (`admin-client/`), has its own `package.json`, builds independently of the main `client/`, and is intended to be deployed to a separate subdomain (e.g. `admin.botgpt.com`) — completely separate from the user-facing app.
+A **standalone** admin dashboard for the BotBlend platform. This app lives in its own folder (`admin-client/`), has its own `package.json`, builds independently of the main `client/`, and is intended to be deployed to a separate subdomain (e.g. `admin.botgpt.com`) — completely separate from the user-facing app.
 
 ## What's in the box
 
@@ -23,7 +23,7 @@ Every state-changing action is recorded to the audit log automatically.
 
 ## Tech stack
 
-Matches the main BotGPT client so the design language is identical:
+Matches the main BotBlend client so the design language is identical:
 
 - **React 19** + **Vite** + **TypeScript**
 - **Tailwind CSS v4** + Shadcn (New-York style) + Inter font

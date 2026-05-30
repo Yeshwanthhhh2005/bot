@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 
 _POLL_INTERVAL = 300  # auto-sync (URL re-scrape) — every 5 minutes
 _RECOVERY_POLL_INTERVAL = 60  # stuck-doc recovery — every 60s for responsiveness
-_ADVISORY_LOCK_ID = 748329156  # arbitrary unique int for BotGPT sync worker
+_ADVISORY_LOCK_ID = 748329156  # arbitrary unique int for BotBlend sync worker
 _RECOVERY_LOCK_ID = 748329157  # distinct lock for the recovery worker
 
 

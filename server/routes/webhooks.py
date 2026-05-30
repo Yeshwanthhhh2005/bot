@@ -318,8 +318,8 @@ async def test_webhook(
         "project_id": str(project_id),
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "data": {
-            "question": "Test question from BotGPT",
-            "answer": "Test answer from BotGPT",
+            "question": "Test question from BotBlend",
+            "answer": "Test answer from BotBlend",
             "confidence": 0.5,
             "session_id": "test-session-id",
         },

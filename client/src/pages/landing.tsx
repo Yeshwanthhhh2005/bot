@@ -57,7 +57,7 @@ const FEATURES = [
   {
     icon: RefreshCw,
     title: "Self-Improving",
-    desc: "BotGPT analyses unanswered questions and drafts FAQ entries for you to review and publish with one click.",
+    desc: "BotBlend analyses unanswered questions and drafts FAQ entries for you to review and publish with one click.",
   },
   {
     icon: Users,
@@ -120,18 +120,25 @@ export default function Landing() {
       <nav className="fixed top-0 left-0 right-0 z-50 glass border-b border-white/5">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-4">
           <Link href="/" className="flex items-center gap-2 min-w-0">
-            <img src="/favicon.svg" alt="botGPT" className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg shrink-0" />
-            <span className="font-semibold text-base sm:text-lg tracking-tight truncate">botGPT</span>
+            <img src="/favicon.svg" alt="BotBlend" className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg shrink-0" />
+            <span className="font-semibold text-base sm:text-lg tracking-tight truncate">BotBlend</span>
           </Link>
           <div className="flex items-center gap-1 sm:gap-2 shrink-0">
             <ThemeToggle />
             <Link href="/pricing">
               <Button variant="ghost" size="sm" className="hidden sm:inline-flex rounded-full h-9 px-4">Pricing</Button>
             </Link>
-            <Link href="/login">
-              <Button variant="ghost" size="sm" className="hidden sm:inline-flex rounded-full h-9 px-4">Sign In</Button>
+            {/* Mobile: a single primary "Sign In" replaces "Get Started Free"
+                so there's only one CTA in the cramped top-right cluster.
+                Desktop: the original ghost "Sign In" + primary "Get Started
+                Free" pair stays unchanged. */}
+            <Link href="/login" className="sm:hidden">
+              <Button className="rounded-full h-9 px-4 text-sm">Sign In</Button>
             </Link>
-            <Link href="/signup">
+            <Link href="/login" className="hidden sm:inline-flex">
+              <Button variant="ghost" size="sm" className="rounded-full h-9 px-4">Sign In</Button>
+            </Link>
+            <Link href="/signup" className="hidden sm:inline-flex">
               <Button className="rounded-full h-9 sm:h-10 px-4 sm:px-6 text-sm sm:text-base">Get Started Free</Button>
             </Link>
           </div>
@@ -182,7 +189,7 @@ export default function Landing() {
             transition={{ duration: 0.55, delay: 0.2 }}
             className="text-base sm:text-lg text-muted-foreground max-w-2xl leading-relaxed"
           >
-            Upload your docs. Connect your tools. Deploy across every channel. BotGPT turns your knowledge base into an AI agent that answers, books, escalates, and learns — automatically.
+            Upload your docs. Connect your tools. Deploy across every channel. BotBlend turns your knowledge base into an AI agent that answers, books, escalates, and learns — automatically.
           </motion.p>
 
           <motion.div
@@ -301,7 +308,7 @@ export default function Landing() {
           >
             <p className="text-primary font-medium text-sm tracking-wide uppercase mb-3">Live demo</p>
             <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight mb-4">Try it yourself</h2>
-            <p className="text-muted-foreground text-sm sm:text-base mb-8">Ask a question below — powered by a real botGPT project.</p>
+            <p className="text-muted-foreground text-sm sm:text-base mb-8">Ask a question below — powered by a real BotBlend project.</p>
           </motion.div>
 
           {/* Mock widget conversation */}
@@ -499,8 +506,8 @@ export default function Landing() {
       <footer className="border-t border-white/5 py-8 px-4 sm:px-6">
         <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4 text-sm text-muted-foreground">
           <div className="flex items-center gap-2">
-            <img src="/favicon.svg" alt="botGPT" className="w-6 h-6 rounded" />
-            <span className="font-medium text-foreground">botGPT</span>
+            <img src="/favicon.svg" alt="BotBlend" className="w-6 h-6 rounded" />
+            <span className="font-medium text-foreground">BotBlend</span>
             <span className="hidden sm:inline">— Built with FastAPI, React, and OpenAI</span>
           </div>
           <nav className="flex flex-wrap items-center gap-4 sm:gap-6 justify-center">
@@ -509,7 +516,7 @@ export default function Landing() {
             <Link href="/login" className="hover:text-foreground transition-colors">Login</Link>
             <Link href="/signup" className="hover:text-foreground transition-colors">Sign Up</Link>
           </nav>
-          <p className="text-xs">© {new Date().getFullYear()} botGPT. All rights reserved.</p>
+          <p className="text-xs">© {new Date().getFullYear()} BotBlend. All rights reserved.</p>
         </div>
       </footer>
 

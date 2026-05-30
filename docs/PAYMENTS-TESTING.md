@@ -1,6 +1,6 @@
 # Payments Testing Guide
 
-The BotGPT billing layer now runs on **one-time query-pack purchases** —
+The BotBlend billing layer now runs on **one-time query-pack purchases** —
 no subscriptions, no monthly resets. This doc covers how to verify each
 gateway end-to-end before going live.
 

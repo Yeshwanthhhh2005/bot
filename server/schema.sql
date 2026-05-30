@@ -1,12 +1,12 @@
 -- =======================================================================
--- BotGPT Database Schema
+-- BotBlend Database Schema
 -- This file is the source of truth for the initial schema.
 -- For incremental changes, create an Alembic migration instead:
 --   alembic revision -m "description"
 -- See alembic/versions/ for migration history.
 -- =======================================================================
 
--- BotGPT schema for Neon (neondb) / Postgres with pgvector
+-- BotBlend schema for Neon (neondb) / Postgres with pgvector
 -- Compatible with Neon serverless Postgres. Extension vector is created in database.py on first connect.
 -- Run automatically on app startup; idempotent (IF NOT EXISTS, ON CONFLICT DO NOTHING).
 
@@ -631,7 +631,7 @@ DO $$ BEGIN
 EXCEPTION WHEN others THEN NULL;
 END $$;
 
--- Phase 4: Map channel-specific conversation IDs to BotGPT sessions
+-- Phase 4: Map channel-specific conversation IDs to BotBlend sessions
 CREATE TABLE IF NOT EXISTS channel_session_map (
     id                       UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     project_id               UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -1239,7 +1239,7 @@ UPDATE plans SET max_agentic_tools_per_project = 50, max_agentic_calls_per_month
 -- Phase Customer Identity: customers, customer_memory, identity_secret
 -- =============================================================================
 
--- Verified customers with persistent memory (populated via BotGPT.identify())
+-- Verified customers with persistent memory (populated via BotBlend.identify())
 CREATE TABLE IF NOT EXISTS customers (
     id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     project_id   UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,

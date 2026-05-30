@@ -6,6 +6,7 @@ import {
   ShoppingCart, BookOpen, Briefcase, Users, Zap, Heart, Star,
   Wand2, Radio, Smartphone, Mic, MicOff,
   FileCode, LayoutGrid, Store, Layers, Boxes, PanelsTopLeft,
+  Monitor,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
@@ -93,6 +94,8 @@ export default function EmbedWidget() {
   // Platform-specific install guide (WordPress / Shopify / Webflow / etc.).
   // Defaults to "html" because most users land here from the plain-HTML flow.
   const [installPlatform, setInstallPlatform] = useState<"html" | "wordpress" | "shopify" | "webflow" | "wix" | "squarespace">("html");
+  // Live preview is huge on phones — default collapsed below lg.
+  const [mobilePreviewOpen, setMobilePreviewOpen] = useState(false);
   const { toast } = useToast();
 
   useEffect(() => {
@@ -500,14 +503,14 @@ class ChatPage extends StatelessWidget {
 import UIKit
 import WebKit
 
-final class BotGPTBubble: UIButton {
+final class BotBlendBubble: UIButton {
     static let apiBase = "${base}"
     static let projectId = "${pidPlaceholder}"
 
     static func addToKeyWindow() {
         guard let window = UIApplication.shared.connectedScenes
             .compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return }
-        let bubble = BotGPTBubble(type: .system)
+        let bubble = BotBlendBubble(type: .system)
         bubble.translatesAutoresizingMaskIntoConstraints = false
         window.addSubview(bubble)
         NSLayoutConstraint.activate([
@@ -585,7 +588,7 @@ extension UIColor {
 }
 
 // In your AppDelegate or SceneDelegate, AFTER the window is set up:
-//     BotGPTBubble.addToKeyWindow()`,
+//     BotBlendBubble.addToKeyWindow()`,
       android: `// Floating chat bubble that matches your dashboard customization
 // (color, avatar, bot name) and overlays every Activity.
 //
@@ -614,7 +617,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 
-object BotGPTBubble {
+object BotBlendBubble {
     private const val API_BASE = "${base}"
     private const val PROJECT_ID = "${pidPlaceholder}"
     private val http = OkHttpClient()
@@ -690,7 +693,7 @@ object BotGPTBubble {
 
 // In your Application class:
 //   class MyApp : Application() {
-//       override fun onCreate() { super.onCreate(); BotGPTBubble.install(this) }
+//       override fun onCreate() { super.onCreate(); BotBlendBubble.install(this) }
 //   }
 // And register in AndroidManifest.xml: <application android:name=".MyApp" ...>`,
       reactNative: `// Floating chat bubble that matches your dashboard customization
@@ -993,7 +996,7 @@ class _ChatBubbleState extends State<ChatBubble> {
           (it shows a small "Live" pill); promoting it here means new users
           aren't left wondering whether their installation worked. */}
       <div className="glass-card rounded-2xl border-border overflow-hidden">
-        <div className="px-6 py-4 border-b border-border bg-muted/40">
+        <div className="px-4 sm:px-6 py-3 sm:py-4 border-b border-border bg-muted/40">
           <h3 className="font-medium">Widget status</h3>
           <p className="text-xs text-muted-foreground mt-0.5">
             Detected automatically the first time the widget loads from an external domain.
@@ -1026,19 +1029,49 @@ class _ChatBubbleState extends State<ChatBubble> {
         </div>
       </div>
 
-      <div className="grid lg:grid-cols-2 gap-6 lg:gap-8">
+      {/* ── Mobile-only notice ──
+          The full embed page is dense (role picker + customization + snippet
+          + install guides + mobile-app code + allowed-domains + live preview).
+          Trying to use it on a phone is unpleasant and nothing actionable
+          here actually needs a phone (you're embedding the snippet on a
+          website, which you build on a laptop). On mobile we show ONLY the
+          page header, the widget-status card, and this notice — every other
+          dashboard page still works on mobile. */}
+      <div className="lg:hidden">
+        <div className="glass-card rounded-2xl border-border p-6 flex flex-col items-center text-center gap-4">
+          <div className="w-14 h-14 rounded-2xl bg-primary/10 flex items-center justify-center">
+            <Monitor className="w-7 h-7 text-primary" />
+          </div>
+          <div>
+            <p className="text-base font-semibold">Open this page on a desktop</p>
+            <p className="text-sm text-muted-foreground mt-1.5 leading-relaxed">
+              The Embed page is built for a larger screen — you'll be copying snippets,
+              tweaking colors, and previewing a live chat side-by-side. Hop onto a
+              laptop or desktop to set this up properly.
+            </p>
+            <p className="text-xs text-muted-foreground/80 mt-3 leading-relaxed">
+              Every other page in the dashboard works fine on mobile — use the menu
+              in the top-left to navigate.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* Desktop-only: full embed page (everything below this line is hidden
+          on phones via `hidden lg:grid`). */}
+      <div className="hidden lg:grid lg:grid-cols-2 gap-6 lg:gap-8">
         {/* Left column */}
         <div className="space-y-6">
 
           {/* ── Chatbot Role ── */}
           <div className="glass-card rounded-2xl border-border overflow-hidden">
-            <div className="px-6 py-4 border-b border-border bg-muted/40">
+            <div className="px-4 sm:px-6 py-3 sm:py-4 border-b border-border bg-muted/40">
               <h3 className="font-medium">Chatbot role</h3>
               <p className="text-xs text-muted-foreground mt-0.5">
                 Pick a preset — bot name and instructions update automatically.
               </p>
             </div>
-            <div className="p-6 space-y-5">
+            <div className="p-4 sm:p-6 space-y-5">
               <p className="text-xs text-muted-foreground">Choose what role your chatbot will play — the bot name and behaviour update automatically.</p>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -1134,13 +1167,13 @@ class _ChatBubbleState extends State<ChatBubble> {
 
           {/* ── Basic Customization ── */}
           <div className="glass-card rounded-2xl border-border overflow-hidden">
-            <div className="px-6 py-4 border-b border-border bg-muted/40">
+            <div className="px-4 sm:px-6 py-3 sm:py-4 border-b border-border bg-muted/40">
               <h3 className="font-medium">Basic customization</h3>
               <p className="text-xs text-muted-foreground mt-0.5">
                 Project picker + bot name, welcome message, and theme color.
               </p>
             </div>
-            <div className="p-6 space-y-5">
+            <div className="p-4 sm:p-6 space-y-5">
               {projects.length > 1 && (
                 <div>
                   <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider block mb-2">Project</label>
@@ -1233,7 +1266,7 @@ class _ChatBubbleState extends State<ChatBubble> {
               Earlier this section had a showy gradient header with an icon
               chip and "1 STEP" badge — it stuck out as inconsistent. */}
           <div className="glass-card rounded-2xl border-border overflow-hidden">
-            <div className="px-6 py-4 border-b border-border bg-muted/40">
+            <div className="px-4 sm:px-6 py-3 sm:py-4 border-b border-border bg-muted/40">
               <h3 className="font-medium">Add to your website</h3>
               <p className="text-xs text-muted-foreground mt-0.5">
                 Paste this snippet into your HTML. Live in under a minute — no framework required.
@@ -1385,7 +1418,7 @@ class _ChatBubbleState extends State<ChatBubble> {
               plain HTML; this section answers "where exactly do I paste
               this on WordPress / Shopify / Webflow?" for non-developers. */}
           <div className="glass-card rounded-2xl border-border overflow-hidden">
-            <div className="px-6 py-4 border-b border-border bg-muted/40">
+            <div className="px-4 sm:px-6 py-3 sm:py-4 border-b border-border bg-muted/40">
               <h3 className="font-medium">Installation guide</h3>
               <p className="text-xs text-muted-foreground mt-0.5">
                 Step-by-step instructions for popular platforms — no developer required.
@@ -1528,7 +1561,7 @@ class _ChatBubbleState extends State<ChatBubble> {
 
           {/* ── Mobile Apps (iOS / Android / React Native / Flutter) ── */}
           <div className="glass-card rounded-2xl border-border overflow-hidden">
-            <div className="px-6 py-4 border-b border-border bg-muted/40">
+            <div className="px-4 sm:px-6 py-3 sm:py-4 border-b border-border bg-muted/40">
               <h3 className="font-medium">Embed in a mobile app</h3>
               <p className="text-xs text-muted-foreground mt-0.5">
                 Same chatbot, inside any iOS / Android / React Native / Flutter app — no native code.
@@ -1696,7 +1729,7 @@ class _ChatBubbleState extends State<ChatBubble> {
           {/* Bug 4 fix: domain allowlist — limits which sites the snippet works
               on. Empty list = allow everywhere (back-compat). */}
           <div className="glass-card rounded-2xl border-border overflow-hidden">
-            <div className="px-6 py-4 border-b border-border bg-muted/40">
+            <div className="px-4 sm:px-6 py-3 sm:py-4 border-b border-border bg-muted/40">
               <h3 className="font-medium">Allowed domains</h3>
               <p className="text-xs text-muted-foreground mt-0.5">
                 Restrict which sites can use this widget. Leave empty to allow any domain.
@@ -1744,15 +1777,30 @@ class _ChatBubbleState extends State<ChatBubble> {
             </div>
           </div>
 
-          {/* Live Preview — always available inline */}
-          <InlineChatPreview
-            projectId={projectId}
-            botName={config.bot_name}
-            welcomeMessage={config.welcome_message}
-            themeColor={config.theme_color}
-            embedActive={embedActive}
-            starterQuestions={config.starter_questions || []}
-          />
+          {/* Live Preview — always visible on lg+ (it's the centerpiece of
+              the side column there). On mobile it's collapsible because the
+              chat panel is ~500 px tall and dominates a phone screen, making
+              it hard to reach the rest of the page. Toggle button visible
+              only below lg; component is rendered once and just hidden via
+              CSS when collapsed so its state survives toggling. */}
+          <button
+            type="button"
+            onClick={() => setMobilePreviewOpen((v) => !v)}
+            className="lg:hidden w-full h-11 rounded-xl border border-border bg-muted/40 text-sm font-medium flex items-center justify-center gap-2 hover:bg-muted transition"
+          >
+            <MessageSquare className="w-4 h-4" />
+            {mobilePreviewOpen ? "Hide live preview" : "Show live preview"}
+          </button>
+          <div className={mobilePreviewOpen ? "" : "hidden lg:block"}>
+            <InlineChatPreview
+              projectId={projectId}
+              botName={config.bot_name}
+              welcomeMessage={config.welcome_message}
+              themeColor={config.theme_color}
+              embedActive={embedActive}
+              starterQuestions={config.starter_questions || []}
+            />
+          </div>
         </div>
       </div>
     </motion.div>
@@ -1878,8 +1926,16 @@ function InlineChatPreview({
     });
   }, [welcomeMessage]);
 
+  // Scroll only the messages container — NOT the page. The previous
+  // `scrollIntoView` call on the sentinel scrolled every ancestor scroll
+  // root, which on /embed dragged the whole dashboard page down to the
+  // chat preview as soon as the welcome message was set on mount.
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: "smooth" });
+    const sentinel = endRef.current;
+    if (!sentinel) return;
+    // The .overflow-y-auto messages list is the sentinel's direct parent.
+    const list = sentinel.parentElement;
+    if (list) list.scrollTop = list.scrollHeight;
   }, [messages, sending]);
 
   async function send(overrideText?: string) {
@@ -1974,10 +2030,14 @@ function InlineChatPreview({
             >
               {msg.text}
             </div>
-            {/* Low confidence note */}
+            {/* Low confidence note — operator-only signal. Shown ONLY in the
+                dashboard preview (this component) so the owner can spot
+                weak answers while testing. End-user widgets never display
+                it (it's stripped from the SSE/HTTP response paths and the
+                widget never renders any such flag). */}
             {msg.role === "bot" && msg.lowConfidence && (
               <p className="text-[10px] text-muted-foreground/60 mt-1 ml-1">
-                ⚠ Low confidence — answer may be incomplete
+                ⚠ Low confidence — visible to you, not to end-users
               </p>
             )}
             {/* Action taken badge */}

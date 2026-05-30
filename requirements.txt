@@ -1,4 +1,4 @@
-# BotGPT Backend - Phase 1+
+# BotBlend Backend - Phase 1+
 fastapi>=0.115.0
 # Required by FastAPI for multipart/form-data parsing — every file-upload
 # endpoint imports indirectly. App refuses to even import without it.
@@ -85,7 +85,12 @@ bleach>=6.1.0
 defusedxml>=0.7.1
 
 # Admin console: password hashing (bcrypt) + TOTP 2FA
+# bcrypt pinned <4.1 because passlib 1.7.4 reads bcrypt.__about__.__version__
+# at backend-load time, which was removed in bcrypt 4.1. With 4.1+ passlib's
+# version detection trips and `verify_password()` silently returns False for
+# every admin login. Bumping bcrypt again means upgrading past passlib 1.7.4.
 passlib[bcrypt]>=1.7.4
+bcrypt>=4.0.1,<4.1
 pyotp>=2.9.0
 
 # Tests

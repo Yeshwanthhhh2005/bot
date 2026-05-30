@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================================
-# BotGPT — quick test deploy to Cloud Run
+# BotBlend — quick test deploy to Cloud Run
 # ----------------------------------------------------------------------------
 # Minimal "throw it on Cloud Run and see what works" deploy. Differences from
 # the production scripts/deploy.sh:

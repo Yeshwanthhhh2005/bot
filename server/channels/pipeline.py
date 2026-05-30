@@ -12,10 +12,69 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import threading
 import time
 from typing import Optional
 from uuid import UUID
+
+
+# Sentences the LLM sometimes appends to "be transparent" about its own
+# uncertainty — meta-commentary that's appropriate for the operator's
+# dashboard but NOT for the end-user chatting with the bot. The system
+# prompt bans them, but the model occasionally slips one in anyway, so
+# we strip them at the boundary as defence-in-depth.
+_DISCLAIMER_FRAGMENTS = (
+    "heads up",
+    "couldn't fully ground",
+    "could not fully ground",
+    "couldn't ground",
+    "i'm not 100",
+    "im not 100",
+    "i am not 100",
+    "please double-check",
+    "please double check",
+    "please verify",
+    "this might not be accurate",
+    "this may not be accurate",
+    "take this with a grain",
+    "disclaimer:",
+    "please note that this information may",
+    "please note that this answer may",
+)
+
+# Match a sentence whose body contains one of the disclaimer fragments.
+# Sentence boundaries = string start, period, exclamation, question mark,
+# or newline. Lazy body match so we strip the minimum span needed. Wrapped
+# in IGNORECASE so we catch "Heads up" / "HEADS UP" / "heads up" alike.
+_SENTENCE_STRIP_RE = re.compile(
+    r"(?ims)"
+    r"(?:^|(?<=[.!?\n]))"            # sentence start
+    r"\s*[*_>]*\s*"                  # leading markdown (italic / quote)
+    r"[^.!?\n]*?("                   # sentence body LEADING the fragment, lazy
+    + "|".join(re.escape(s) for s in _DISCLAIMER_FRAGMENTS)
+    + r")[^.!?\n]*"                  # rest of the sentence body, GREEDY
+    r"[.!?]?\s*[*_]*\s*"             # closing punctuation + markdown
+)
+
+
+def _strip_user_facing_disclaimers(text: str) -> str:
+    """Remove any sentence containing a disclaimer fragment.
+
+    The system prompt bans these, but the LLM still emits them sometimes
+    (especially for borderline-confidence answers). We scrub them at the
+    response boundary so they never reach the end-user. Owner-side
+    confidence signals (low_confidence flag, analytics tier, dashboard
+    'Low confidence' badge) are untouched — only the *user-facing text*
+    is stripped.
+    """
+    if not text:
+        return text
+    cleaned = _SENTENCE_STRIP_RE.sub(" ", text)
+    # Collapse double-spaces / leading-trailing whitespace introduced by
+    # the strip. Preserve intentional newlines in markdown lists.
+    cleaned = re.sub(r"[ \t]+", " ", cleaned).strip()
+    return cleaned
 
 logger = logging.getLogger(__name__)
 
@@ -159,7 +218,7 @@ async def get_or_create_channel_session(
     channel_conversation_id: str,
     channel_user_id: str,
 ) -> UUID:
-    """Map a channel conversation to a BotGPT session, creating one if needed."""
+    """Map a channel conversation to a BotBlend session, creating one if needed."""
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
             """SELECT session_id FROM channel_session_map
@@ -402,14 +461,19 @@ async def process_query(
             session_id=session_id,
         ))
 
-    # ── Load conversation history (last 6 messages = 3 turns) ───────────────
+    # ── Load conversation history (last 10 messages = 5 turns) ──────────────
+    # Bumped from 6→10 because real customer conversations often run longer
+    # than 3 turns (greeting → question → follow-up → "tell me more" →
+    # another question). _trim_history_to_budget caps total tokens, so
+    # raising the row limit costs little — long-message turns still get
+    # truncated to fit the context budget.
     history_messages: list[dict] = []
     if session_id:
         try:
             async with pool.acquire() as conn:
                 hist = await conn.fetch(
                     "SELECT role, content FROM messages WHERE session_id = $1 "
-                    "ORDER BY created_at DESC LIMIT 6",
+                    "ORDER BY created_at DESC LIMIT 10",
                     session_id,
                 )
             for r in reversed(hist):
@@ -535,6 +599,69 @@ async def process_query(
     skip_retrieval = _is_smalltalk
     logger.info("process_query: channel=%s question=%r skip_retrieval=%s", channel, question, skip_retrieval)
 
+    # ── Zero-LLM small-talk short-circuit ─────────────────────────────────────
+    # Curated reply table at server/small_talk.py handles greetings, thanks,
+    # how-are-you, identity questions, reactions ("woah amazing"),
+    # acknowledgements ("okay i get it"), frustration, etc. with hand-
+    # written responses (random pick per category, so it doesn't feel
+    # canned). No LLM tokens spent. Always try the matcher — _is_smalltalk
+    # only catches classic greetings, so gating on it would skip the new
+    # reaction / acknowledgement / uncertain-user categories.
+    try:
+        from server.small_talk import match_small_talk
+        st_reply = match_small_talk(question, bot_name)
+    except Exception:
+        logger.exception("process_query: small_talk lookup failed")
+        st_reply = None
+    if st_reply is not None:
+        elapsed_ms = int((time.monotonic() - t0) * 1000)
+        msg_id = None
+        if session_id:
+            try:
+                async with pool.acquire() as conn:
+                    await conn.execute(
+                        "INSERT INTO messages (session_id, role, content) VALUES ($1, 'user', $2)",
+                        session_id, question,
+                    )
+                    _row = await conn.fetchrow(
+                        "INSERT INTO messages (session_id, role, content, response_time_ms)"
+                        " VALUES ($1, 'assistant', $2, $3) RETURNING id",
+                        session_id, st_reply, elapsed_ms,
+                    )
+                    await conn.execute(
+                        "UPDATE chat_sessions SET updated_at = now() WHERE id = $1", session_id,
+                    )
+                msg_id = _row["id"] if _row else None
+            except Exception:
+                logger.exception(
+                    "process_query: failed to store small-talk turn for session %s",
+                    session_id,
+                )
+        asyncio.create_task(_log_query_analytics(
+            pool, project_id=project_id, question=question, answer=st_reply,
+            sources_json=json.dumps([]), response_time_ms=elapsed_ms,
+            session_id=session_id, max_similarity=None, tier="small_talk",
+            model=None, prompt_tokens=None, completion_tokens=None,
+            cached_tokens=None, cost_usd=0.0,
+        ))
+        try:
+            await increment_query_usage(pool, owner_id)
+        except Exception:
+            logger.exception("process_query: small-talk usage increment failed")
+        logger.info("process_query: SMALL_TALK matched project=%s", project_id)
+        return {
+            "answer": st_reply,
+            "sources": [],
+            "confidence": 1.0,
+            "low_confidence": False,
+            "session_id": session_id,
+            "message_id": msg_id,
+            "suggested_topics": [],
+            "action_taken": None,
+            "_canned_source": "small_talk",
+            "_skip_cache": True,
+        }
+
     # ── Canned-answer short-circuit ────────────────────────────────────────────
     # Priority: Specific Questions (with variants + fuzzy matching) →
     # Quick Questions with a hardcoded answer (exact match). On a hit we
@@ -641,7 +768,13 @@ async def process_query(
         str(project_id), question,
         history_messages=history_messages, cfg_hash=_cfg_hash,
     )
-    if not _is_smalltalk and bot_type != "agentic":
+    # Short reactive messages ("okay i get it", "great", "what?", "ohhh
+    # affordable") would otherwise pick up the previous turn's full pitch
+    # from the cache because the cache key blends history hash. Skip
+    # caching for anything ≤ 30 chars — they're cheap to re-generate and
+    # never deserve a recycled long answer.
+    _is_short_input = len(question.strip()) <= 30
+    if not _is_smalltalk and not _is_short_input and bot_type != "agentic":
         cached = await query_cache.aget(_cache_key)
         if cached is not None:
             # Persist the user + assistant messages into the *current* session
@@ -937,6 +1070,11 @@ async def process_query(
             logger.exception("process_query: GPT call failed project_id=%s: %s", project_id, e)
             answer = fallback
 
+    # Strip any owner-facing disclaimers the LLM appended despite the
+    # prompt ban ("Heads up — ...", "please double-check", etc.). The
+    # low_confidence flag below still drives owner-side analytics.
+    answer = _strip_user_facing_disclaimers(answer)
+
     elapsed_ms = int((time.monotonic() - t0) * 1000)
     src_json = json.dumps(sources)
 
@@ -1062,6 +1200,7 @@ async def process_query(
         not _skip_cache
         and not low_confidence
         and not action_taken
+        and not _is_short_input   # mirror the lookup guard above
         and answer
         and answer != fallback
     ):

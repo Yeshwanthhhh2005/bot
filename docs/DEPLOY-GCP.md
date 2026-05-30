@@ -1,4 +1,4 @@
-# BotGPT — GCP Deploy Guide
+# BotBlend — GCP Deploy Guide
 
 Concrete, step-by-step deploy to **Google Cloud Platform** with CI/CD wired up. Pairs with the generic [`DEPLOY.md`](DEPLOY.md) (which covers env vars, secrets policy, performance baselines).
 
@@ -37,7 +37,7 @@ gcloud auth configure-docker $REGION-docker.pkg.dev
 
 # Runtime service account that Cloud Run runs as
 gcloud iam service-accounts create botgpt-runtime \
-  --display-name="BotGPT Cloud Run runtime"
+  --display-name="BotBlend Cloud Run runtime"
 
 # Grant it Secret Manager access (so it can read DB_URL, OPENAI_API_KEY, etc.)
 gcloud projects add-iam-policy-binding $PROJECT_ID \
@@ -173,7 +173,7 @@ For a clean cut-over, run migrations **before** promoting the new prod revision.
 ```bash
 # Create a build trigger that runs on push to main
 gcloud builds triggers create github \
-  --repo-name=BotGPT \
+  --repo-name=BotBlend \
   --repo-owner=YOUR_GITHUB_ORG \
   --branch-pattern="^main$" \
   --build-config=cloudbuild.yaml \
@@ -201,7 +201,7 @@ gcloud iam workload-identity-pools providers create-oidc "github" \
 gcloud iam service-accounts add-iam-policy-binding \
   botgpt-runtime@$PROJECT_ID.iam.gserviceaccount.com \
   --role=roles/iam.workloadIdentityUser \
-  --member="principalSet://iam.googleapis.com/projects/$(gcloud projects describe $PROJECT_ID --format='value(projectNumber)')/locations/global/workloadIdentityPools/github-actions/attribute.repository/YOUR_ORG/BotGPT"
+  --member="principalSet://iam.googleapis.com/projects/$(gcloud projects describe $PROJECT_ID --format='value(projectNumber)')/locations/global/workloadIdentityPools/github-actions/attribute.repository/YOUR_ORG/BotBlend"
 ```
 
 Set repo secrets in GitHub:

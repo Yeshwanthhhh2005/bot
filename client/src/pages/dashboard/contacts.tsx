@@ -424,16 +424,17 @@ export default function Contacts() {
   return (
     <div className="flex h-full gap-0">
       <div className={`flex flex-col min-w-0 flex-1 space-y-6 ${selectedId ? "hidden lg:flex" : ""}`}>
-      {/* Header */}
-      <div className="flex items-start justify-between gap-4">
+      {/* Header — matches the dashboard standard (title text-2xl→3xl,
+          description text-sm→base mt-1.5, action as rounded-full pill). */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Contacts</h1>
-          <p className="text-sm text-muted-foreground mt-1">
+          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight">Contacts</h1>
+          <p className="text-sm sm:text-base text-muted-foreground mt-1.5">
             Unified contact profiles resolved across all channels.
           </p>
         </div>
-        <Button variant="outline" size="sm" onClick={handleExport} className="text-xs shrink-0">
-          <Download className="w-3.5 h-3.5 mr-1.5" />
+        <Button variant="outline" onClick={handleExport} className="rounded-full gap-2 px-5 shrink-0 w-full sm:w-auto">
+          <Download className="w-4 h-4" />
           Export CSV
         </Button>
       </div>

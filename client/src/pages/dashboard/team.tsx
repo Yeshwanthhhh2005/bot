@@ -340,15 +340,16 @@ export default function Team() {
   return (
     <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="max-w-4xl space-y-6">
 
-      {/* Header */}
-      <div className="flex items-center justify-between">
+      {/* Header — stacks on mobile so the Invite Member button doesn't
+          collide with the title block. */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-3xl font-semibold tracking-tight">Team</h1>
-          <p className="text-muted-foreground mt-1.5">
+          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight">Team</h1>
+          <p className="text-sm sm:text-base text-muted-foreground mt-1.5">
             Invite collaborators and manage their access to this project.
           </p>
         </div>
-        <Button onClick={() => setShowInvite(true)} className="rounded-full gap-2 px-5">
+        <Button onClick={() => setShowInvite(true)} className="rounded-full gap-2 px-5 w-full sm:w-auto">
           <UserPlus className="w-4 h-4" />
           Invite Member
         </Button>

@@ -135,18 +135,20 @@ export default function Overview() {
             <CardTitle>Plan distribution</CardTitle>
             <CardDescription>Users across all plan tiers</CardDescription>
           </CardHeader>
-          <CardContent className="flex items-center gap-4">
+          {/* Pie + legend stack vertically on mobile (cramped side-by-side
+              under 640 px), revert to row from sm+. */}
+          <CardContent className="flex flex-col sm:flex-row sm:items-center gap-4">
             <div className="flex-1 min-w-0">
               <PieDonut data={planDist} height={200} />
             </div>
-            <ul className="flex flex-col gap-1 text-xs">
+            <ul className="flex flex-row flex-wrap sm:flex-col gap-x-3 gap-y-1.5 text-xs sm:flex-nowrap">
               {planDist.map((p, i) => (
                 <li key={p.name} className="flex items-center gap-2 whitespace-nowrap">
                   <span
                     className="inline-block h-2.5 w-2.5 rounded-sm"
                     style={{ background: ["#0ea5e9", "#22c55e", "#f59e0b", "#a855f7", "#ef4444", "#06b6d4", "#84cc16", "#ec4899"][i % 8] }}
                   />
-                  <span className="text-muted-foreground w-20">{p.name}</span>
+                  <span className="text-muted-foreground sm:w-20">{p.name}</span>
                   <span className="font-medium tabular-nums">{p.value}</span>
                 </li>
               ))}
