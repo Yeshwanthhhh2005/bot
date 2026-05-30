@@ -542,19 +542,25 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
             csp_frame = "'none'"
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; "
-            "script-src 'self'; "
+            # Razorpay Standard Checkout loads checkout.js from checkout.razorpay.com.
+            "script-src 'self' https://checkout.razorpay.com; "
             # 'unsafe-inline' is still required for Tailwind-generated style
             # attributes. We compensate by sanitising any user-provided CSS in
             # css_sanitizer.py and by scoping it to #botgpt-root.
             "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
             "img-src 'self' data: https:; "
             "font-src 'self' https://fonts.gstatic.com data:; "
-            "connect-src 'self' https://api.openai.com https://*.supabase.co https://*.stripe.com; "
+            # Razorpay checkout posts to / pings api.razorpay.com + lumberjack (analytics).
+            "connect-src 'self' https://api.openai.com https://*.supabase.co https://*.stripe.com https://*.razorpay.com https://lumberjack.razorpay.com; "
             "object-src 'none'; "
-            "frame-src 'self' https://js.stripe.com https://hooks.stripe.com; "
+            # Razorpay renders its payment UI in an iframe from api/checkout.razorpay.com.
+            "frame-src 'self' https://js.stripe.com https://hooks.stripe.com https://api.razorpay.com https://checkout.razorpay.com; "
+            # child-src is the legacy fallback for frame-src on older browsers.
+            "child-src 'self' https://api.razorpay.com https://checkout.razorpay.com; "
             f"frame-ancestors {csp_frame}; "
             "base-uri 'self'; "
-            "form-action 'self'; "
+            # Razorpay completes some UPI/netbanking flows via a top-level form post.
+            "form-action 'self' https://api.razorpay.com https://*.razorpay.com; "
             "upgrade-insecure-requests;"
         )
         return response

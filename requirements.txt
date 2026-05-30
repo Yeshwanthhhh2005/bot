@@ -51,6 +51,9 @@ prometheus-client>=0.20.0
 python-jose[cryptography]>=3.4.0
 
 # Phase C: billing
+# Razorpay is the live gateway (INR subscriptions + top-ups). Stripe is
+# retained (dormant) for when global/USD support is re-added.
+razorpay>=1.4.2
 stripe>=7.0.0
 
 # Phase F: error tracking (optional)

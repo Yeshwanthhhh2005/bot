@@ -29,8 +29,12 @@ function PlanCard({
   const isBestValue = plan.id === BEST_VALUE;
 
   const features: string[] = [];
-  features.push(`${(plan.queries_included ?? plan.query_limit ?? 0).toLocaleString()} queries (one-time)`);
-  features.push("Lifetime balance — never expires");
+  features.push(
+    isFree
+      ? `${(plan.queries_included ?? plan.query_limit ?? 0).toLocaleString()} free queries to start`
+      : `${(plan.queries_included ?? plan.query_limit ?? 0).toLocaleString()} queries / month`,
+  );
+  if (!isFree) features.push("Resets every month");
   features.push(`${plan.document_limit.toLocaleString()} documents`);
   features.push(`${plan.project_limit.toLocaleString()} projects`);
   features.push(`${plan.max_file_size_mb} MB file uploads`);
@@ -70,7 +74,7 @@ function PlanCard({
           {isFree ? `${currencySymbol}0` : plan.price_display}
         </span>
         <span className="text-muted-foreground text-sm">
-          {isFree ? "/ forever" : "one-time"}
+          {isFree ? "/ forever" : "/ month"}
         </span>
       </div>
 
@@ -98,7 +102,7 @@ function PlanCard({
                 : "bg-muted border border-border hover:bg-muted/80 text-foreground"
             }`}
           >
-            Buy {(plan.queries_included ?? plan.query_limit ?? 0).toLocaleString()} queries
+            Subscribe to {plan.name}
           </Button>
         </Link>
       )}
@@ -159,11 +163,11 @@ export default function Pricing() {
             className="text-center mb-10"
           >
             <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight mb-3">
-              Pay only for what you use
+              Simple monthly pricing
             </h1>
             <p className="text-muted-foreground text-sm sm:text-base max-w-xl mx-auto mb-5">
-              One-time query packs. No subscriptions, no resets, no expiry —
-              your queries stay until you use them.
+              Start free with 25 queries. Upgrade to a monthly plan that refreshes
+              your quota every month — and top up anytime you need more.
             </p>
 
             <p className="text-xs text-muted-foreground mt-1">
@@ -191,8 +195,8 @@ export default function Pricing() {
               </div>
 
               <p className="text-center text-sm text-muted-foreground mt-8">
-                700 queries per $5 across every paid tier · No subscriptions ·
-                Queries never expire
+                Monthly plans · Quota resets every renewal · Cancel anytime ·
+                Pay by UPI, card, netbanking or wallet
               </p>
             </>
           )}

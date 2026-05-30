@@ -67,6 +67,12 @@ echo -n "$OPENAI_API_KEY" | gcloud secrets create OPENAI_API_KEY --data-file=-
 echo -n "$SUPABASE_JWT_SECRET" | gcloud secrets create SUPABASE_JWT_SECRET --data-file=-
 echo -n "$STRIPE_SECRET_KEY" | gcloud secrets create STRIPE_SECRET_KEY --data-file=-
 echo -n "$STRIPE_WEBHOOK_SECRET" | gcloud secrets create STRIPE_WEBHOOK_SECRET --data-file=-
+# Razorpay — live payment gateway (INR). KEY_ID is public (also sent to the
+# browser via /api/billing/plans) but kept here so all billing creds rotate in
+# one place. KEY_SECRET and WEBHOOK_SECRET must never reach the frontend.
+echo -n "$RAZORPAY_KEY_ID"        | gcloud secrets create RAZORPAY_KEY_ID --data-file=-
+echo -n "$RAZORPAY_KEY_SECRET"    | gcloud secrets create RAZORPAY_KEY_SECRET --data-file=-
+echo -n "$RAZORPAY_WEBHOOK_SECRET" | gcloud secrets create RAZORPAY_WEBHOOK_SECRET --data-file=-
 echo -n "$AWS_ACCESS_KEY_ID" | gcloud secrets create AWS_ACCESS_KEY_ID --data-file=-
 echo -n "$AWS_SECRET_ACCESS_KEY" | gcloud secrets create AWS_SECRET_ACCESS_KEY --data-file=-
 
@@ -145,7 +151,7 @@ gcloud run services update botgpt-prod \
   --service-account=botgpt-runtime@$PROJECT_ID.iam.gserviceaccount.com \
   --ingress=all \
   --set-env-vars="ENVIRONMENT=production,WEB_CONCURRENCY=2,STORAGE_BACKEND=s3,PUBLIC_BASE_URL=https://api.botgpt.ai,WIDGET_BASE_URL=https://widget.botgpt.ai,CORS_ORIGINS=https://app.botgpt.ai,S3_BUCKET=botgpt-prod-uploads,S3_REGION=us-east-1,REQUIRE_ASYMMETRIC_JWT=true" \
-  --set-secrets="DATABASE_URL=DATABASE_URL:latest,OPENAI_API_KEY=OPENAI_API_KEY:latest,SUPABASE_JWT_SECRET=SUPABASE_JWT_SECRET:latest,STRIPE_SECRET_KEY=STRIPE_SECRET_KEY:latest,STRIPE_WEBHOOK_SECRET=STRIPE_WEBHOOK_SECRET:latest,AWS_ACCESS_KEY_ID=AWS_ACCESS_KEY_ID:latest,AWS_SECRET_ACCESS_KEY=AWS_SECRET_ACCESS_KEY:latest"
+  --set-secrets="DATABASE_URL=DATABASE_URL:latest,OPENAI_API_KEY=OPENAI_API_KEY:latest,SUPABASE_JWT_SECRET=SUPABASE_JWT_SECRET:latest,STRIPE_SECRET_KEY=STRIPE_SECRET_KEY:latest,STRIPE_WEBHOOK_SECRET=STRIPE_WEBHOOK_SECRET:latest,RAZORPAY_KEY_ID=RAZORPAY_KEY_ID:latest,RAZORPAY_KEY_SECRET=RAZORPAY_KEY_SECRET:latest,RAZORPAY_WEBHOOK_SECRET=RAZORPAY_WEBHOOK_SECRET:latest,AWS_ACCESS_KEY_ID=AWS_ACCESS_KEY_ID:latest,AWS_SECRET_ACCESS_KEY=AWS_SECRET_ACCESS_KEY:latest"
 ```
 
 ---

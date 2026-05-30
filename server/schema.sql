@@ -236,12 +236,13 @@ CREATE TABLE IF NOT EXISTS subscriptions (
     id                       UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id                  UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     plan_id                  TEXT NOT NULL REFERENCES plans(id),
-    stripe_subscription_id   TEXT,  -- legacy / unused on query-pack model
+    stripe_subscription_id   TEXT,  -- dormant (Stripe re-enable later)
+    razorpay_subscription_id TEXT,  -- active gateway: monthly subscriptions
     stripe_customer_id       TEXT,
     status                   TEXT NOT NULL DEFAULT 'active',
     current_period_start     TIMESTAMPTZ,
     current_period_end       TIMESTAMPTZ,
-    remaining_queries        INT NOT NULL DEFAULT 15,
+    remaining_queries        INT NOT NULL DEFAULT 25,
     total_queries_purchased  INT NOT NULL DEFAULT 0,
     total_queries_used       INT NOT NULL DEFAULT 0,
     last_paid_plan_id        TEXT,
@@ -251,6 +252,7 @@ CREATE TABLE IF NOT EXISTS subscriptions (
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_subscriptions_user_id ON subscriptions(user_id);
 CREATE INDEX IF NOT EXISTS idx_subscriptions_stripe_subscription_id ON subscriptions(stripe_subscription_id);
+CREATE INDEX IF NOT EXISTS idx_subscriptions_razorpay_sub_id ON subscriptions(razorpay_subscription_id);
 
 -- Phase Query-Packs: every paid purchase writes one row.  payment_id is the
 -- gateway-side identifier (Stripe PI / PhonePe transactionId) and is what we
@@ -264,7 +266,7 @@ CREATE TABLE IF NOT EXISTS transactions (
     amount_paid      INTEGER NOT NULL,           -- minor units (cents/paise)
     currency         TEXT NOT NULL,
     queries_added    INTEGER NOT NULL,
-    payment_gateway  TEXT NOT NULL CHECK (payment_gateway IN ('stripe', 'phonepe', 'gpay')),
+    payment_gateway  TEXT NOT NULL CHECK (payment_gateway IN ('stripe', 'phonepe', 'gpay', 'razorpay')),
     payment_id       TEXT NOT NULL,
     status           TEXT NOT NULL DEFAULT 'pending'
                      CHECK (status IN ('pending', 'success', 'failed', 'refunded')),
@@ -481,11 +483,16 @@ CREATE TABLE plans (
     stripe_price_id_inr   TEXT,
     queries_included      INT NOT NULL DEFAULT 0,
     is_one_time           BOOLEAN NOT NULL DEFAULT TRUE,
+    is_addon              BOOLEAN NOT NULL DEFAULT FALSE,
+    razorpay_plan_id      TEXT,
     active                BOOLEAN NOT NULL DEFAULT TRUE,
     sort_order            INT NOT NULL DEFAULT 0
 );
 
--- 6-tier query-pack pricing (one-time purchases, not recurring).
+-- Pricing model (migration 023): Free is a one-time 25-query trial; paid tiers
+-- are MONTHLY subscriptions whose quota resets on renewal (use-it-or-lose-it).
+-- 'topup' is a paid-only $1/100-query add-on (is_addon = TRUE) that shares the
+-- balance and therefore expires at the next renewal.
 -- INR uses fixed conversion (₹83 / $1 — see config: usd_to_inr_rate).
 INSERT INTO plans (
     id, name, query_limit, document_limit, project_limit, max_file_size_mb,
@@ -493,14 +500,15 @@ INSERT INTO plans (
     allow_handoff, allow_export, allow_remove_branding, allow_custom_css,
     allow_url_scraping, analytics_level, themes_available, support_level,
     price_usd_cents, price_inr_paise, queries_included, is_one_time,
-    sort_order
+    is_addon, sort_order
 ) VALUES
-('free',     'Free',     15,   3,   1,  1,   0,  0,    5,   FALSE, FALSE, FALSE, FALSE, FALSE, FALSE, 'basic',       'limited', 'none',           0,    0,      15,   TRUE, 0),
-('starter',  'Starter',  700,  20,  3,  25,  1,  20,   20,  TRUE,  FALSE, FALSE, FALSE, FALSE, FALSE, 'basic',       'all',     'email',          500,  41500,  700,  TRUE, 1),
-('basic',    'Basic',    1400, 40,  5,  25,  2,  50,   30,  TRUE,  TRUE,  FALSE, FALSE, FALSE, TRUE,  'basic',       'all',     'email',          1000, 83000,  1400, TRUE, 2),
-('standard', 'Standard', 2100, 80,  10, 50,  4,  100,  40,  TRUE,  TRUE,  TRUE,  FALSE, FALSE, TRUE,  'full',        'all',     'email',          1500, 124500, 2100, TRUE, 3),
-('pro',      'Pro',      3500, 150, 20, 100, 10, 250,  60,  TRUE,  TRUE,  TRUE,  TRUE,  FALSE, TRUE,  'full_export', 'all',     'priority_email', 2500, 207500, 3500, TRUE, 4),
-('business', 'Business', 7000, 500, 50, 250, 50, 1000, 120, TRUE,  TRUE,  TRUE,  TRUE,  TRUE,  TRUE,  'full_export', 'all',     'slack',          5000, 415000, 7000, TRUE, 5)
+('free',     'Free',     25,    3,   1,  1,   0,  0,    5,   FALSE, FALSE, FALSE, FALSE, FALSE, FALSE, 'basic',       'limited', 'none',           0,    0,      25,    TRUE,  FALSE, 0),
+('starter',  'Starter',  1000,  20,  3,  25,  1,  20,   20,  TRUE,  FALSE, FALSE, FALSE, FALSE, FALSE, 'basic',       'all',     'email',          500,  41500,  1000,  FALSE, FALSE, 1),
+('basic',    'Basic',    2500,  40,  5,  25,  2,  50,   30,  TRUE,  TRUE,  FALSE, FALSE, FALSE, TRUE,  'basic',       'all',     'email',          1000, 83000,  2500,  FALSE, FALSE, 2),
+('standard', 'Standard', 6000,  80,  10, 50,  4,  100,  40,  TRUE,  TRUE,  TRUE,  FALSE, FALSE, TRUE,  'full',        'all',     'email',          2000, 166000, 6000,  FALSE, FALSE, 3),
+('pro',      'Pro',      15000, 150, 20, 100, 10, 250,  60,  TRUE,  TRUE,  TRUE,  TRUE,  FALSE, TRUE,  'full_export', 'all',     'priority_email', 4000, 332000, 15000, FALSE, FALSE, 4),
+('business', 'Business', 40000, 500, 50, 250, 50, 1000, 120, TRUE,  TRUE,  TRUE,  TRUE,  TRUE,  TRUE,  'full_export', 'all',     'slack',          8000, 664000, 40000, FALSE, FALSE, 5),
+('topup',    'Top-up (100 queries)', 100, 0, 0, 0, 0, 0,  0,   FALSE, FALSE, FALSE, FALSE, FALSE, FALSE, 'basic',       'limited', 'none',           100,  8300,   100,   TRUE,  TRUE,  99)
 ON CONFLICT (id) DO UPDATE SET
     name=EXCLUDED.name, query_limit=EXCLUDED.query_limit, document_limit=EXCLUDED.document_limit,
     project_limit=EXCLUDED.project_limit, max_file_size_mb=EXCLUDED.max_file_size_mb,
@@ -513,7 +521,7 @@ ON CONFLICT (id) DO UPDATE SET
     support_level=EXCLUDED.support_level, price_usd_cents=EXCLUDED.price_usd_cents,
     price_inr_paise=EXCLUDED.price_inr_paise, sort_order=EXCLUDED.sort_order,
     queries_included=EXCLUDED.queries_included, is_one_time=EXCLUDED.is_one_time,
-    active=TRUE;
+    is_addon=EXCLUDED.is_addon, active=TRUE;
 
 -- Recreate subscriptions FK to new plans table
 DO $$ BEGIN

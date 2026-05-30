@@ -1,37 +1,47 @@
 """
-Phase Query-Packs: query-pack billing endpoints.
+Billing endpoints — monthly subscriptions + paid-only top-ups (migration 023).
 
-Pricing model: one-time query-pack purchases (NOT subscriptions).
-Queries are a lifetime balance — they don't expire and don't reset monthly.
+Pricing model:
+    Free      $0      25 queries   one-time (no reset; subscribe when depleted)
+    Starter   $5/mo   1,000        monthly subscription
+    Basic     $10/mo  2,500        monthly subscription
+    Standard  $20/mo  6,000        monthly subscription
+    Pro       $40/mo  15,000       monthly subscription
+    Business  $80/mo  40,000       monthly subscription
+    Top-up    $1      100          add-on, paid subscribers only
 
-Six tiers seeded by migration 016 / schema.sql:
-    Free      $0    15 queries     (auto-granted on signup)
-    Starter   $5    700 queries
-    Basic     $10   1,400 queries
-    Standard  $15   2,100 queries
-    Pro       $25   3,500 queries
-    Business  $50   7,000 queries
+Quota RESETS to the plan amount on each renewal (use-it-or-lose-it). Top-up
+queries share the balance and so expire at the next renewal.
 
-Payment gateways:
-    Stripe  — cards worldwide (one-time PaymentIntent, mode='payment')
-    PhonePe — UPI (PhonePe + GPay) — INR only, India only
+Payment gateway — Razorpay (INR only, currently the sole live gateway):
+    * Monthly plans  → Razorpay Subscriptions (UPI Autopay / card e-mandate).
+      ``subscription.charged`` resets the quota on the first charge and every
+      renewal.
+    * Top-ups        → Razorpay Orders (one-time). ``payment.captured`` (or the
+      synchronous /verify call) credits the 100 queries.
+    Razorpay's checkout modal exposes UPI (PhonePe/GPay/etc.), cards,
+    netbanking and wallets, so there's no separate PhonePe path.
 
-Endpoints:
-    GET  /api/billing/plans            — public; list active plans + region pricing
-    GET  /api/billing/balance          — current user's remaining queries
-    GET  /api/billing/usage            — full plan + balance + feature flags
-    GET  /api/billing/subscription     — current plan / status
-    GET  /api/billing/transactions     — current user's purchase history
-    POST /api/billing/checkout/stripe  — Stripe one-time checkout (cards)
-    POST /api/billing/checkout/phonepe — PhonePe UPI initiate (INR only)
-    POST /api/webhooks/stripe          — Stripe webhook (signature verified)
-    POST /api/webhooks/phonepe         — PhonePe S2S callback (X-VERIFY checked)
+    Stripe + PhonePe code below is retained but DORMANT (guarded by their
+    config keys, which are unset) for when global/USD support is re-added.
+
+Endpoints (live):
+    GET  /api/billing/plans              — public; active plans + top-up + ₹ pricing + key_id
+    GET  /api/billing/balance            — current user's remaining queries
+    GET  /api/billing/usage              — full plan + balance + feature flags
+    GET  /api/billing/subscription       — current plan / status / period end / topup eligibility
+    GET  /api/billing/transactions       — current user's purchase history
+    POST /api/billing/checkout/razorpay  — start a monthly subscription (returns subscription_id)
+    POST /api/billing/topup              — buy a 100-query top-up (paid users only; returns order_id)
+    POST /api/billing/razorpay/verify    — verify checkout signature + credit (defence in depth)
+    POST /api/webhooks/razorpay          — Razorpay webhook (X-Razorpay-Signature verified)
 """
 from __future__ import annotations
 
 import json
 import logging
 import uuid
+from datetime import datetime, timezone
 from typing import Literal
 from uuid import UUID
 
@@ -57,11 +67,24 @@ from server.phonepe import (
     initiate_payment,
     verify_callback_signature,
 )
+from server import razorpay_client
+from server.razorpay_client import RazorpayError
 from server.usage import (
+    activate_subscription,
+    cancel_subscription,
     credit_queries,
+    credit_topup,
     get_plan_for_user,
     get_query_balance,
+    mark_subscription_past_due,
 )
+
+# Plan id of the top-up add-on SKU (seeded by migration 023).
+TOPUP_PLAN_ID = "topup"
+# How close to renewal we still allow a top-up. Top-ups expire at the reset,
+# so buying one in the last few days is poor value — the UI hides the button
+# and the API rejects it. Kept in one place so FE/BE stay in sync.
+TOPUP_MIN_DAYS_BEFORE_RENEWAL = 5
 
 logger = logging.getLogger(__name__)
 
@@ -100,7 +123,7 @@ async def _get_or_create_subscription(pool, user_id: UUID):
         if not row:
             await conn.execute(
                 """INSERT INTO subscriptions (user_id, plan_id, status, remaining_queries)
-                   VALUES ($1, 'free', 'active', 15)
+                   VALUES ($1, 'free', 'active', 25)
                    ON CONFLICT (user_id) DO NOTHING""",
                 user_id,
             )
@@ -117,7 +140,8 @@ async def _fetch_plan(pool, plan_id: str) -> dict | None:
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
             """SELECT id, name, queries_included, price_usd_cents, price_inr_paise,
-                      stripe_price_id_usd, stripe_price_id_inr, is_one_time
+                      stripe_price_id_usd, stripe_price_id_inr, is_one_time, is_addon,
+                      razorpay_plan_id
                FROM plans WHERE id = $1 AND active = TRUE""",
             plan_id,
         )
@@ -228,20 +252,14 @@ async def detect_region(request: Request) -> dict:
     in sessionStorage without re-shaping.
     """
     country = await resolve_country(request)
-    currency = currency_for_country(country)
-    settings = get_settings()
-    # PhonePe is enabled only when the merchant credentials are configured.
-    # When India is detected but PhonePe is not provisioned, callers fall
-    # back to Stripe-INR (which is what `currency.gateway` reports next).
-    gateway = currency.gateway
-    if gateway == "phonepe" and not settings.phonepe_merchant_id:
-        gateway = "stripe"
+    # Razorpay is INR-only and the sole live gateway, so we always quote ₹.
+    currency = currency_info("inr")
     return {
         "country": country,            # may be None when geo couldn't resolve
         "currency": currency.code,
         "currency_symbol": currency.symbol,
-        "gateway": gateway,            # "stripe" | "phonepe"
-        "supports_upi": gateway == "phonepe",
+        "gateway": "razorpay",
+        "supports_upi": True,
         "detected_from": (
             "header" if (request.headers.get("cf-ipcountry")
                          or request.headers.get("x-vercel-ip-country")) else "ip"
@@ -262,13 +280,11 @@ async def list_plans(
         description="DEPRECATED — use ``country`` instead. 'in' → IN, anything else → US.",
     ),
 ) -> dict:
-    """Return all active query packs priced in the caller's local currency.
+    """Return the active subscription tiers + top-up, priced in INR.
 
-    Currency resolution order:
-      1. ``country`` query param (explicit override)
-      2. Legacy ``region`` query param (back-compat for old widget bundles)
-      3. IP-based geolocation
-      4. USD fallback
+    Razorpay is the only live gateway and is INR-only, so every caller is
+    quoted in ₹ regardless of detected country. (USD/multi-currency returns
+    with Stripe.) ``country`` is still resolved for display/analytics.
     """
     try:
         pool = await get_pool()
@@ -277,11 +293,9 @@ async def list_plans(
 
     explicit_country = (country or country_from_legacy_region(region) or "").strip().upper() or None
     detected_country = explicit_country or await resolve_country(request)
-    currency = currency_for_country(detected_country)
-    settings = get_settings()
-    gateway = currency.gateway
-    if gateway == "phonepe" and not settings.phonepe_merchant_id:
-        gateway = "stripe"
+    # INR-only while Razorpay is the sole gateway.
+    currency = currency_info("inr")
+    gateway = "razorpay"
 
     async with pool.acquire() as conn:
         rows = await conn.fetch(
@@ -290,12 +304,26 @@ async def list_plans(
                       rate_limit_per_min, allow_streaming, allow_handoff, allow_export,
                       allow_remove_branding, allow_custom_css, allow_url_scraping,
                       allow_agentic, analytics_level, themes_available, support_level,
-                      price_usd_cents, price_inr_paise, is_one_time, sort_order
+                      price_usd_cents, price_inr_paise, is_one_time, is_addon, sort_order
                FROM plans WHERE active = TRUE ORDER BY sort_order"""
         )
 
+    # Split the subscription tiers from the top-up add-on. The add-on is
+    # surfaced as a separate `topup` object so the frontend can render its
+    # "buy more queries" button without it appearing as a pricing column.
+    topup_out = None
     plans_out = []
     for r in rows:
+        if r["is_addon"]:
+            _minor, t_display, t_val = _plan_pricing(dict(r), currency)
+            topup_out = {
+                "id": r["id"],
+                "name": r["name"],
+                "price": t_val,
+                "price_display": t_display,
+                "queries": int(r["queries_included"]),
+            }
+            continue
         _amount_minor, price_display, price_val = _plan_pricing(dict(r), currency)
         plans_out.append({
             "id": r["id"],
@@ -331,8 +359,11 @@ async def list_plans(
         "currency": currency.code,
         "currency_symbol": currency.symbol,
         "gateway": gateway,
+        "razorpay_key_id": razorpay_client.public_key_id(),
         "plans": plans_out,
-        "supports_upi": gateway == "phonepe",
+        "topup": topup_out,
+        # Razorpay checkout exposes UPI (PhonePe/GPay), cards, netbanking, wallets.
+        "supports_upi": True,
     }
 
 
@@ -364,7 +395,11 @@ async def get_usage(current_user: TokenData = Depends(get_current_user)) -> dict
     remaining = balance["remaining"]
     purchased = balance["purchased"]
     used = balance["used"]
-    bundle_total = int(plan.get("queries_included") or 15)
+    # Per-cycle quota: the plan's monthly allowance (or the free 25-query grant).
+    bundle_total = int(plan.get("queries_included") or 25)
+    # How much of the current cycle's quota is consumed (clamped; top-ups can
+    # push remaining above the base quota, which reads as 0% used).
+    used_this_cycle = max(0, bundle_total - remaining)
 
     return {
         "plan": plan.get("id", "free"),
@@ -379,11 +414,11 @@ async def get_usage(current_user: TokenData = Depends(get_current_user)) -> dict
         # Kept for backwards compatibility with the existing /usage consumers.
         "usage": {
             "queries": {
-                "used": used,
-                "limit": purchased + 15 if purchased else 15,
+                "used": used_this_cycle,
+                "limit": bundle_total,
                 "remaining": remaining,
-                "percent": 0.0 if (purchased + 15) == 0 else round(
-                    used / max(purchased + 15, 1) * 100, 1
+                "percent": 0.0 if bundle_total == 0 else round(
+                    used_this_cycle / bundle_total * 100, 1
                 ),
             },
         },
@@ -413,14 +448,42 @@ async def get_subscription(current_user: TokenData = Depends(get_current_user)) 
         raise HTTPException(503, detail="Database not available")
     sub_row = await _get_or_create_subscription(pool, current_user.user_id)
     if not sub_row:
-        return {"plan": "Free", "plan_id": "free", "status": "active"}
+        return {
+            "plan": "Free", "plan_id": "free", "status": "active",
+            "is_subscription": False, "current_period_end": None,
+            "days_until_renewal": None, "topup_eligible": False,
+        }
+
+    plan_id = sub_row["plan_id"]
+    status = sub_row["status"]
+    period_end = sub_row["current_period_end"]
+    # An active paid subscription is anything that isn't the free trial.
+    is_subscription = plan_id != "free" and plan_id != TOPUP_PLAN_ID and status == "active"
+
+    days_until_renewal: int | None = None
+    if period_end is not None:
+        delta = period_end - datetime.now(timezone.utc)
+        days_until_renewal = max(0, delta.days)
+
+    # Top-ups are paid-only and pointless right before a reset (they'd expire),
+    # so we gate them on an active subscription with ≥N days left in the cycle.
+    topup_eligible = bool(
+        is_subscription
+        and (days_until_renewal is None or days_until_renewal >= TOPUP_MIN_DAYS_BEFORE_RENEWAL)
+    )
+
     return {
         "plan": sub_row["plan_name"],
-        "plan_id": sub_row["plan_id"],
-        "status": sub_row["status"],
+        "plan_id": plan_id,
+        "status": status,
+        "is_subscription": is_subscription,
         "stripe_customer_id": sub_row["stripe_customer_id"],
         "remaining_queries": int(sub_row["remaining_queries"]),
         "total_queries_purchased": int(sub_row["total_queries_purchased"]),
+        "current_period_end": period_end.isoformat() if period_end else None,
+        "days_until_renewal": days_until_renewal,
+        "topup_eligible": topup_eligible,
+        "topup_min_days": TOPUP_MIN_DAYS_BEFORE_RENEWAL,
     }
 
 
@@ -673,7 +736,389 @@ async def checkout_phonepe(
     return {"url": url, "merchant_transaction_id": txn_id}
 
 
-# ── Stripe webhook ────────────────────────────────────────────────────────────
+# ── /topup (paid subscribers only) ─────────────────────────────────────────────
+
+async def _assert_topup_eligible(pool, user_id: UUID) -> dict:
+    """Raise 403 unless the user is on an active paid subscription with enough
+    days left in the cycle. Returns the subscription row on success."""
+    sub_row = await _get_or_create_subscription(pool, user_id)
+    plan_id = sub_row["plan_id"] if sub_row else "free"
+    status = sub_row["status"] if sub_row else "active"
+    if plan_id in ("free", TOPUP_PLAN_ID) or status != "active":
+        raise HTTPException(
+            403,
+            detail={
+                "detail": "Top-ups are available on an active paid subscription only.",
+                "upgrade_url": "/app/pricing",
+            },
+        )
+    period_end = sub_row["current_period_end"] if sub_row else None
+    if period_end is not None:
+        days_left = (period_end - datetime.now(timezone.utc)).days
+        if days_left < TOPUP_MIN_DAYS_BEFORE_RENEWAL:
+            raise HTTPException(
+                409,
+                detail={
+                    "detail": (
+                        f"Your plan renews in {max(0, days_left)} day(s). Top-up queries "
+                        "would expire at renewal, so they're disabled this close to your "
+                        "reset — your quota refreshes automatically."
+                    ),
+                    "days_until_renewal": max(0, days_left),
+                },
+            )
+    return sub_row
+
+
+# ── Razorpay: subscription checkout + top-up order + verify ────────────────────
+
+async def _ensure_razorpay_plan(pool, plan: dict) -> str:
+    """Return the Razorpay Plan id for a tier, creating + caching it on first use."""
+    existing = plan.get("razorpay_plan_id")
+    if existing:
+        return existing
+    amount_paise = int(plan["price_inr_paise"] or 0)
+    if amount_paise <= 0:
+        raise HTTPException(400, detail="Plan has no INR price configured")
+    rzp_plan_id = await razorpay_client.create_plan(
+        name=f"{plan['name']} (monthly)",
+        amount_paise=amount_paise,
+        notes={"plan_id": plan["id"], "queries_included": str(plan["queries_included"])},
+    )
+    async with pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE plans SET razorpay_plan_id = $1 WHERE id = $2", rzp_plan_id, plan["id"]
+        )
+    return rzp_plan_id
+
+
+class RazorpaySubscribeIn(BaseModel):
+    plan_id: str = Field(..., description="Subscription tier to start", example="starter")
+
+
+@router.post("/checkout/razorpay")
+async def checkout_razorpay(
+    body: RazorpaySubscribeIn,
+    current_user: TokenData = Depends(get_current_user),
+) -> dict:
+    """Start a monthly Razorpay subscription for a paid tier.
+
+    Creates a Razorpay Subscription and returns its id + the public key id.
+    The frontend opens Razorpay checkout with that subscription_id; the user
+    authorises the UPI Autopay / card mandate. Quota is granted by the
+    ``subscription.charged`` webhook (and the /verify call) — never here.
+    """
+    if not razorpay_client.is_configured():
+        raise HTTPException(503, detail="Razorpay not configured")
+    if body.plan_id in ("free", TOPUP_PLAN_ID):
+        raise HTTPException(400, detail="Not a subscription plan")
+    try:
+        pool = await get_pool()
+    except RuntimeError:
+        raise HTTPException(503, detail="Database not available")
+
+    plan = await _fetch_plan(pool, body.plan_id)
+    if not plan:
+        raise HTTPException(400, detail="Unknown plan")
+    if plan["is_one_time"] or plan["is_addon"]:
+        raise HTTPException(400, detail="Not a subscription plan")
+
+    rzp_plan_id = await _ensure_razorpay_plan(pool, plan)
+    try:
+        sub = await razorpay_client.create_subscription(
+            rzp_plan_id,
+            notes={
+                "user_id": str(current_user.user_id),
+                "plan_id": plan["id"],
+                "queries_included": str(plan["queries_included"]),
+                "purchase_type": "subscription",
+            },
+        )
+    except RazorpayError as e:
+        raise HTTPException(502, detail=f"Razorpay rejected the subscription: {e}")
+
+    return {
+        "subscription_id": sub["id"],
+        "key_id": razorpay_client.public_key_id(),
+        "plan_id": plan["id"],
+        "plan_name": plan["name"],
+        "amount": int(plan["price_inr_paise"] or 0),
+        "currency": "INR",
+        "queries_included": int(plan["queries_included"]),
+        "prefill": {"email": current_user.email},
+        "short_url": sub.get("short_url"),
+    }
+
+
+class TopupIn(BaseModel):
+    # Reserved for future per-quantity top-ups; fixed at the single 100-query
+    # SKU for now.
+    pass
+
+
+@router.post("/topup")
+async def checkout_topup(current_user: TokenData = Depends(get_current_user)) -> dict:
+    """Buy a one-time 100-query top-up (paid subscribers only) via Razorpay.
+
+    Creates a Razorpay Order and returns its id + public key. Top-up queries
+    are added to the balance after the monthly quota and expire at the next
+    renewal (the reset SETs the balance). The ``payment.captured`` webhook
+    (and /verify) credit the queries.
+    """
+    if not razorpay_client.is_configured():
+        raise HTTPException(503, detail="Razorpay not configured")
+    try:
+        pool = await get_pool()
+    except RuntimeError:
+        raise HTTPException(503, detail="Database not available")
+
+    await _assert_topup_eligible(pool, current_user.user_id)
+
+    plan = await _fetch_plan(pool, TOPUP_PLAN_ID)
+    if not plan:
+        raise HTTPException(503, detail="Top-up product not configured")
+    amount_paise = int(plan["price_inr_paise"] or 0)
+    if amount_paise <= 0:
+        raise HTTPException(400, detail="Top-up has no INR price configured")
+
+    try:
+        order = await razorpay_client.create_order(
+            amount_paise=amount_paise,
+            receipt=f"topup_{uuid.uuid4().hex[:24]}",
+            notes={
+                "user_id": str(current_user.user_id),
+                "plan_id": TOPUP_PLAN_ID,
+                "queries_included": str(plan["queries_included"]),
+                "purchase_type": "topup",
+            },
+        )
+    except RazorpayError as e:
+        raise HTTPException(502, detail=f"Razorpay rejected the order: {e}")
+
+    # Pending row keyed on the order id — both /verify and the webhook settle
+    # it idempotently and read back user_id / queries_added.
+    await _record_transaction(
+        pool, user_id=current_user.user_id, plan=plan, amount=amount_paise,
+        currency="inr", gateway="razorpay", payment_id=order["id"], status="pending",
+    )
+
+    return {
+        "order_id": order["id"],
+        "key_id": razorpay_client.public_key_id(),
+        "amount": amount_paise,
+        "currency": "INR",
+        "queries_included": int(plan["queries_included"]),
+        "prefill": {"email": current_user.email},
+    }
+
+
+class RazorpayVerifyIn(BaseModel):
+    kind: Literal["order", "subscription"] = Field(..., description="What was paid")
+    razorpay_payment_id: str
+    razorpay_signature: str
+    razorpay_order_id: str | None = Field(default=None, description="Required when kind='order'")
+    razorpay_subscription_id: str | None = Field(
+        default=None, description="Required when kind='subscription'"
+    )
+
+
+@router.post("/razorpay/verify")
+async def razorpay_verify(
+    body: RazorpayVerifyIn,
+    current_user: TokenData = Depends(get_current_user),
+) -> dict:
+    """Verify a Razorpay checkout callback signature and credit immediately.
+
+    This is the synchronous, in-session credit path so the user sees their
+    queries the moment checkout closes. The webhook is the authoritative
+    backstop; both dedupe on the same payment/order id, so whichever lands
+    first wins and the second is a no-op.
+    """
+    try:
+        pool = await get_pool()
+    except RuntimeError:
+        raise HTTPException(503, detail="Database not available")
+
+    if body.kind == "order":
+        if not razorpay_client.verify_order_signature(
+            body.razorpay_order_id or "", body.razorpay_payment_id, body.razorpay_signature
+        ):
+            raise HTTPException(400, detail="Invalid payment signature")
+        credited = await _credit_topup_order(pool, body.razorpay_order_id or "", body.razorpay_payment_id)
+        return {"ok": True, "credited": credited}
+
+    # Subscription authorization payment.
+    if not razorpay_client.verify_subscription_signature(
+        body.razorpay_payment_id, body.razorpay_subscription_id or "", body.razorpay_signature
+    ):
+        raise HTTPException(400, detail="Invalid payment signature")
+    try:
+        sub = await razorpay_client.fetch_subscription(body.razorpay_subscription_id or "")
+    except RazorpayError as e:
+        raise HTTPException(502, detail=f"Could not load subscription: {e}")
+    credited = await _grant_subscription_cycle(
+        pool, sub, payment_id=body.razorpay_payment_id, amount=int(sub.get("plan_amount") or 0),
+    )
+    return {"ok": True, "credited": credited}
+
+
+# ── Razorpay crediting helpers (shared by /verify and the webhook) ─────────────
+
+async def _credit_topup_order(pool, order_id: str, payment_id: str) -> bool:
+    """Settle a pending top-up order and credit its queries. Idempotent."""
+    if not order_id:
+        return False
+    settled = await _settle_transaction(
+        pool, gateway="razorpay", payment_id=order_id, status="success",
+    )
+    if settled is None:
+        return False  # already processed, or no pending row
+    await credit_topup(pool, UUID(str(settled["user_id"])), int(settled["queries_added"]))
+    logger.info("Razorpay top-up: +%d queries to %s (order %s)",
+                settled["queries_added"], settled["user_id"], order_id)
+    return True
+
+
+async def _grant_subscription_cycle(pool, sub: dict, *, payment_id: str, amount: int = 0) -> bool:
+    """Grant / reset the monthly quota for one subscription charge. Idempotent.
+
+    ``sub`` is a Razorpay subscription entity (from fetch or webhook payload).
+    Keyed on the charge's ``payment_id`` so the first charge and every renewal
+    each credit exactly once, regardless of whether /verify or the webhook
+    arrives first.
+    """
+    notes = sub.get("notes") or {}
+    user_id_str = notes.get("user_id")
+    plan_id = notes.get("plan_id")
+    if not user_id_str or not plan_id:
+        logger.warning("razorpay subscription %s missing notes (user_id/plan_id)", sub.get("id"))
+        return False
+    try:
+        user_id = UUID(user_id_str)
+    except ValueError:
+        logger.warning("razorpay subscription %s has invalid user_id %r", sub.get("id"), user_id_str)
+        return False
+
+    plan = await _fetch_plan(pool, plan_id)
+    if not plan:
+        logger.warning("razorpay subscription references unknown plan_id=%s", plan_id)
+        return False
+    queries = int(plan["queries_included"])
+
+    # Idempotency anchor: one transactions row per charge (payment_id).
+    await _record_transaction(
+        pool, user_id=user_id, plan=plan,
+        amount=int(amount or plan["price_inr_paise"] or 0),
+        currency="inr", gateway="razorpay", payment_id=payment_id, status="pending",
+    )
+    settled = await _settle_transaction(
+        pool, gateway="razorpay", payment_id=payment_id, status="success",
+    )
+    if settled is None:
+        logger.info("razorpay charge %s already processed — skipping reset (idempotent)", payment_id)
+        return False
+
+    await activate_subscription(
+        pool, user_id, plan_id, queries,
+        period_start=_ts_to_dt(sub.get("current_start")),
+        period_end=_ts_to_dt(sub.get("current_end")),
+        stripe_subscription_id=None,
+    )
+    # Persist the Razorpay subscription id so cancel/past-due lookups resolve.
+    try:
+        async with pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE subscriptions SET razorpay_subscription_id = $1 WHERE user_id = $2",
+                sub.get("id"), user_id,
+            )
+    except Exception as e:  # noqa: BLE001
+        logger.debug("could not store razorpay_subscription_id for %s: %s", user_id, e)
+    logger.info("Razorpay subscription: reset %s to %d queries (plan=%s)", user_id, queries, plan_id)
+    return True
+
+
+# ── Razorpay webhook ───────────────────────────────────────────────────────────
+
+@webhook_router.post("/razorpay")
+async def razorpay_webhook(request: Request) -> dict:
+    """Razorpay webhook — the authoritative credit path.
+
+    Verifies ``X-Razorpay-Signature`` (HMAC of the raw body) then dispatches:
+      * subscription.charged   → grant / reset the monthly quota
+      * subscription.cancelled → revert the user to free
+      * subscription.halted    → flag past_due (dunning)
+      * payment.captured       → credit a top-up order
+    """
+    raw = await request.body()
+    sig = request.headers.get("X-Razorpay-Signature", "")
+    if not razorpay_client.verify_webhook_signature(raw, sig):
+        logger.warning("Razorpay webhook signature check failed")
+        raise HTTPException(400, detail="Invalid signature")
+
+    try:
+        event = json.loads(raw.decode("utf-8"))
+    except Exception:
+        raise HTTPException(400, detail="Invalid JSON")
+
+    try:
+        pool = await get_pool()
+    except RuntimeError:
+        raise HTTPException(503, detail="Database not available")
+
+    etype = event.get("event", "")
+    payload = event.get("payload") or {}
+    sub_entity = (payload.get("subscription") or {}).get("entity") or {}
+    pay_entity = (payload.get("payment") or {}).get("entity") or {}
+
+    if etype == "subscription.charged":
+        payment_id = pay_entity.get("id") or f"{sub_entity.get('id')}:{sub_entity.get('current_start')}"
+        await _grant_subscription_cycle(
+            pool, sub_entity, payment_id=payment_id, amount=int(pay_entity.get("amount") or 0),
+        )
+    elif etype == "subscription.cancelled":
+        user_id = await _user_from_razorpay_subscription(pool, sub_entity)
+        if user_id:
+            await cancel_subscription(pool, user_id)
+            logger.info("razorpay subscription.cancelled: reverted %s to free", user_id)
+    elif etype == "subscription.halted":
+        user_id = await _user_from_razorpay_subscription(pool, sub_entity)
+        if user_id:
+            await mark_subscription_past_due(pool, user_id)
+            logger.info("razorpay subscription.halted: marked %s past_due", user_id)
+    elif etype == "payment.captured":
+        # Top-up orders only (subscription charges come via subscription.charged).
+        order_id = pay_entity.get("order_id")
+        notes = pay_entity.get("notes") or {}
+        if order_id and notes.get("purchase_type") == "topup":
+            await _credit_topup_order(pool, order_id, pay_entity.get("id", ""))
+
+    return {"ok": True}
+
+
+async def _user_from_razorpay_subscription(pool, sub_entity: dict) -> UUID | None:
+    """Resolve our user_id from a Razorpay subscription entity (notes → DB)."""
+    notes = sub_entity.get("notes") or {}
+    uid = notes.get("user_id")
+    if uid:
+        try:
+            return UUID(uid)
+        except ValueError:
+            pass
+    sub_id = sub_entity.get("id")
+    if sub_id:
+        try:
+            async with pool.acquire() as conn:
+                row = await conn.fetchrow(
+                    "SELECT user_id FROM subscriptions WHERE razorpay_subscription_id = $1", sub_id
+                )
+            if row and row["user_id"]:
+                return row["user_id"]
+        except Exception as e:  # noqa: BLE001
+            logger.warning("_user_from_razorpay_subscription DB lookup failed: %s", e)
+    return None
+
+
+# ── Stripe webhook (DORMANT) ───────────────────────────────────────────────────
 
 @webhook_router.post("/stripe")
 async def stripe_webhook(request: Request) -> dict:
@@ -699,12 +1144,24 @@ async def stripe_webhook(request: Request) -> dict:
     obj = event["data"]["object"]
 
     if etype == "payment_intent.succeeded":
+        # One-time payments only (top-ups, and legacy packs). Subscription
+        # quota is handled by invoice.paid, not here.
         await _handle_stripe_success(pool, obj)
+    elif etype == "invoice.paid":
+        # Fires on the first subscription invoice AND every renewal — the
+        # single source of truth for granting/resetting the monthly quota.
+        await _handle_invoice_paid(pool, obj)
+    elif etype == "invoice.payment_failed":
+        await _handle_invoice_failed(pool, obj)
+    elif etype == "customer.subscription.deleted":
+        await _handle_subscription_deleted(pool, obj)
     elif etype == "checkout.session.completed":
-        # mode='payment' sessions fire this AND payment_intent.succeeded — we
-        # use this one to patch our placeholder row's payment_id to the real
-        # PI id so future status calls work.
-        await _link_session_to_payment_intent(pool, obj)
+        # One-time ('payment' mode) sessions fire this AND
+        # payment_intent.succeeded — we use this to patch our placeholder
+        # row's payment_id to the real PI id. Subscription sessions have no
+        # payment_intent and are handled via invoice.paid, so skip those.
+        if obj.get("mode") == "payment":
+            await _link_session_to_payment_intent(pool, obj)
     elif etype == "payment_intent.payment_failed":
         payment_id = obj.get("id")
         if payment_id:
@@ -722,6 +1179,132 @@ async def stripe_webhook(request: Request) -> dict:
             )
 
     return {"ok": True}
+
+
+def _ts_to_dt(ts) -> datetime | None:
+    """Convert a Stripe unix timestamp to an aware datetime (None-safe)."""
+    if not ts:
+        return None
+    try:
+        return datetime.fromtimestamp(int(ts), tz=timezone.utc)
+    except (TypeError, ValueError, OSError):
+        return None
+
+
+async def _handle_invoice_paid(pool, invoice: dict) -> None:
+    """Grant / reset the monthly quota when a subscription invoice is paid.
+
+    Idempotent: a transactions row keyed on the Stripe invoice id guards
+    against duplicate webhook deliveries. The quota itself is a SET (reset),
+    so even a rare double-fire would be harmless, but recording the invoice
+    keeps the purchase history clean and one-row-per-cycle.
+    """
+    sub_id = invoice.get("subscription")
+    invoice_id = invoice.get("id")
+    if not sub_id or not invoice_id:
+        return  # not a subscription invoice (e.g. a one-off) — ignore
+
+    stripe = _get_stripe()
+    try:
+        sub = stripe.Subscription.retrieve(sub_id)
+    except Exception as e:
+        logger.exception("invoice.paid: failed to retrieve subscription %s: %s", sub_id, e)
+        return
+
+    metadata = (sub.get("metadata") or {})
+    user_id_str = metadata.get("user_id")
+    plan_id = metadata.get("plan_id")
+    if not user_id_str or not plan_id:
+        logger.warning("invoice.paid: subscription %s missing user_id/plan_id metadata", sub_id)
+        return
+    try:
+        user_id = UUID(user_id_str)
+    except ValueError:
+        logger.warning("invoice.paid: subscription %s has invalid user_id %r", sub_id, user_id_str)
+        return
+
+    plan = await _fetch_plan(pool, plan_id)
+    if not plan:
+        logger.warning("invoice.paid: unknown plan_id=%s on subscription %s", plan_id, sub_id)
+        return
+    queries = int(plan["queries_included"])
+
+    # Idempotency anchor: one transactions row per invoice.
+    await _record_transaction(
+        pool, user_id=user_id, plan=plan,
+        amount=int(invoice.get("amount_paid", 0)),
+        currency=(invoice.get("currency") or "usd").lower(),
+        gateway="stripe", payment_id=invoice_id, status="pending",
+    )
+    settled = await _settle_transaction(
+        pool, gateway="stripe", payment_id=invoice_id, status="success",
+    )
+    if settled is None:
+        logger.info("invoice.paid: %s already processed — skipping reset (idempotent)", invoice_id)
+        return
+
+    await activate_subscription(
+        pool, user_id, plan_id, queries,
+        period_start=_ts_to_dt(sub.get("current_period_start")),
+        period_end=_ts_to_dt(sub.get("current_period_end")),
+        stripe_subscription_id=sub_id,
+    )
+    logger.info(
+        "invoice.paid: reset %s to %d queries (plan=%s, reason=%s)",
+        user_id, queries, plan_id, invoice.get("billing_reason"),
+    )
+
+
+async def _user_from_stripe_subscription(pool, sub_id: str) -> UUID | None:
+    """Resolve our user_id from a Stripe subscription id.
+
+    Prefers the local subscriptions row (no API call); falls back to reading
+    the subscription's metadata from Stripe when we haven't stored the id yet.
+    """
+    if not sub_id:
+        return None
+    try:
+        async with pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT user_id FROM subscriptions WHERE stripe_subscription_id = $1", sub_id
+            )
+        if row and row["user_id"]:
+            return row["user_id"]
+    except Exception as e:
+        logger.warning("_user_from_stripe_subscription: DB lookup failed for %s: %s", sub_id, e)
+    # Fallback: ask Stripe for the metadata we stamped at creation.
+    try:
+        sub = _get_stripe().Subscription.retrieve(sub_id)
+        uid = (sub.get("metadata") or {}).get("user_id")
+        return UUID(uid) if uid else None
+    except Exception:
+        return None
+
+
+async def _handle_invoice_failed(pool, invoice: dict) -> None:
+    """Flag the subscription past_due after a failed renewal charge."""
+    sub_id = invoice.get("subscription")
+    if not sub_id:
+        return
+    user_id = await _user_from_stripe_subscription(pool, sub_id)
+    if user_id:
+        await mark_subscription_past_due(pool, user_id)
+        logger.info("invoice.payment_failed: marked %s past_due (sub=%s)", user_id, sub_id)
+
+
+async def _handle_subscription_deleted(pool, sub: dict) -> None:
+    """Revert the user to free when Stripe deletes the subscription."""
+    sub_id = sub.get("id")
+    user_id = await _user_from_stripe_subscription(pool, sub_id)
+    if not user_id:
+        uid = (sub.get("metadata") or {}).get("user_id")
+        try:
+            user_id = UUID(uid) if uid else None
+        except ValueError:
+            user_id = None
+    if user_id:
+        await cancel_subscription(pool, user_id)
+        logger.info("customer.subscription.deleted: reverted %s to free (sub=%s)", user_id, sub_id)
 
 
 async def _link_session_to_payment_intent(pool, session: dict) -> None:
@@ -789,8 +1372,14 @@ async def _handle_stripe_success(pool, payment_intent: dict) -> None:
         logger.info("Stripe PI %s already settled — skipping credit (idempotent)", pi_id)
         return
 
-    await credit_queries(pool, user_id, queries or int(plan["queries_included"]), plan_id)
-    logger.info("Credited %d queries to %s via Stripe PI %s", queries, user_id, pi_id)
+    granted = queries or int(plan["queries_included"])
+    if metadata.get("purchase_type") == "topup" or plan_id == TOPUP_PLAN_ID:
+        # Top-up: add to balance without changing the user's subscription tier.
+        await credit_topup(pool, user_id, granted)
+        logger.info("Top-up: added %d queries to %s via Stripe PI %s", granted, user_id, pi_id)
+    else:
+        await credit_queries(pool, user_id, granted, plan_id)
+        logger.info("Credited %d queries to %s via Stripe PI %s", granted, user_id, pi_id)
 
 
 # ── PhonePe webhook ──────────────────────────────────────────────────────────
@@ -855,15 +1444,16 @@ async def phonepe_webhook(request: Request) -> dict:
             pool, gateway="phonepe", payment_id=txn_id, status="success",
         )
         if settled:
-            await credit_queries(
-                pool,
-                UUID(str(settled["user_id"])),
-                int(settled["queries_added"]),
-                settled["plan_id"],
-            )
+            settled_user = UUID(str(settled["user_id"]))
+            added = int(settled["queries_added"])
+            if settled["plan_id"] == TOPUP_PLAN_ID:
+                # Top-up: add to balance without touching the subscription tier.
+                await credit_topup(pool, settled_user, added)
+            else:
+                await credit_queries(pool, settled_user, added, settled["plan_id"])
             logger.info(
                 "Credited %d queries to %s via PhonePe %s",
-                settled["queries_added"], settled["user_id"], txn_id,
+                added, settled["user_id"], txn_id,
             )
     else:
         await _settle_transaction(

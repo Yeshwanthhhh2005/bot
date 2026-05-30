@@ -11,29 +11,31 @@ import { useEffect, useState } from "react";
 
 export interface DetectedRegion {
   country: string | null;       // ISO 3166-1 alpha-2, or null when unresolved
-  currency: string;             // lowercase ISO 4217 — matches Stripe + transactions.currency
+  currency: string;             // lowercase ISO 4217 — matches transactions.currency
   currency_symbol: string;
-  gateway: "stripe" | "phonepe";
+  gateway: "razorpay" | "stripe" | "phonepe";
   supports_upi: boolean;
   detected_from: "header" | "ip";
 }
 
 const SESSION_KEY = "botgpt.region";
 
+// Razorpay is INR-only and the sole live gateway, so ₹ is the default even
+// when IP/timezone detection fails — it matches what checkout will charge.
 const FALLBACK: DetectedRegion = {
   country: null,
-  currency: "usd",
-  currency_symbol: "$",
-  gateway: "stripe",
-  supports_upi: false,
+  currency: "inr",
+  currency_symbol: "₹",
+  gateway: "razorpay",
+  supports_upi: true,
   detected_from: "ip",
 };
 
 // Currency catalog mirror of server/currency.py — only the fields the UI needs.
-// Kept tiny on purpose; the server is the authority and re-fetches plans
-// via /api/billing/plans?country=XX once we know the country.
-const CURRENCY_BY_CODE: Record<string, { code: string; symbol: string; gateway: "stripe" | "phonepe" }> = {
-  inr: { code: "inr", symbol: "₹", gateway: "phonepe" },
+// While Razorpay is the only gateway everything routes to it in INR; the other
+// currencies are kept for when Stripe (USD/global) is re-enabled.
+const CURRENCY_BY_CODE: Record<string, { code: string; symbol: string; gateway: "razorpay" | "stripe" | "phonepe" }> = {
+  inr: { code: "inr", symbol: "₹", gateway: "razorpay" },
   usd: { code: "usd", symbol: "$", gateway: "stripe" },
   eur: { code: "eur", symbol: "€", gateway: "stripe" },
   gbp: { code: "gbp", symbol: "£", gateway: "stripe" },
@@ -95,7 +97,7 @@ function regionFromCountry(country: string): DetectedRegion {
     currency: info.code,
     currency_symbol: info.symbol,
     gateway: info.gateway,
-    supports_upi: info.gateway === "phonepe",
+    supports_upi: info.gateway === "phonepe" || info.gateway === "razorpay",
     detected_from: "ip",
   };
 }

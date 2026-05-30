@@ -26,14 +26,37 @@ export interface Plan {
   features: PlanFeatures;
 }
 
+export interface TopupInfo {
+  id: string;
+  name: string;
+  price: number;
+  price_display: string;
+  queries: number;
+}
+
 export interface PlansResponse {
   region: string;                // legacy: "in" | "global"
   country: string | null;        // ISO 3166-1 alpha-2
   currency: string;
   currency_symbol: string;
-  gateway: "stripe" | "phonepe";
+  gateway: "razorpay" | "stripe" | "phonepe";
+  razorpay_key_id?: string;      // public Razorpay key for checkout.js
   plans: Plan[];
+  topup: TopupInfo | null;       // paid-only $1/100-query add-on
   supports_upi: boolean;
+}
+
+export interface SubscriptionStatus {
+  plan: string;
+  plan_id: string;
+  status: string;
+  is_subscription: boolean;
+  remaining_queries?: number;
+  total_queries_purchased?: number;
+  current_period_end: string | null;
+  days_until_renewal: number | null;
+  topup_eligible: boolean;
+  topup_min_days?: number;
 }
 
 export interface QueryBalance {

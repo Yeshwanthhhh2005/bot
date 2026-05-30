@@ -296,7 +296,18 @@ class Settings(BaseSettings):
     # the empirical floor below which results are mostly noise.
     rag_similarity_threshold: float = 0.20
 
-    # Phase C: Stripe billing (one-time payments, query packs)
+    # Razorpay — the live payment gateway (INR only). Subscriptions for
+    # monthly plans, Orders for one-time top-ups. Its checkout modal covers
+    # UPI (PhonePe/GPay/…), cards, netbanking and wallets.
+    #   key_id        — public; safe to send to the browser (Razorpay checkout)
+    #   key_secret    — server-only; signs orders/subscriptions
+    #   webhook_secret— shared secret for X-Razorpay-Signature verification
+    razorpay_key_id: str = ""
+    razorpay_key_secret: str = ""
+    razorpay_webhook_secret: str = ""
+
+    # Phase C: Stripe billing (one-time payments, query packs) — DORMANT.
+    # Retained for when global/USD support is re-added; unset by default.
     stripe_secret_key: str = ""
     stripe_webhook_secret: str = ""
     stripe_publishable_key: str = ""

@@ -1,19 +1,24 @@
 """
-Plan enforcement and query-pack quota accounting.
+Plan enforcement and quota accounting.
 
-This module switched from monthly subscription quotas to lifetime query-pack
-balances in Phase Query-Packs (migration 016):
+Pricing model (migration 023): monthly subscriptions + a paid-only top-up.
 
-* ``check_query_limit`` now consults ``subscriptions.remaining_queries`` and
-  raises 402 ("buy more queries") when the balance hits 0. Queries never
-  expire and never reset monthly.
+* Free tier: 25 queries, **one-time** (no monthly reset). ``check_query_limit``
+  seeds it on first touch and raises 402 when ``subscriptions.remaining_queries``
+  hits 0.
+* Paid tiers: monthly recurring subscriptions. ``activate_subscription`` RESETS
+  ``remaining_queries`` to the plan amount on each renewal (called from the
+  Stripe ``invoice.paid`` webhook). Unused queries do NOT roll over.
+* Top-ups: ``credit_topup`` adds 100 queries to the balance without touching
+  ``plan_id``. Because the renewal reset SETs the balance, top-up queries
+  expire at the next cycle (by design — paid users only).
 * ``increment_query_usage`` decrements ``remaining_queries`` atomically and
   bumps ``total_queries_used``. The old ``usage_tracking`` row is still
   written for analytics continuity.
-* Feature gating (streaming, agentic, file size, …) still keys on the user's
-  *current* ``plan_id``. When a user buys a pack, ``plan_id`` is set to that
-  pack and ``last_paid_plan_id`` records the highest-priced plan they've
-  ever bought — that's what unlocks features.
+* Feature gating (streaming, agentic, file size, …) keys on the user's
+  ``last_paid_plan_id`` (the subscription tier), falling back to ``plan_id``.
+  ``cancel_subscription`` drops them back to free when Stripe reports the
+  subscription deleted.
 """
 from __future__ import annotations
 
@@ -43,8 +48,8 @@ def _get_plan_cache():
 _FREE_PLAN: dict = {
     "id": "free",
     "name": "Free",
-    "query_limit": 15,
-    "queries_included": 15,
+    "query_limit": 25,
+    "queries_included": 25,
     "is_one_time": True,
     "document_limit": 3,
     "project_limit": 1,
@@ -204,11 +209,11 @@ async def get_plan_for_user(pool, user_id: UUID) -> dict:
 
 
 async def get_query_balance(pool, user_id: UUID) -> dict:
-    """Return the user's lifetime query-pack balance.
+    """Return the user's current query balance.
 
     Shape: ``{"remaining": int, "purchased": int, "used": int}``. Auto-creates
-    a free-tier row (with the 15-query bonus) when none exists so first-time
-    users aren't blocked.
+    a free-tier row (with the 25-query one-time grant) when none exists so
+    first-time users aren't blocked.
     """
     try:
         async with pool.acquire() as conn:
@@ -220,13 +225,13 @@ async def get_query_balance(pool, user_id: UUID) -> dict:
             if not row:
                 row = await conn.fetchrow(
                     """INSERT INTO subscriptions (user_id, plan_id, status, remaining_queries)
-                       VALUES ($1, 'free', 'active', 15)
+                       VALUES ($1, 'free', 'active', 25)
                        ON CONFLICT (user_id) DO NOTHING
                        RETURNING remaining_queries, total_queries_purchased, total_queries_used""",
                     user_id,
                 )
         if not row:
-            return {"remaining": 15, "purchased": 0, "used": 0}
+            return {"remaining": 25, "purchased": 0, "used": 0}
         return {
             "remaining": int(row["remaining_queries"]),
             "purchased": int(row["total_queries_purchased"]),
@@ -331,14 +336,14 @@ async def check_query_limit(pool, user_id: UUID) -> None:
                 user_id,
             )
             if not row:
-                # First-time user — seed with free-tier bonus.
+                # First-time user — seed with the free-tier one-time grant.
                 await conn.execute(
                     """INSERT INTO subscriptions (user_id, plan_id, status, remaining_queries)
-                       VALUES ($1, 'free', 'active', 15)
+                       VALUES ($1, 'free', 'active', 25)
                        ON CONFLICT (user_id) DO NOTHING""",
                     user_id,
                 )
-                remaining = 15
+                remaining = 25
             else:
                 remaining = int(row["remaining_queries"])
                 purchased = int(row["total_queries_purchased"] or 0)
@@ -350,10 +355,10 @@ async def check_query_limit(pool, user_id: UUID) -> None:
         return
 
     # Fire a low-balance threshold notification before raising. We notify at
-    # ~80% used; for the free tier (15 queries) that's when remaining drops to
-    # 3 or less. Wrapped in try/except so this never blocks the actual check.
+    # ~80% used; for the free tier (25 queries) that's when remaining drops to
+    # 5 or less. Wrapped in try/except so this never blocks the actual check.
     try:
-        baseline = purchased if purchased > 0 else 15
+        baseline = purchased if purchased > 0 else 25
         used = max(0, baseline - remaining)
         if baseline > 0 and remaining > 0 and (used / baseline) >= 0.8:
             from server.notifications import create_notification
@@ -708,6 +713,130 @@ async def credit_queries(
     except Exception as e:
         logger.error("credit_queries: failed to credit %d queries to %s: %s", queries, user_id, e)
         raise
+
+
+async def credit_topup(pool, user_id: UUID, queries: int) -> None:
+    """Add top-up queries to the balance WITHOUT changing the user's plan.
+
+    Top-ups are a paid-only add-on: they bump ``remaining_queries`` (and the
+    lifetime ``total_queries_purchased`` counter) but leave ``plan_id`` /
+    ``last_paid_plan_id`` untouched so the user stays on their subscription
+    tier. Because the monthly reset (``activate_subscription``) SETs the
+    balance, these extra queries expire at the next renewal by design.
+    """
+    if queries <= 0:
+        return
+    try:
+        async with pool.acquire() as conn:
+            await conn.execute(
+                """UPDATE subscriptions
+                      SET remaining_queries = remaining_queries + $2,
+                          total_queries_purchased = total_queries_purchased + $2,
+                          updated_at = now()
+                    WHERE user_id = $1""",
+                user_id, queries,
+            )
+        invalidate_plan_cache(user_id)
+    except Exception as e:
+        logger.error("credit_topup: failed to add %d queries to %s: %s", queries, user_id, e)
+        raise
+
+
+async def activate_subscription(
+    pool,
+    user_id: UUID,
+    plan_id: str,
+    queries: int,
+    *,
+    period_start=None,
+    period_end=None,
+    stripe_subscription_id: str | None = None,
+) -> None:
+    """Activate or renew a monthly subscription — RESETS the query balance.
+
+    Called from the Stripe ``invoice.paid`` webhook for both the first payment
+    (``subscription_create``) and every renewal (``subscription_cycle``).
+
+    Quota is **reset** (``remaining_queries = queries``), not incremented:
+    unused queries from the previous cycle — including any top-ups — are
+    forfeited (use-it-or-lose-it, as designed). ``plan_id`` and
+    ``last_paid_plan_id`` are set to the subscribed tier so feature gating
+    unlocks immediately. ``total_queries_purchased`` accumulates the granted
+    quota each cycle for lifetime reporting.
+    """
+    try:
+        async with pool.acquire() as conn:
+            await conn.execute(
+                """INSERT INTO subscriptions (
+                       user_id, plan_id, status, remaining_queries,
+                       total_queries_purchased, last_paid_plan_id,
+                       stripe_subscription_id, current_period_start,
+                       current_period_end, updated_at
+                   ) VALUES ($1, $2, 'active', $3, $3, $2, $4, $5, $6, now())
+                   ON CONFLICT (user_id) DO UPDATE SET
+                       remaining_queries = EXCLUDED.remaining_queries,
+                       total_queries_purchased =
+                           subscriptions.total_queries_purchased + EXCLUDED.remaining_queries,
+                       plan_id = EXCLUDED.plan_id,
+                       last_paid_plan_id = EXCLUDED.plan_id,
+                       stripe_subscription_id = EXCLUDED.stripe_subscription_id,
+                       current_period_start = EXCLUDED.current_period_start,
+                       current_period_end = EXCLUDED.current_period_end,
+                       status = 'active',
+                       updated_at = now()""",
+                user_id, plan_id, max(0, int(queries)),
+                stripe_subscription_id, period_start, period_end,
+            )
+        invalidate_plan_cache(user_id)
+    except Exception as e:
+        logger.error("activate_subscription: failed for %s plan=%s: %s", user_id, plan_id, e)
+        raise
+
+
+async def cancel_subscription(pool, user_id: UUID) -> None:
+    """Drop a user back to the free tier when Stripe reports the sub deleted.
+
+    Stripe fires ``customer.subscription.deleted`` at the actual end of the
+    paid period (not the moment the user clicks cancel), so it's correct to
+    revoke paid features here: ``plan_id`` and ``last_paid_plan_id`` reset to
+    free. Any leftover ``remaining_queries`` are kept (use-it-or-lose-it
+    doesn't mean clawing back a balance the user already has).
+    """
+    try:
+        async with pool.acquire() as conn:
+            await conn.execute(
+                """UPDATE subscriptions
+                      SET status = 'canceled',
+                          plan_id = 'free',
+                          last_paid_plan_id = NULL,
+                          stripe_subscription_id = NULL,
+                          updated_at = now()
+                    WHERE user_id = $1""",
+                user_id,
+            )
+        invalidate_plan_cache(user_id)
+    except Exception as e:
+        logger.error("cancel_subscription: failed for %s: %s", user_id, e)
+        raise
+
+
+async def mark_subscription_past_due(pool, user_id: UUID) -> None:
+    """Flag a subscription as past_due after a failed renewal payment.
+
+    Doesn't touch the balance — Stripe retries the invoice (dunning); we just
+    surface the state so the dashboard can warn the user. A later successful
+    ``invoice.paid`` flips it back to 'active' via ``activate_subscription``.
+    """
+    try:
+        async with pool.acquire() as conn:
+            await conn.execute(
+                """UPDATE subscriptions SET status = 'past_due', updated_at = now()
+                   WHERE user_id = $1""",
+                user_id,
+            )
+        invalidate_plan_cache(user_id)
+    except Exception as e:
+        logger.warning("mark_subscription_past_due: failed for %s: %s", user_id, e)
 
 
 async def check_agentic_allowed(pool, user_id: UUID) -> None:

@@ -1,11 +1,11 @@
 /**
- * Authenticated pricing page. Triggers real Stripe (cards, global) or
- * PhonePe UPI (INR, India) checkout sessions and shows the user's current
- * balance + transaction history.
+ * Authenticated billing page. Monthly subscriptions + a paid-only top-up,
+ * all via Razorpay (INR). Razorpay's modal covers UPI (PhonePe/GPay), cards,
+ * netbanking and wallets, so there's a single "Subscribe" path per tier.
  */
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { motion } from "framer-motion";
-import { Check, CreditCard, Loader2, Zap, Smartphone } from "lucide-react";
+import { Check, CreditCard, Loader2, Zap, Plus, Info } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/useAuth";
@@ -14,9 +14,10 @@ import { useQueryBalance } from "@/hooks/usePlan";
 import {
   type Plan,
   type PlansResponse,
+  type SubscriptionStatus,
   supportLabel,
 } from "@/lib/plans";
-import { useDetectedRegion } from "@/lib/region";
+import { openRazorpayCheckout } from "@/lib/razorpay";
 
 interface Transaction {
   id: string;
@@ -30,7 +31,6 @@ interface Transaction {
 }
 
 const PLAN_GRADIENTS: Record<string, string> = {
-  free:     "from-slate-500/10 to-slate-500/5",
   starter:  "from-blue-500/10 to-blue-500/5",
   basic:    "from-emerald-500/10 to-emerald-500/5",
   standard: "from-cyan-500/10 to-cyan-500/5",
@@ -38,120 +38,155 @@ const PLAN_GRADIENTS: Record<string, string> = {
   business: "from-orange-500/10 to-orange-500/5",
 };
 
-type Gateway = "stripe" | "phonepe";
-
 export default function DashboardPricing() {
   const { token } = useAuth();
   const { toast } = useToast();
   const { balance, refresh } = useQueryBalance();
-  const { region: detected, loading: regionLoading } = useDetectedRegion();
 
   const [plansData, setPlansData] = useState<PlansResponse | null>(null);
+  const [sub, setSub] = useState<SubscriptionStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [txns, setTxns] = useState<Transaction[]>([]);
 
-  useEffect(() => {
-    if (!token) return;
-    if (regionLoading) return;
-    setLoading(true);
-    const params = detected.country
-      ? `?country=${encodeURIComponent(detected.country)}`
-      : "";
-    Promise.all([
-      fetch(`/api/billing/plans${params}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      }).then((r) => (r.ok ? r.json() : null)),
-      fetch("/api/billing/transactions?limit=10", {
-        headers: { Authorization: `Bearer ${token}` },
-      }).then((r) => (r.ok ? r.json() : null)),
-    ])
-      .then(([p, t]) => {
-        if (p) setPlansData(p);
-        if (t?.transactions) setTxns(t.transactions);
-      })
-      .catch(() => {})
-      .finally(() => setLoading(false));
-  }, [token, regionLoading, detected.country]);
+  const authHeaders = useCallback(
+    () => ({ "Content-Type": "application/json", Authorization: `Bearer ${token}` }),
+    [token],
+  );
 
-  // Detect ?billing=success in URL and refresh balance immediately.
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    if (params.get("billing") === "success") {
-      toast({
-        title: "Payment successful",
-        description: "Your queries have been credited. Happy chatting!",
-      });
-      refresh();
-      // Re-pull the transactions list too.
-      if (token) {
-        fetch("/api/billing/transactions?limit=10", {
-          headers: { Authorization: `Bearer ${token}` },
-        })
-          .then((r) => (r.ok ? r.json() : null))
-          .then((t) => t?.transactions && setTxns(t.transactions))
-          .catch(() => {});
-      }
-      // Clean URL.
-      window.history.replaceState({}, "", window.location.pathname);
-    }
+  const loadSubscription = useCallback(async () => {
+    if (!token) return;
+    const s = await fetch("/api/billing/subscription", {
+      headers: { Authorization: `Bearer ${token}` },
+    }).then((r) => (r.ok ? r.json() : null));
+    if (s) setSub(s);
   }, [token]);
 
-  const plans = (plansData?.plans ?? []).filter((p) => p.id !== "free");
-  const symbol = plansData?.currency_symbol ?? detected.currency_symbol ?? "$";
-  const currencyCode = (plansData?.currency ?? detected.currency).toUpperCase();
-  const supportsUpi = (plansData?.supports_upi ?? detected.supports_upi) === true;
-
-  async function checkout(plan: Plan, gateway: Gateway) {
+  const loadTxns = useCallback(async () => {
     if (!token) return;
-    const loadingKey = `${plan.id}:${gateway}`;
-    setActionLoading(loadingKey);
+    const t = await fetch("/api/billing/transactions?limit=10", {
+      headers: { Authorization: `Bearer ${token}` },
+    }).then((r) => (r.ok ? r.json() : null));
+    if (t?.transactions) setTxns(t.transactions);
+  }, [token]);
+
+  useEffect(() => {
+    if (!token) return;
+    setLoading(true);
+    Promise.all([
+      fetch("/api/billing/plans", { headers: { Authorization: `Bearer ${token}` } })
+        .then((r) => (r.ok ? r.json() : null)),
+      loadSubscription(),
+      loadTxns(),
+    ])
+      .then(([p]) => p && setPlansData(p))
+      .catch(() => {})
+      .finally(() => setLoading(false));
+  }, [token, loadSubscription, loadTxns]);
+
+  const plans = (plansData?.plans ?? []).filter((p) => p.id !== "free");
+  const topup = plansData?.topup ?? null;
+  const keyId = plansData?.razorpay_key_id ?? "";
+
+  async function afterPayment() {
+    refresh();
+    await Promise.all([loadSubscription(), loadTxns()]);
+  }
+
+  async function subscribe(plan: Plan) {
+    if (!token) return;
+    if (!keyId) {
+      toast({ title: "Payments unavailable", description: "Razorpay isn't configured yet.", variant: "destructive" });
+      return;
+    }
+    setActionLoading(plan.id);
     try {
-      const endpoint =
-        gateway === "stripe"
-          ? "/api/billing/checkout/stripe"
-          : "/api/billing/checkout/phonepe";
-      const body =
-        gateway === "stripe"
-          ? {
-              plan_id: plan.id,
-              country: detected.country,
-              success_url: `${window.location.origin}/app/pricing?billing=success`,
-              cancel_url: `${window.location.origin}/app/pricing?billing=cancelled`,
-            }
-          : {
-              plan_id: plan.id,
-              success_url: `${window.location.origin}/app/pricing?billing=success`,
-              cancel_url: `${window.location.origin}/app/pricing?billing=cancelled`,
-            };
-      const res = await fetch(endpoint, {
+      const res = await fetch("/api/billing/checkout/razorpay", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify(body),
+        headers: authHeaders(),
+        body: JSON.stringify({ plan_id: plan.id }),
       });
       const data = await res.json();
-      if (res.ok && data.url) {
-        window.location.href = data.url;
-      } else {
-        const detail =
-          typeof data.detail === "string"
-            ? data.detail
-            : data.detail?.detail || "Checkout failed";
-        toast({ title: "Error", description: detail, variant: "destructive" });
-      }
-    } catch (e) {
-      toast({
-        title: "Error",
-        description: "Something went wrong starting checkout.",
-        variant: "destructive",
+      if (!res.ok) throw new Error(data?.detail?.detail || data?.detail || "Could not start checkout");
+
+      const result = await openRazorpayCheckout({
+        key: data.key_id,
+        name: "BotBlend",
+        description: `${data.plan_name} — ${data.queries_included.toLocaleString()} queries / month`,
+        subscription_id: data.subscription_id,
+        currency: "INR",
+        prefill: data.prefill,
+        theme: { color: "#7c3aed" },
       });
+      if (!result) return; // dismissed
+
+      const verify = await fetch("/api/billing/razorpay/verify", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({
+          kind: "subscription",
+          razorpay_payment_id: result.razorpay_payment_id,
+          razorpay_subscription_id: result.razorpay_subscription_id,
+          razorpay_signature: result.razorpay_signature,
+        }),
+      });
+      if (!verify.ok) throw new Error("Payment verification failed — if you were charged, your queries will appear shortly.");
+
+      toast({ title: "Subscribed!", description: `Your ${data.plan_name} plan is active.` });
+      await afterPayment();
+    } catch (e) {
+      toast({ title: "Checkout error", description: (e as Error).message, variant: "destructive" });
     } finally {
       setActionLoading(null);
     }
   }
+
+  async function buyTopup() {
+    if (!token || !topup) return;
+    setActionLoading("topup");
+    try {
+      const res = await fetch("/api/billing/topup", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({}),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.detail?.detail || data?.detail || "Top-up unavailable");
+
+      const result = await openRazorpayCheckout({
+        key: data.key_id,
+        name: "BotBlend",
+        description: `${data.queries_included} query top-up`,
+        order_id: data.order_id,
+        amount: data.amount,
+        currency: "INR",
+        prefill: data.prefill,
+        theme: { color: "#7c3aed" },
+      });
+      if (!result) return;
+
+      const verify = await fetch("/api/billing/razorpay/verify", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({
+          kind: "order",
+          razorpay_payment_id: result.razorpay_payment_id,
+          razorpay_order_id: result.razorpay_order_id,
+          razorpay_signature: result.razorpay_signature,
+        }),
+      });
+      if (!verify.ok) throw new Error("Payment verification failed — if you were charged, your queries will appear shortly.");
+
+      toast({ title: "Top-up added", description: `${data.queries_included} queries added to your balance.` });
+      await afterPayment();
+    } catch (e) {
+      toast({ title: "Top-up error", description: (e as Error).message, variant: "destructive" });
+    } finally {
+      setActionLoading(null);
+    }
+  }
+
+  const currentPlanId = sub?.is_subscription ? sub.plan_id : null;
 
   return (
     <motion.div
@@ -163,9 +198,9 @@ export default function DashboardPricing() {
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-6">
         <div>
           <div className="flex items-center gap-2 text-primary text-xs font-semibold uppercase tracking-widest mb-2">
-            <CreditCard className="w-3.5 h-3.5" /> Query Packs
+            <CreditCard className="w-3.5 h-3.5" /> Subscription
           </div>
-          <h1 className="text-3xl font-bold tracking-tight">Buy more queries</h1>
+          <h1 className="text-3xl font-bold tracking-tight">Plans &amp; billing</h1>
           <p className="text-muted-foreground mt-1.5 text-sm">
             {balance ? (
               <>
@@ -174,34 +209,23 @@ export default function DashboardPricing() {
                   {balance.remaining.toLocaleString()}
                 </span>{" "}
                 {balance.remaining === 1 ? "query" : "queries"} left
-                {balance.purchased > 0 && (
-                  <>
-                    {" "}
-                    · purchased{" "}
-                    <span className="font-semibold text-foreground tabular-nums">
-                      {balance.purchased.toLocaleString()}
-                    </span>{" "}
-                    lifetime
-                  </>
+                {sub?.is_subscription && sub.days_until_renewal != null && (
+                  <> · renews in {sub.days_until_renewal} day{sub.days_until_renewal === 1 ? "" : "s"}</>
                 )}
                 .
               </>
             ) : (
-              <>One-time packs. Queries never expire.</>
+              <>Monthly plans. Your quota resets each renewal.</>
             )}
           </p>
         </div>
-
         <div className="self-start sm:self-auto shrink-0 text-right">
           <p className="text-xs text-muted-foreground">
-            Prices shown in <span className="font-semibold text-foreground">{currencyCode}</span> ({symbol})
-            {detected.country ? ` for ${detected.country}` : ""}.
+            Billed in <span className="font-semibold text-foreground">INR (₹)</span> via Razorpay.
           </p>
-          {supportsUpi && (
-            <p className="text-[11px] text-muted-foreground mt-0.5">
-              UPI (PhonePe + GPay) available for INR.
-            </p>
-          )}
+          <p className="text-[11px] text-muted-foreground mt-0.5">
+            UPI (PhonePe / GPay), cards, netbanking &amp; wallets supported.
+          </p>
         </div>
       </div>
 
@@ -215,9 +239,10 @@ export default function DashboardPricing() {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-5">
             {plans.map((plan, i) => {
               const isPopular = plan.id === "pro";
+              const isCurrent = plan.id === currentPlanId;
               const gradient = PLAN_GRADIENTS[plan.id] ?? "from-primary/10 to-primary/5";
               const highlights = [
-                `${(plan.queries_included ?? plan.query_limit ?? 0).toLocaleString()} queries`,
+                `${(plan.queries_included ?? plan.query_limit ?? 0).toLocaleString()} queries / month`,
                 `${plan.document_limit.toLocaleString()} docs`,
                 `${plan.max_file_size_mb} MB uploads`,
               ];
@@ -227,10 +252,7 @@ export default function DashboardPricing() {
               const sup = supportLabel(plan.features.support);
               if (sup) highlights.push(sup);
 
-              const stripeKey = `${plan.id}:stripe`;
-              const phonepeKey = `${plan.id}:phonepe`;
-              const stripeLoading = actionLoading === stripeKey;
-              const phonepeLoading = actionLoading === phonepeKey;
+              const busy = actionLoading === plan.id;
 
               return (
                 <motion.div
@@ -239,16 +261,22 @@ export default function DashboardPricing() {
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ delay: i * 0.05 }}
                   className={`relative rounded-2xl border p-5 flex flex-col transition-all ${
-                    isPopular
+                    isCurrent
+                      ? "border-emerald-500/50 bg-gradient-to-br from-emerald-500/10 to-emerald-500/5 shadow-md"
+                      : isPopular
                       ? `border-primary/40 bg-gradient-to-br ${gradient} shadow-md`
                       : "border-border bg-card hover:border-border/60 hover:shadow-md"
                   }`}
                 >
-                  {isPopular && (
+                  {isCurrent ? (
+                    <div className="absolute -top-3 left-1/2 -translate-x-1/2 px-3 py-0.5 rounded-full text-xs font-semibold whitespace-nowrap bg-emerald-600 text-white shadow-sm">
+                      Current plan
+                    </div>
+                  ) : isPopular ? (
                     <div className="absolute -top-3 left-1/2 -translate-x-1/2 px-3 py-0.5 rounded-full text-xs font-semibold whitespace-nowrap bg-violet-600 text-white shadow-sm">
                       Most Popular
                     </div>
-                  )}
+                  ) : null}
 
                   <div className="mb-3">
                     <h2 className="text-base font-bold">{plan.name}</h2>
@@ -256,13 +284,10 @@ export default function DashboardPricing() {
                       <span className="text-3xl font-extrabold tracking-tight">
                         {plan.price_display}
                       </span>
-                      <span className="text-muted-foreground text-xs font-medium">
-                        one-time
-                      </span>
+                      <span className="text-muted-foreground text-xs font-medium">/ month</span>
                     </div>
                     <p className="text-xs text-muted-foreground mt-1">
-                      Adds {(plan.queries_included ?? plan.query_limit ?? 0).toLocaleString()} queries to
-                      your balance.
+                      {(plan.queries_included ?? plan.query_limit ?? 0).toLocaleString()} queries every month.
                     </p>
                   </div>
 
@@ -279,48 +304,74 @@ export default function DashboardPricing() {
                     ))}
                   </ul>
 
-                  <div className="space-y-2">
-                    <Button
-                      className="w-full rounded-xl h-9 font-semibold text-sm"
-                      disabled={stripeLoading || phonepeLoading}
-                      onClick={() => checkout(plan, "stripe")}
-                    >
-                      {stripeLoading ? (
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                      ) : (
-                        <>
-                          <CreditCard className="w-3.5 h-3.5 mr-1.5" />
-                          Card
-                        </>
-                      )}
-                    </Button>
-                    {supportsUpi && (
-                      <Button
-                        variant="outline"
-                        className="w-full rounded-xl h-9 font-semibold text-sm border-emerald-500/40 hover:bg-emerald-500/10"
-                        disabled={stripeLoading || phonepeLoading}
-                        onClick={() => checkout(plan, "phonepe")}
-                      >
-                        {phonepeLoading ? (
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                        ) : (
-                          <>
-                            <Smartphone className="w-3.5 h-3.5 mr-1.5" />
-                            UPI / PhonePe / GPay
-                          </>
-                        )}
-                      </Button>
+                  <Button
+                    className="w-full rounded-xl h-9 font-semibold text-sm"
+                    variant={isCurrent ? "outline" : "default"}
+                    disabled={busy || isCurrent || !!actionLoading}
+                    onClick={() => subscribe(plan)}
+                  >
+                    {busy ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : isCurrent ? (
+                      "Active"
+                    ) : (
+                      <>
+                        <CreditCard className="w-3.5 h-3.5 mr-1.5" />
+                        Subscribe
+                      </>
                     )}
-                  </div>
+                  </Button>
                 </motion.div>
               );
             })}
           </div>
 
+          {/* Top-up */}
+          {topup && (
+            <div className="rounded-2xl border border-border bg-card p-5 flex flex-col sm:flex-row sm:items-center gap-4 justify-between">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center shrink-0">
+                  <Plus className="w-5 h-5 text-primary" />
+                </div>
+                <div>
+                  <h3 className="font-semibold text-sm">Need more this month?</h3>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    Add <span className="font-semibold text-foreground">{topup.queries} queries</span> for{" "}
+                    <span className="font-semibold text-foreground">{topup.price_display}</span>.
+                    {sub?.is_subscription && (
+                      <> Top-ups expire at your next renewal{sub.days_until_renewal != null ? ` (in ${sub.days_until_renewal} day${sub.days_until_renewal === 1 ? "" : "s"})` : ""}.</>
+                    )}
+                  </p>
+                </div>
+              </div>
+              {sub?.topup_eligible ? (
+                <Button
+                  className="rounded-xl h-9 font-semibold text-sm shrink-0"
+                  disabled={!!actionLoading}
+                  onClick={buyTopup}
+                >
+                  {actionLoading === "topup" ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <>Buy {topup.queries} queries · {topup.price_display}</>
+                  )}
+                </Button>
+              ) : (
+                <div className="flex items-center gap-2 text-xs text-muted-foreground shrink-0 max-w-xs">
+                  <Info className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {sub?.is_subscription
+                      ? `Available again after your renewal — top-ups are disabled within ${sub.topup_min_days ?? 5} days of a reset.`
+                      : "Subscribe to a monthly plan to unlock top-ups."}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+
           <p className="text-xs text-muted-foreground">
-            700 queries per $5 across every tier · One-time, never expires ·
-            Test cards: 4242 4242 4242 4242 (Stripe)
-            {supportsUpi && " · UPI via PhonePe sandbox"}
+            Monthly subscriptions · Quota resets each renewal (unused queries don&apos;t roll over) ·
+            Cancel anytime · Test UPI &amp; cards available in Razorpay test mode
           </p>
 
           {/* Transaction history */}
@@ -328,7 +379,7 @@ export default function DashboardPricing() {
             <div className="space-y-3">
               <h2 className="text-lg font-semibold tracking-tight flex items-center gap-2">
                 <Zap className="w-4 h-4 text-primary" />
-                Recent purchases
+                Recent payments
               </h2>
               <div className="rounded-2xl border border-border overflow-hidden">
                 <table className="w-full text-sm">
