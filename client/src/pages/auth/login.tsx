@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { OAuthButtons } from "@/components/OAuthButtons";
 import { supabase } from "@/lib/supabase";
+import { friendlyAuthError } from "@/lib/authErrors";
 
 export default function Login() {
   const [, setLocation] = useLocation();
@@ -29,7 +30,7 @@ export default function Login() {
       if (err) throw err;
       setResetSent(true);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to send reset email");
+      setError(friendlyAuthError(e));
     } finally {
       setResetting(false);
     }
@@ -46,11 +47,11 @@ export default function Login() {
 
     try {
       const { error: authError } = await supabase.auth.signInWithPassword({ email, password });
-      if (authError) throw new Error(authError.message);
+      if (authError) throw authError;
       // onAuthStateChange in AuthProvider handles token + workspace sync
       setLocation("/app/widget");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Login failed");
+      setError(friendlyAuthError(err));
     } finally {
       setIsLoading(false);
     }

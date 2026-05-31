@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Github } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { supabase } from "@/lib/supabase";
+import { friendlyAuthError } from "@/lib/authErrors";
 
 /**
  * Google + GitHub sign-in via Supabase OAuth.
@@ -45,8 +46,7 @@ export function OAuthButtons({
       // below runs. An error here means the provider isn't configured.
       if (error) throw error;
     } catch (e) {
-      const msg = e instanceof Error ? e.message : `Could not start ${provider} sign in`;
-      onError?.(msg);
+      onError?.(friendlyAuthError(e));
       setLoading(null);
     }
   }

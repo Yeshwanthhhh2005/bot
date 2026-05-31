@@ -1,0 +1,34 @@
+/**
+ * Map raw Supabase auth errors to clear, user-friendly messages.
+ * Never surface raw codes/strings to end users.
+ */
+export function friendlyAuthError(err: unknown): string {
+  const raw = (err instanceof Error ? err.message : String(err ?? "")).toLowerCase();
+  if (!raw) return "Something went wrong. Please try again.";
+
+  if (raw.includes("invalid login credentials"))
+    return "Incorrect email or password.";
+  if (raw.includes("email not confirmed"))
+    return "Please verify your email first — enter the code we sent to your inbox.";
+  if (raw.includes("already registered") || raw.includes("already been registered") || raw.includes("user already exists"))
+    return "An account with this email already exists. Try signing in instead.";
+  if (raw.includes("token has expired") || raw.includes("expired or is invalid") ||
+      (raw.includes("otp") && (raw.includes("invalid") || raw.includes("expired"))) ||
+      raw.includes("invalid token"))
+    return "That code is invalid or has expired. Please request a new one.";
+  if (raw.includes("for security purposes") || raw.includes("rate limit") ||
+      raw.includes("too many") || raw.includes("over_email_send_rate_limit"))
+    return "Too many attempts. Please wait a minute and try again.";
+  if (raw.includes("password should be") || raw.includes("password must") || raw.includes("weak password"))
+    return "Password must be at least 8 characters.";
+  if (raw.includes("unable to validate email") || raw.includes("invalid email") || raw.includes("invalid format"))
+    return "Please enter a valid email address.";
+  if (raw.includes("provider is not enabled") || raw.includes("not enabled"))
+    return "This sign-in method isn't available yet. Please use email, or contact support.";
+  if (raw.includes("network") || raw.includes("failed to fetch") || raw.includes("load failed"))
+    return "Network error. Check your connection and try again.";
+  if (raw.includes("email link is invalid") || raw.includes("confirmation"))
+    return "That verification link is invalid or expired. Please request a new code.";
+
+  return "Something went wrong. Please try again.";
+}
