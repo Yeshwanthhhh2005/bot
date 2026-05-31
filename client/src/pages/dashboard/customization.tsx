@@ -317,6 +317,18 @@ export default function Customization() {
   const pid = projectId ?? "";
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // Merge an API payload over the defaults, dropping null/undefined values so a
+  // stored null never clobbers a string default. Without this, a project with
+  // welcome_message/custom_css stored as null makes appearance.* null and the
+  // render crashes on .length / .slice ("Cannot read properties of null").
+  const mergeAppearance = (incoming: Record<string, unknown> | null | undefined): WidgetAppearance => {
+    const clean: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(incoming ?? {})) {
+      if (v !== null && v !== undefined) clean[k] = v;
+    }
+    return { ...defaultAppearance, ...clean } as WidgetAppearance;
+  };
+
   // Load widget config on mount
   useEffect(() => {
     if (!pid) return;
@@ -326,7 +338,7 @@ export default function Customization() {
       .then((r) => (r.ok ? r.json() : null))
       .then((wc) => {
         if (cancelled) return;
-        if (wc) setAppearance({ ...defaultAppearance, ...wc });
+        if (wc) setAppearance(mergeAppearance(wc));
       })
       .catch(() => {})
       .finally(() => { if (!cancelled) setLoading(false); });
@@ -362,7 +374,7 @@ export default function Customization() {
         // Bug 10 (partial fix): the PUT response is the merged authoritative
         // config. Adopt it so subsequent saves don't echo a stale snapshot.
         const data = await res.json().catch(() => null);
-        if (data) setAppearance({ ...defaultAppearance, ...data });
+        if (data) setAppearance(mergeAppearance(data));
         toast({ title: "Saved", description: "Customizations saved successfully." });
       } else {
         const errBody = await res.json().catch(() => ({}));
