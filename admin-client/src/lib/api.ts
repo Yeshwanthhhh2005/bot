@@ -392,6 +392,20 @@ export async function applyCustomPlan(id: string, body: ApplyOverrideBody) {
   await request("POST", `/api/admin/custom-plans/${id}/apply`, body);
 }
 
+// ── LLM cost & usage ──────────────────────────────────────────────────────────
+
+export interface LlmUsageWindow { cost_usd: number; tokens: number; queries: number; }
+export interface LlmUsage {
+  totals: { today: LlmUsageWindow; month: LlmUsageWindow; all_time: LlmUsageWindow };
+  daily: { day: string; cost_usd: number; tokens: number; queries: number }[];
+  by_customer: { email: string; cost_usd: number; tokens: number; queries: number }[];
+  by_project: { project: string; email: string; cost_usd: number; tokens: number; queries: number }[];
+  by_tier: { tier: string; queries: number; total_cost_usd: number; avg_cost_usd: number }[];
+}
+export function getLlmUsage(): Promise<LlmUsage> {
+  return request<LlmUsage>("GET", "/api/admin/llm-usage");
+}
+
 // ── legacy no-ops kept for API parity with the old mock layer ────────────────
 export function resetDatabase() {
   /* no-op in real-data mode */

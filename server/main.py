@@ -76,6 +76,7 @@ from server.routes.admin import (
     reviews as admin_reviews_routes,
     complaints as admin_complaints_routes,
     custom_plans as admin_custom_plans_routes,
+    llm_usage as admin_llm_usage_routes,
     notifications as admin_notifications_routes,
     settings as admin_settings_routes,
     audit as admin_audit_routes,
@@ -723,6 +724,7 @@ app.include_router(admin_billing_routes.router)
 app.include_router(admin_reviews_routes.router)
 app.include_router(admin_complaints_routes.router)
 app.include_router(admin_custom_plans_routes.router)
+app.include_router(admin_llm_usage_routes.router)
 app.include_router(admin_notifications_routes.router)
 app.include_router(admin_settings_routes.router)
 app.include_router(admin_audit_routes.router)
