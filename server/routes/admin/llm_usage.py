@@ -91,6 +91,18 @@ async def llm_usage(
             LIMIT 25
             """
         )
+        # Cost on queries whose project was deleted (project_id set NULL) can't
+        # be tied to a customer, but it IS in the totals — surface it as one row
+        # so the project breakdown reconciles with the totals instead of looking
+        # empty while the total is non-zero.
+        orphan = await conn.fetchrow(
+            """
+            SELECT COALESCE(SUM(cost_usd),0) AS cost,
+                   COALESCE(SUM(COALESCE(prompt_tokens,0)+COALESCE(completion_tokens,0)),0) AS tokens,
+                   COUNT(*) AS queries
+            FROM queries WHERE project_id IS NULL AND cost_usd > 0
+            """
+        )
         by_tier = await conn.fetch(
             """
             SELECT COALESCE(tier,'unknown') AS tier,
@@ -110,6 +122,20 @@ async def llm_usage(
             "queries": int(totals[f"{prefix}_q"] or 0),
         }
 
+    projects_out = [
+        {"project": r["project"] or "—", "email": r["email"],
+         "cost_usd": float(r["cost"] or 0), "tokens": int(r["tokens"] or 0),
+         "queries": int(r["queries"] or 0)}
+        for r in by_project
+    ]
+    # Prepend the unattributed (deleted-project) bucket when it has spend.
+    if orphan and float(orphan["cost"] or 0) > 0:
+        projects_out.insert(0, {
+            "project": "(deleted projects — unattributed)", "email": "—",
+            "cost_usd": float(orphan["cost"] or 0), "tokens": int(orphan["tokens"] or 0),
+            "queries": int(orphan["queries"] or 0),
+        })
+
     return {
         "totals": {"today": win("today"), "month": win("month"), "all_time": win("all")},
         "daily": [
@@ -122,12 +148,7 @@ async def llm_usage(
              "tokens": int(r["tokens"] or 0), "queries": int(r["queries"] or 0)}
             for r in by_customer
         ],
-        "by_project": [
-            {"project": r["project"] or "—", "email": r["email"],
-             "cost_usd": float(r["cost"] or 0), "tokens": int(r["tokens"] or 0),
-             "queries": int(r["queries"] or 0)}
-            for r in by_project
-        ],
+        "by_project": projects_out,
         "by_tier": [
             {"tier": r["tier"], "queries": int(r["queries"] or 0),
              "total_cost_usd": float(r["total_cost"] or 0),
