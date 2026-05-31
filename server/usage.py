@@ -794,22 +794,29 @@ async def activate_subscription(
 
 
 async def cancel_subscription(pool, user_id: UUID) -> None:
-    """Drop a user back to the free tier when Stripe reports the sub deleted.
+    """Stop auto-renewal but KEEP the access the user already paid for.
 
-    Stripe fires ``customer.subscription.deleted`` at the actual end of the
-    paid period (not the moment the user clicks cancel), so it's correct to
-    revoke paid features here: ``plan_id`` and ``last_paid_plan_id`` reset to
-    free. Any leftover ``remaining_queries`` are kept (use-it-or-lose-it
-    doesn't mean clawing back a balance the user already has).
+    Critical: a cancellation can arrive mid-period. Razorpay fires
+    ``subscription.cancelled`` as soon as the recurring mandate ends — for
+    example when a UPI Autopay mandate fails to register, the customer is
+    charged the first cycle but the subscription is cancelled minutes later.
+    The user still paid for this month and still holds a query balance, so
+    downgrading them to free here is wrong: it produced the "Free plan with
+    1000 queries" inconsistency on the dashboard.
+
+    We therefore only mark the subscription canceled (no more renewals) and
+    detach the gateway subscription ids. ``plan_id`` / ``last_paid_plan_id``
+    and the remaining balance are preserved, so the dashboard keeps showing
+    the tier the user paid for. When the balance is exhausted,
+    ``check_query_limit`` paywalls them and they are effectively back on free.
     """
     try:
         async with pool.acquire() as conn:
             await conn.execute(
                 """UPDATE subscriptions
                       SET status = 'canceled',
-                          plan_id = 'free',
-                          last_paid_plan_id = NULL,
                           stripe_subscription_id = NULL,
+                          razorpay_subscription_id = NULL,
                           updated_at = now()
                     WHERE user_id = $1""",
                 user_id,

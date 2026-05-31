@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { OAuthButtons } from "@/components/OAuthButtons";
 import { supabase } from "@/lib/supabase";
 
 export default function Signup() {
@@ -149,6 +150,8 @@ export default function Signup() {
               </Button>
             </div>
           </form>
+
+          <OAuthButtons onError={setError} />
 
           <div className="mt-6 text-center text-sm">
             <span className="text-muted-foreground">Already have an account? </span>

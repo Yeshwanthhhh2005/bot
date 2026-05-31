@@ -56,9 +56,9 @@ const BOT_TYPES = [
   {
     icon: Workflow,
     label: "Agentic Bot",
-    title: "Answers, then takes action",
-    desc: "Everything the FAQ bot does, plus the ability to act. Connect your tools and the agent can book meetings, raise tickets, update your CRM, and call your own APIs in the middle of a conversation.",
-    points: ["Books, escalates, and updates records", "Connect Zendesk, HubSpot, Calendly, webhooks", "Tool calls run inside the chat"],
+    title: "Run your whole customer care, on autopilot",
+    desc: "Everything the FAQ bot does, plus the ability to act. Hand it your entire customer care workflow: it books meetings, raises and tracks support tickets, updates your CRM, checks order status, processes routine requests, and calls your own APIs right inside the conversation. It escalates to a human only when it should.",
+    points: ["Resolves support end to end, not just FAQs", "Connect Zendesk, HubSpot, Calendly, and custom webhooks", "Smart human handoff when a case needs it"],
   },
 ];
 
