@@ -55,7 +55,7 @@ const BASE_NAV_ITEMS = [
   { name: "Actions",           href: "/app/actions",          icon: Zap },
   { name: "API Keys",          href: "/app/api-keys",         icon: Key },
   { name: "Team",              href: "/app/team",             icon: Users },
-  { name: "Pricing",           href: "/app/pricing",          icon: CreditCard },
+  { name: "Plans & Billing",   href: "/app/pricing",          icon: CreditCard },
   { name: "Settings",          href: "/app/settings",         icon: SettingsIcon },
 ];
 

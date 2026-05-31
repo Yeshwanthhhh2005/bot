@@ -46,6 +46,22 @@ export interface PlansResponse {
   supports_upi: boolean;
 }
 
+export type CustomPlanStatus =
+  | "pending" | "under_review" | "offer_made" | "accepted" | "rejected" | "closed";
+
+export interface CustomPlanRequest {
+  id: string;
+  request_type: "more_queries" | "cost_concern" | "pay_as_you_go" | "other";
+  message: string;
+  requested_queries: number | null;
+  status: CustomPlanStatus;
+  admin_response: string | null;
+  current_plan_id: string | null;
+  current_remaining: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface SubscriptionStatus {
   plan: string;
   plan_id: string;

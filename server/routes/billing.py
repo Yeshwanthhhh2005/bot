@@ -72,6 +72,7 @@ from server.razorpay_client import RazorpayError
 from server.usage import (
     activate_subscription,
     cancel_subscription,
+    credit_payg_wallet,
     credit_queries,
     credit_topup,
     get_plan_for_user,
@@ -158,14 +159,17 @@ async def _record_transaction(
     gateway: str,
     payment_id: str,
     status: str = "pending",
+    queries_added: int | None = None,
 ) -> str | None:
     """Insert a transactions row idempotently.
 
     Returns the transaction id when newly inserted, ``None`` when the
     (gateway, payment_id) pair already exists — that's our idempotency
     guarantee. Callers MUST treat ``None`` as "webhook already processed,
-    do nothing."
+    do nothing." ``queries_added`` defaults to the plan's bundle size but can
+    be overridden (a PAYG wallet top-up adds money, not a fixed query count).
     """
+    qa = queries_added if queries_added is not None else int(plan["queries_included"])
     try:
         async with pool.acquire() as conn:
             row = await conn.fetchrow(
@@ -176,7 +180,7 @@ async def _record_transaction(
                 ON CONFLICT (payment_gateway, payment_id) DO NOTHING
                 RETURNING id""",
                 user_id, plan["id"], plan["name"], amount, currency,
-                int(plan["queries_included"]), gateway, payment_id, status,
+                int(qa), gateway, payment_id, status,
             )
         return str(row["id"]) if row else None
     except Exception as e:
@@ -201,7 +205,7 @@ async def _settle_transaction(
         async with conn.transaction():
             # Lock the row to serialize concurrent webhook deliveries.
             existing = await conn.fetchrow(
-                """SELECT id, user_id, plan_id, queries_added, status
+                """SELECT id, user_id, plan_id, queries_added, amount_paid, status
                    FROM transactions
                    WHERE payment_gateway = $1 AND payment_id = $2
                    FOR UPDATE""",
@@ -912,8 +916,78 @@ async def checkout_topup(current_user: TokenData = Depends(get_current_user)) ->
     }
 
 
+class PaygTopupIn(BaseModel):
+    # Money added to the prepaid PAYG wallet, in paise. Min ₹100, max ₹100,000.
+    amount_paise: int = Field(..., ge=10000, le=10_000_000)
+
+
+@router.post("/payg/topup")
+async def payg_topup(
+    body: PaygTopupIn,
+    current_user: TokenData = Depends(get_current_user),
+) -> dict:
+    """Load the prepaid pay-as-you-go wallet via Razorpay. Real money in,
+    credited to ``payg_balance_paise`` on success; each query then deducts the
+    user's per-query rate. Only available once PAYG is enabled on the account
+    (admin grants it from a custom-plan ticket)."""
+    if not razorpay_client.is_configured():
+        raise HTTPException(503, detail="Razorpay not configured")
+    try:
+        pool = await get_pool()
+    except RuntimeError:
+        raise HTTPException(503, detail="Database not available")
+
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT payg_enabled, payg_rate_paise_per_query FROM subscriptions WHERE user_id = $1",
+            current_user.user_id,
+        )
+    if not (row and row["payg_enabled"]):
+        raise HTTPException(
+            403,
+            detail={
+                "detail": "Pay-as-you-go isn't enabled on your account yet. Request it from Plans & Billing.",
+                "upgrade_url": "/app/pricing",
+            },
+        )
+
+    amount = int(body.amount_paise)
+    plan = await _fetch_plan(pool, TOPUP_PLAN_ID)  # reused only as a valid plan_id FK for the txn row
+    if not plan:
+        raise HTTPException(503, detail="Billing product not configured")
+    try:
+        order = await razorpay_client.create_order(
+            amount_paise=amount,
+            receipt=f"payg_{uuid.uuid4().hex[:24]}",
+            notes={
+                "user_id": str(current_user.user_id),
+                "plan_id": TOPUP_PLAN_ID,
+                "purchase_type": "payg_topup",
+            },
+        )
+    except RazorpayError as e:
+        raise HTTPException(502, detail=f"Razorpay rejected the order: {e}")
+
+    # Pending row keyed on order id; queries_added=0 (a PAYG top-up funds money,
+    # not a fixed query count). _credit_payg_order reads amount_paid on settle.
+    await _record_transaction(
+        pool, user_id=current_user.user_id, plan=plan, amount=amount,
+        currency="inr", gateway="razorpay", payment_id=order["id"],
+        status="pending", queries_added=0,
+    )
+    rate = int(row["payg_rate_paise_per_query"] or 83)
+    return {
+        "order_id": order["id"],
+        "key_id": razorpay_client.public_key_id(),
+        "amount": amount,
+        "currency": "INR",
+        "approx_queries": amount // max(1, rate),
+        "prefill": {"email": current_user.email},
+    }
+
+
 class RazorpayVerifyIn(BaseModel):
-    kind: Literal["order", "subscription"] = Field(..., description="What was paid")
+    kind: Literal["order", "subscription", "payg"] = Field(..., description="What was paid")
     razorpay_payment_id: str
     razorpay_signature: str
     razorpay_order_id: str | None = Field(default=None, description="Required when kind='order'")
@@ -939,12 +1013,15 @@ async def razorpay_verify(
     except RuntimeError:
         raise HTTPException(503, detail="Database not available")
 
-    if body.kind == "order":
+    if body.kind in ("order", "payg"):
         if not razorpay_client.verify_order_signature(
             body.razorpay_order_id or "", body.razorpay_payment_id, body.razorpay_signature
         ):
             raise HTTPException(400, detail="Invalid payment signature")
-        credited = await _credit_topup_order(pool, body.razorpay_order_id or "", body.razorpay_payment_id)
+        if body.kind == "payg":
+            credited = await _credit_payg_order(pool, body.razorpay_order_id or "")
+        else:
+            credited = await _credit_topup_order(pool, body.razorpay_order_id or "", body.razorpay_payment_id)
         return {"ok": True, "credited": credited}
 
     # Subscription authorization payment.
@@ -976,6 +1053,21 @@ async def _credit_topup_order(pool, order_id: str, payment_id: str) -> bool:
     await credit_topup(pool, UUID(str(settled["user_id"])), int(settled["queries_added"]))
     logger.info("Razorpay top-up: +%d queries to %s (order %s)",
                 settled["queries_added"], settled["user_id"], order_id)
+    return True
+
+
+async def _credit_payg_order(pool, order_id: str) -> bool:
+    """Settle a pending PAYG wallet top-up and credit its money. Idempotent."""
+    if not order_id:
+        return False
+    settled = await _settle_transaction(
+        pool, gateway="razorpay", payment_id=order_id, status="success",
+    )
+    if settled is None:
+        return False
+    await credit_payg_wallet(pool, UUID(str(settled["user_id"])), int(settled["amount_paid"]))
+    logger.info("Razorpay PAYG: +%d paise to wallet of %s (order %s)",
+                settled["amount_paid"], settled["user_id"], order_id)
     return True
 
 
@@ -1086,11 +1178,15 @@ async def razorpay_webhook(request: Request) -> dict:
             await mark_subscription_past_due(pool, user_id)
             logger.info("razorpay subscription.halted: marked %s past_due", user_id)
     elif etype == "payment.captured":
-        # Top-up orders only (subscription charges come via subscription.charged).
+        # One-time orders (subscription charges come via subscription.charged):
+        # query top-ups credit queries; PAYG top-ups credit the prepaid wallet.
         order_id = pay_entity.get("order_id")
         notes = pay_entity.get("notes") or {}
-        if order_id and notes.get("purchase_type") == "topup":
+        ptype = notes.get("purchase_type")
+        if order_id and ptype == "topup":
             await _credit_topup_order(pool, order_id, pay_entity.get("id", ""))
+        elif order_id and ptype == "payg_topup":
+            await _credit_payg_order(pool, order_id)
 
     return {"ok": True}
 

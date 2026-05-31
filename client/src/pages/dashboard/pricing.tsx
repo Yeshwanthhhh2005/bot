@@ -18,6 +18,7 @@ import {
   supportLabel,
 } from "@/lib/plans";
 import { openRazorpayCheckout } from "@/lib/razorpay";
+import { CustomPlanSection } from "@/components/CustomPlanSection";
 
 interface Transaction {
   id: string;
@@ -373,6 +374,9 @@ export default function DashboardPricing() {
             Monthly subscriptions · Quota resets each renewal (unused queries don&apos;t roll over) ·
             Cancel anytime · Test UPI &amp; cards available in Razorpay test mode
           </p>
+
+          {/* Custom plans / pay-as-you-go / negotiation portal */}
+          <CustomPlanSection />
 
           {/* Transaction history */}
           {txns.length > 0 && (

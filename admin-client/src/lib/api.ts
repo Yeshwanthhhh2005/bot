@@ -340,6 +340,58 @@ export async function listAudit(): Promise<AuditEntry[]> {
   return data.entries;
 }
 
+// ── custom-plan negotiation tickets ──────────────────────────────────────────
+
+export interface AdminCustomPlanRequest {
+  id: string;
+  user_id: string;
+  email: string;
+  request_type: "more_queries" | "cost_concern" | "pay_as_you_go" | "other";
+  message: string;
+  requested_queries: number | null;
+  status: "pending" | "under_review" | "offer_made" | "accepted" | "rejected" | "closed";
+  admin_response: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+  customer: {
+    plan_id: string;
+    remaining_queries: number;
+    total_queries_used: number;
+    is_unlimited: boolean;
+    custom_plan: boolean;
+    custom_note: string | null;
+    custom_monthly_inr_paise: number | null;
+    payg_enabled: boolean;
+    payg_balance_paise: number;
+    payg_rate_paise_per_query: number;
+    payg_queries_used: number;
+    payg_charged_paise: number;
+  };
+}
+
+export interface ApplyOverrideBody {
+  is_unlimited?: boolean;
+  set_queries?: number;
+  custom_monthly_inr_paise?: number;
+  custom_note?: string;
+  payg_enabled?: boolean;
+  payg_rate_paise_per_query?: number;
+  admin_response: string;
+  status?: string;
+}
+
+export async function listCustomPlans(status?: string): Promise<AdminCustomPlanRequest[]> {
+  const q = status ? `?status=${encodeURIComponent(status)}` : "";
+  const data = await request<{ requests: AdminCustomPlanRequest[] }>("GET", `/api/admin/custom-plans${q}`);
+  return data.requests;
+}
+export async function respondCustomPlan(id: string, body: { status: string; admin_response: string }) {
+  await request("POST", `/api/admin/custom-plans/${id}/respond`, body);
+}
+export async function applyCustomPlan(id: string, body: ApplyOverrideBody) {
+  await request("POST", `/api/admin/custom-plans/${id}/apply`, body);
+}
+
 // ── legacy no-ops kept for API parity with the old mock layer ────────────────
 export function resetDatabase() {
   /* no-op in real-data mode */

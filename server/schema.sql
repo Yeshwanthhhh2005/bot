@@ -246,9 +246,42 @@ CREATE TABLE IF NOT EXISTS subscriptions (
     total_queries_purchased  INT NOT NULL DEFAULT 0,
     total_queries_used       INT NOT NULL DEFAULT 0,
     last_paid_plan_id        TEXT,
+    -- Admin per-user overrides (migration 024)
+    is_unlimited             BOOLEAN NOT NULL DEFAULT FALSE,
+    custom_plan              BOOLEAN NOT NULL DEFAULT FALSE,
+    custom_monthly_inr_paise INTEGER,
+    custom_note              TEXT,
+    -- Pay-as-you-go prepaid wallet (migration 024)
+    payg_enabled               BOOLEAN NOT NULL DEFAULT FALSE,
+    payg_rate_paise_per_query  INTEGER NOT NULL DEFAULT 83,
+    payg_balance_paise         INTEGER NOT NULL DEFAULT 0,
+    payg_queries_used          INTEGER NOT NULL DEFAULT 0,
+    payg_charged_paise         INTEGER NOT NULL DEFAULT 0,
     created_at               TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at               TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Custom-plan negotiation tickets (migration 024): customers request more
+-- queries / lower cost / pay-as-you-go / other; admin reviews + applies real
+-- changes to the user's subscription.
+CREATE TABLE IF NOT EXISTS custom_plan_requests (
+    id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id           UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    request_type      TEXT NOT NULL
+                      CHECK (request_type IN ('more_queries','cost_concern','pay_as_you_go','other')),
+    message           TEXT NOT NULL,
+    requested_queries INTEGER,
+    status            TEXT NOT NULL DEFAULT 'pending'
+                      CHECK (status IN ('pending','under_review','offer_made','accepted','rejected','closed')),
+    admin_response    TEXT,
+    admin_id          UUID,
+    current_plan_id   TEXT,
+    current_remaining INTEGER,
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_custom_plan_requests_user ON custom_plan_requests(user_id);
+CREATE INDEX IF NOT EXISTS idx_custom_plan_requests_status ON custom_plan_requests(status);
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_subscriptions_user_id ON subscriptions(user_id);
 CREATE INDEX IF NOT EXISTS idx_subscriptions_stripe_subscription_id ON subscriptions(stripe_subscription_id);

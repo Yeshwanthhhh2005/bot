@@ -215,33 +215,48 @@ async def get_query_balance(pool, user_id: UUID) -> dict:
     a free-tier row (with the 25-query one-time grant) when none exists so
     first-time users aren't blocked.
     """
+    _PAYG_DEFAULTS = {
+        "is_unlimited": False, "payg_enabled": False, "payg_balance_paise": 0,
+        "payg_rate_paise_per_query": 83, "payg_queries_used": 0,
+        "payg_charged_paise": 0, "custom_plan": False, "custom_note": None,
+    }
+    _COLS = """remaining_queries, total_queries_purchased, total_queries_used,
+               is_unlimited, payg_enabled, payg_balance_paise,
+               payg_rate_paise_per_query, payg_queries_used, payg_charged_paise,
+               custom_plan, custom_note"""
     try:
         async with pool.acquire() as conn:
             row = await conn.fetchrow(
-                """SELECT remaining_queries, total_queries_purchased, total_queries_used
-                   FROM subscriptions WHERE user_id = $1""",
-                user_id,
+                f"SELECT {_COLS} FROM subscriptions WHERE user_id = $1", user_id,
             )
             if not row:
                 row = await conn.fetchrow(
-                    """INSERT INTO subscriptions (user_id, plan_id, status, remaining_queries)
-                       VALUES ($1, 'free', 'active', 25)
-                       ON CONFLICT (user_id) DO NOTHING
-                       RETURNING remaining_queries, total_queries_purchased, total_queries_used""",
+                    f"""INSERT INTO subscriptions (user_id, plan_id, status, remaining_queries)
+                        VALUES ($1, 'free', 'active', 25)
+                        ON CONFLICT (user_id) DO NOTHING
+                        RETURNING {_COLS}""",
                     user_id,
                 )
         if not row:
-            return {"remaining": 25, "purchased": 0, "used": 0}
+            return {"remaining": 25, "purchased": 0, "used": 0, **_PAYG_DEFAULTS}
         return {
             "remaining": int(row["remaining_queries"]),
             "purchased": int(row["total_queries_purchased"]),
             "used": int(row["total_queries_used"]),
+            "is_unlimited": bool(row["is_unlimited"]),
+            "payg_enabled": bool(row["payg_enabled"]),
+            "payg_balance_paise": int(row["payg_balance_paise"] or 0),
+            "payg_rate_paise_per_query": int(row["payg_rate_paise_per_query"] or 83),
+            "payg_queries_used": int(row["payg_queries_used"] or 0),
+            "payg_charged_paise": int(row["payg_charged_paise"] or 0),
+            "custom_plan": bool(row["custom_plan"]),
+            "custom_note": row["custom_note"],
         }
     except Exception as e:
         logger.warning("get_query_balance: DB error for %s: %s", user_id, e)
         # Fail open so a transient DB blip doesn't lock everyone out. The
         # decrement still has to win the UPDATE so we never *over*-credit.
-        return {"remaining": 1, "purchased": 0, "used": 0}
+        return {"remaining": 1, "purchased": 0, "used": 0, **_PAYG_DEFAULTS}
 
 
 def invalidate_plan_cache(user_id: UUID) -> None:
@@ -290,7 +305,9 @@ async def is_quota_exhausted(pool, user_id: UUID) -> bool:
     try:
         async with pool.acquire() as conn:
             row = await conn.fetchrow(
-                "SELECT remaining_queries FROM subscriptions WHERE user_id = $1",
+                """SELECT remaining_queries, is_unlimited, payg_enabled,
+                          payg_balance_paise, payg_rate_paise_per_query
+                   FROM subscriptions WHERE user_id = $1""",
                 user_id,
             )
     except Exception as e:
@@ -300,6 +317,11 @@ async def is_quota_exhausted(pool, user_id: UUID) -> bool:
         # No subscription row yet — first widget hit will seed it via
         # check_query_limit downstream, so treat as not exhausted.
         return False
+    if bool(row["is_unlimited"]):
+        return False
+    if bool(row["payg_enabled"]):
+        # Exhausted only when the prepaid wallet can't fund one more query.
+        return int(row["payg_balance_paise"] or 0) < max(1, int(row["payg_rate_paise_per_query"] or 83))
     return int(row["remaining_queries"]) <= 0
 
 
@@ -328,10 +350,16 @@ async def check_query_limit(pool, user_id: UUID) -> None:
     if await _has_unlimited_access(pool, user_id):
         return
     purchased = 0
+    is_unlimited = False
+    payg_enabled = False
+    payg_balance = 0
+    payg_rate = 83
     try:
         async with pool.acquire() as conn:
             row = await conn.fetchrow(
-                """SELECT remaining_queries, total_queries_purchased
+                """SELECT remaining_queries, total_queries_purchased,
+                          is_unlimited, payg_enabled, payg_balance_paise,
+                          payg_rate_paise_per_query
                    FROM subscriptions WHERE user_id = $1""",
                 user_id,
             )
@@ -347,11 +375,46 @@ async def check_query_limit(pool, user_id: UUID) -> None:
             else:
                 remaining = int(row["remaining_queries"])
                 purchased = int(row["total_queries_purchased"] or 0)
+                is_unlimited = bool(row["is_unlimited"])
+                payg_enabled = bool(row["payg_enabled"])
+                payg_balance = int(row["payg_balance_paise"] or 0)
+                payg_rate = int(row["payg_rate_paise_per_query"] or 83)
     except Exception as e:
         # Fail open on transient DB error so a Postgres hiccup doesn't 402
         # every user. The decrement step is what guarantees we never go
         # negative even on a race.
         logger.warning("check_query_limit: DB error for %s: %s", user_id, e)
+        return
+
+    # Admin-granted unlimited plan: never blocked, no threshold spam.
+    if is_unlimited:
+        return
+
+    # Pay-as-you-go: gate on the prepaid wallet, not a query count. Blocked
+    # only when the balance can't cover one more query at the user's rate.
+    if payg_enabled:
+        if payg_balance < max(1, payg_rate):
+            try:
+                from server.notifications import create_notification
+                await create_notification(
+                    pool, user_id=user_id, category="limits", severity="error",
+                    title="Pay-as-you-go balance empty",
+                    description="Top up your pay-as-you-go balance to keep your bot running.",
+                    link="/app/pricing",
+                    metadata={"payg_balance_paise": payg_balance},
+                    dedupe_key=f"limits:payg-empty:{user_id}",
+                )
+            except Exception:
+                logger.exception("check_query_limit: payg-empty notification failed")
+            raise HTTPException(
+                status_code=402,
+                detail={
+                    "detail": "Your pay-as-you-go balance is empty. Top up to continue.",
+                    "payg_balance_paise": payg_balance,
+                    "upgrade_url": "/app/pricing",
+                    "current_plan": "payg",
+                },
+            )
         return
 
     # Fire a low-balance threshold notification before raising. We notify at
@@ -650,18 +713,51 @@ async def increment_query_usage(pool, user_id: UUID) -> None:
     try:
         async with pool.acquire() as conn:
             async with conn.transaction():
-                # Guarded debit: only succeeds if remaining > 0.
-                updated = await conn.fetchval(
-                    """UPDATE subscriptions
-                          SET remaining_queries = remaining_queries - 1,
-                              total_queries_used = total_queries_used + 1,
-                              updated_at = now()
-                        WHERE user_id = $1 AND remaining_queries > 0
-                       RETURNING remaining_queries""",
+                # Read the billing mode under a row lock so the right ledger is
+                # debited atomically (unlimited / pay-as-you-go / standard).
+                mode = await conn.fetchrow(
+                    """SELECT is_unlimited, payg_enabled, payg_rate_paise_per_query
+                       FROM subscriptions WHERE user_id = $1 FOR UPDATE""",
                     user_id,
                 )
-                if updated is None:
-                    logger.info("increment_query_usage: user %s has no balance to debit", user_id)
+                if mode and bool(mode["is_unlimited"]):
+                    # Unlimited: count usage, debit nothing.
+                    await conn.execute(
+                        """UPDATE subscriptions
+                              SET total_queries_used = total_queries_used + 1, updated_at = now()
+                            WHERE user_id = $1""",
+                        user_id,
+                    )
+                elif mode and bool(mode["payg_enabled"]):
+                    # Pay-as-you-go: deduct the per-query rate from the prepaid
+                    # wallet (guarded so it never goes negative) and accrue spend.
+                    rate = int(mode["payg_rate_paise_per_query"] or 83)
+                    updated = await conn.fetchval(
+                        """UPDATE subscriptions
+                              SET payg_balance_paise = payg_balance_paise - $2,
+                                  payg_queries_used = payg_queries_used + 1,
+                                  payg_charged_paise = payg_charged_paise + $2,
+                                  total_queries_used = total_queries_used + 1,
+                                  updated_at = now()
+                            WHERE user_id = $1 AND payg_balance_paise >= $2
+                           RETURNING payg_balance_paise""",
+                        user_id, rate,
+                    )
+                    if updated is None:
+                        logger.info("increment_query_usage: user %s PAYG wallet can't cover a query", user_id)
+                else:
+                    # Standard balance debit (guarded so we never go negative).
+                    updated = await conn.fetchval(
+                        """UPDATE subscriptions
+                              SET remaining_queries = remaining_queries - 1,
+                                  total_queries_used = total_queries_used + 1,
+                                  updated_at = now()
+                            WHERE user_id = $1 AND remaining_queries > 0
+                           RETURNING remaining_queries""",
+                        user_id,
+                    )
+                    if updated is None:
+                        logger.info("increment_query_usage: user %s has no balance to debit", user_id)
 
                 # Mirror to usage_tracking for analytics continuity.
                 await conn.execute(
@@ -673,6 +769,85 @@ async def increment_query_usage(pool, user_id: UUID) -> None:
                 )
     except Exception as e:
         logger.warning("increment_query_usage: failed for %s: %s", user_id, e)
+
+
+async def credit_payg_wallet(pool, user_id: UUID, paise: int) -> None:
+    """Add a successful pay-as-you-go top-up to the prepaid wallet balance."""
+    if paise <= 0:
+        return
+    try:
+        async with pool.acquire() as conn:
+            await conn.execute(
+                """INSERT INTO subscriptions (user_id, plan_id, status, payg_balance_paise)
+                   VALUES ($1, 'free', 'active', $2)
+                   ON CONFLICT (user_id) DO UPDATE SET
+                       payg_balance_paise = subscriptions.payg_balance_paise + EXCLUDED.payg_balance_paise,
+                       updated_at = now()""",
+                user_id, int(paise),
+            )
+        invalidate_plan_cache(user_id)
+    except Exception as e:
+        logger.error("credit_payg_wallet: failed to credit %d paise to %s: %s", paise, user_id, e)
+        raise
+
+
+async def apply_plan_override(
+    pool,
+    user_id: UUID,
+    *,
+    is_unlimited: bool | None = None,
+    set_queries: int | None = None,
+    custom_monthly_inr_paise: int | None = None,
+    custom_note: str | None = None,
+    payg_enabled: bool | None = None,
+    payg_rate_paise_per_query: int | None = None,
+) -> None:
+    """Admin: apply real per-user plan changes, reflected immediately.
+
+    Any provided field is written to the user's subscription row; the row is
+    flagged ``custom_plan = TRUE``. Only the fields passed are touched, so the
+    admin can grant unlimited, set an exact query count, set a custom price,
+    and/or switch the user to pay-as-you-go in one call. Setting ``set_queries``
+    writes ``remaining_queries`` directly (e.g. 100000), so it takes effect on
+    the very next query.
+    """
+    sets: list[str] = []
+    args: list = [user_id]
+
+    def add(col: str, val) -> None:
+        args.append(val)
+        sets.append(f"{col} = ${len(args)}")
+
+    if is_unlimited is not None:
+        add("is_unlimited", bool(is_unlimited))
+    if set_queries is not None:
+        add("remaining_queries", max(0, int(set_queries)))
+    if custom_monthly_inr_paise is not None:
+        add("custom_monthly_inr_paise", int(custom_monthly_inr_paise))
+    if custom_note is not None:
+        add("custom_note", custom_note)
+    if payg_enabled is not None:
+        add("payg_enabled", bool(payg_enabled))
+    if payg_rate_paise_per_query is not None:
+        add("payg_rate_paise_per_query", max(1, int(payg_rate_paise_per_query)))
+
+    if not sets:
+        return
+    sets.append("custom_plan = TRUE")
+    sets.append("updated_at = now()")
+    sql = f"UPDATE subscriptions SET {', '.join(sets)} WHERE user_id = $1"
+    try:
+        async with pool.acquire() as conn:
+            await conn.execute(
+                """INSERT INTO subscriptions (user_id, plan_id, status, remaining_queries)
+                   VALUES ($1, 'free', 'active', 25) ON CONFLICT (user_id) DO NOTHING""",
+                user_id,
+            )
+            await conn.execute(sql, *args)
+        invalidate_plan_cache(user_id)
+    except Exception as e:
+        logger.error("apply_plan_override: failed for %s: %s", user_id, e)
+        raise
 
 
 async def credit_queries(

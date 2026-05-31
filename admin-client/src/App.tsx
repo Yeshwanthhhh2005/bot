@@ -10,6 +10,7 @@ import Analytics from "@/pages/Analytics";
 import Reviews from "@/pages/Reviews";
 import Complaints from "@/pages/Complaints";
 import ComplaintDetail from "@/pages/ComplaintDetail";
+import CustomPlans from "@/pages/CustomPlans";
 import Notifications from "@/pages/Notifications";
 import Settings from "@/pages/Settings";
 import AuditLogs from "@/pages/AuditLogs";
@@ -58,6 +59,7 @@ export default function App() {
         <Route path="/reviews" component={Reviews} />
         <Route path="/complaints" component={Complaints} />
         <Route path="/complaints/:id" component={ComplaintDetail} />
+        <Route path="/custom-plans" component={CustomPlans} />
         <Route path="/notifications" component={Notifications} />
         <Route path="/settings" component={Settings} />
         <Route path="/audit" component={AuditLogs} />

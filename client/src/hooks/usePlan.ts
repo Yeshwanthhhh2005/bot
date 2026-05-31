@@ -6,6 +6,15 @@ interface QueryBalance {
   purchased: number;
   used: number;
   current_bundle?: number;
+  // Admin overrides + pay-as-you-go (from /api/billing/balance)
+  is_unlimited?: boolean;
+  custom_plan?: boolean;
+  custom_note?: string | null;
+  payg_enabled?: boolean;
+  payg_balance_paise?: number;
+  payg_rate_paise_per_query?: number;
+  payg_queries_used?: number;
+  payg_charged_paise?: number;
 }
 
 interface PlanFeatures {
