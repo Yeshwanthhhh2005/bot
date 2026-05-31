@@ -242,8 +242,12 @@ export default function DashboardPricing() {
               const isPopular = plan.id === "pro";
               const isCurrent = plan.id === currentPlanId;
               const gradient = PLAN_GRADIENTS[plan.id] ?? "from-primary/10 to-primary/5";
+              const hasMemory = ["standard", "pro", "business"].includes(plan.id);
               const highlights = [
                 `${(plan.queries_included ?? plan.query_limit ?? 0).toLocaleString()} queries / month`,
+                hasMemory
+                  ? "✓ Conversation memory (last 5 messages)"
+                  : "✗ No conversation memory (each message independent)",
                 `${plan.document_limit.toLocaleString()} docs`,
                 `${plan.max_file_size_mb} MB uploads`,
               ];

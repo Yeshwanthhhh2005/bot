@@ -303,6 +303,7 @@ async def process_query(
         get_rag_profile,
         increment_query_usage,
         max_tokens_for,
+        plan_includes_history,
     )
     from server.webhooks import fire_webhooks_for_trigger
     from server.cache import (
@@ -467,8 +468,11 @@ async def process_query(
     # another question). _trim_history_to_budget caps total tokens, so
     # raising the row limit costs little — long-message turns still get
     # truncated to fit the context budget.
+    # Conversation memory (last 5 pairs) — Standard plan and above only. Lower
+    # plans get no history; each message is handled in isolation. Gated
+    # server-side so it can't be bypassed from the client.
     history_messages: list[dict] = []
-    if session_id:
+    if session_id and await plan_includes_history(pool, owner_id):
         try:
             async with pool.acquire() as conn:
                 hist = await conn.fetch(

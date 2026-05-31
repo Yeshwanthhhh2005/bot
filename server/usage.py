@@ -83,6 +83,31 @@ _FREE_PLAN: dict = {
 # Plans not listed here fall through to the "lower" profile.
 HIGHER_TIER_PLAN_IDS: set[str] = {"pro", "business", "scale", "enterprise"}
 
+# Conversation memory (last-5-pairs history) is a Standard-and-above feature.
+HISTORY_PLAN_IDS: set[str] = {"standard", "pro", "business", "scale", "enterprise"}
+
+
+async def plan_includes_history(pool, user_id: UUID) -> bool:
+    """True if the project owner's plan includes conversation memory (Standard+).
+
+    Admin-granted unlimited/custom plans qualify too. Fails CLOSED (no history)
+    on any error so we never inject context for a plan that shouldn't have it.
+    """
+    try:
+        async with pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT is_unlimited FROM subscriptions WHERE user_id = $1", user_id
+            )
+        if row and row["is_unlimited"]:
+            return True
+    except Exception as e:
+        logger.warning("plan_includes_history: DB error for %s: %s", user_id, e)
+    try:
+        plan = await get_plan_for_user(pool, user_id)
+        return (plan.get("id") or "free").lower() in HISTORY_PLAN_IDS
+    except Exception:
+        return False
+
 # ── Cost-optimised RAG profiles ──────────────────────────────────────────────
 # top_k went from 10/50 → 6/12 after the LLM-cost audit showed RAG context was
 # the single biggest waste line: most questions need 2–4 chunks; sending 50 was

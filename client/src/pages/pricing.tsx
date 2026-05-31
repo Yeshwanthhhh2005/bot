@@ -35,6 +35,11 @@ function PlanCard({
       : `${(plan.queries_included ?? plan.query_limit ?? 0).toLocaleString()} queries / month`,
   );
   if (!isFree) features.push("Resets every month");
+  // Conversation memory is a Standard-and-above differentiator (positive bullet
+  // only here; the dashboard Plans & Billing page shows the explicit yes/no).
+  if (["standard", "pro", "business"].includes(plan.id)) {
+    features.push("Conversation memory — remembers the last 5 messages");
+  }
   features.push(`${plan.document_limit.toLocaleString()} documents`);
   features.push(`${plan.project_limit.toLocaleString()} projects`);
   features.push(`${plan.max_file_size_mb} MB file uploads`);

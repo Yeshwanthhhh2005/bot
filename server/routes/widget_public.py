@@ -42,6 +42,7 @@ from server.usage import (
     get_rate_limit_for_user,
     increment_query_usage,
     max_tokens_for,
+    plan_includes_history,
 )
 
 async_openai = AsyncOpenAI()
@@ -1317,15 +1318,36 @@ async def _retrieve_chunks_hybrid(
     return chunks, sources, max_sim
 
 
-def _trim_history_to_budget(messages: list[dict], max_tokens: int = 2000) -> list[dict]:
-    """Drop oldest messages until the total estimated token count fits within budget.
-    Rough estimate: len(content) / 4 characters per token.
-    Modifies and returns a new list.
+# Conversation-memory budget (see the memory spec): keep the last 5 pairs,
+# truncate each message to ~100 tokens, and hold total overhead to ~300-400
+# tokens. The full answer was already shown to the user; history only needs the
+# semantic gist, so truncation is safe.
+_HISTORY_MAX_MESSAGES = 10        # 5 user/assistant pairs
+_HISTORY_MSG_CHAR_CAP = 400       # ~100 tokens per message
+_HISTORY_TOKEN_BUDGET = 350       # ~ total overhead per query
+
+
+def _trim_history_to_budget(messages: list[dict], max_tokens: int = _HISTORY_TOKEN_BUDGET) -> list[dict]:
+    """Optimize conversation history for the LLM prompt.
+
+    1. Hard cap to the last 5 pairs (10 messages) regardless of input length.
+    2. Truncate each individual message to ~100 tokens (the user already saw the
+       full text; a long feature list only needs its gist as context).
+    3. Drop oldest messages until total estimate (~4 chars/token) fits the budget.
+
+    Note: only final response text reaches this — retrieved document chunks are
+    never stored in the `messages` table, so they're never re-passed as history.
     """
-    messages = list(messages)
-    while messages and sum(len(m["content"]) // 4 for m in messages) > max_tokens:
-        messages = messages[1:]  # drop oldest first
-    return messages
+    msgs = list(messages)[-_HISTORY_MAX_MESSAGES:]
+    trimmed: list[dict] = []
+    for m in msgs:
+        content = m.get("content") or ""
+        if len(content) > _HISTORY_MSG_CHAR_CAP:
+            content = content[:_HISTORY_MSG_CHAR_CAP].rstrip() + "…"
+        trimmed.append({"role": m["role"], "content": content})
+    while trimmed and sum(len(x["content"]) // 4 for x in trimmed) > max_tokens:
+        trimmed = trimmed[1:]  # drop oldest first
+    return trimmed
 
 
 HANDOFF_SENTINEL = "[[HANDOFF]]"
@@ -2218,13 +2240,15 @@ async def widget_query_stream(request: Request, req: WidgetStreamIn) -> Streamin
                 session_id=session_id,
             ))
 
-    # Conversation history (last 6 messages = 3 turns)
+    # Conversation memory: last 5 pairs (10 messages). Standard plan and above
+    # only — lower plans get no history, so every message is handled in
+    # isolation (gated server-side; can't be bypassed from the client).
     history_messages: list[dict] = []
-    if session_id:
+    if session_id and await plan_includes_history(pool, owner_id):
         try:
             async with pool.acquire() as conn:
                 hist = await conn.fetch(
-                    "SELECT role, content FROM messages WHERE session_id = $1 ORDER BY created_at DESC LIMIT 6",
+                    "SELECT role, content FROM messages WHERE session_id = $1 ORDER BY created_at DESC LIMIT 10",
                     session_id,
                 )
             for r in reversed(hist):
@@ -2636,7 +2660,7 @@ async def widget_query_stream(request: Request, req: WidgetStreamIn) -> Streamin
                     if _has_active_handoff
                     else TIER2_SYSTEM_PROMPT
                 )
-                history_messages = []
+                # History retained (trimmed) so follow-ups resolve correctly.
             else:
                 # ── Tier 1 validation passed — direct chunk return path ──
                 answer_text = _clean_chunk_for_direct_return(top_chunk)
@@ -2737,10 +2761,10 @@ async def widget_query_stream(request: Request, req: WidgetStreamIn) -> Streamin
                 if _has_active_handoff
                 else TIER2_SYSTEM_PROMPT
             )
-            # Drop conversation history for high-confidence factual lookups —
-            # the question + retrieved chunks are sufficient and history just
-            # burns tokens.
-            history_messages = []
+            # Keep conversation history here too: dropping it broke follow-ups
+            # ("explain them" → "explain what?"). It's already capped to ~5 pairs
+            # and ~350 tokens by _trim_history_to_budget, so the overhead is
+            # small and pronoun/reference resolution stays intact.
             logger.info(
                 "widget_stream: TIER 2 hit project=%s sim=%.3f model=%s",
                 req.project_id, retrieval_max_sim, chat_model_to_use,
