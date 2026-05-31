@@ -114,7 +114,7 @@ function UsersImpl() {
           <div className="relative flex-1 min-w-[220px]">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             <Input
-              placeholder="Search by business, email, contact, or country…"
+              placeholder="Search by email, project, or country…"
               value={q}
               onChange={(e) => setQ(e.target.value)}
               className="pl-9"
@@ -164,7 +164,7 @@ function UsersImpl() {
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>Business</TableHead>
+              <TableHead>User</TableHead>
               <TableHead>Plan</TableHead>
               <TableHead>Queries (used/total)</TableHead>
               <TableHead>Status</TableHead>
@@ -221,9 +221,10 @@ function UserRow({
   return (
     <TableRow>
       <TableCell>
-        <div className="font-medium">{user.business_name}</div>
+        <div className="font-medium">{user.email}</div>
         <div className="text-xs text-muted-foreground">
-          {user.email} · {user.country}
+          Project: {user.business_name}
+          {user.country && user.country !== "—" ? ` · ${user.country}` : ""}
         </div>
       </TableCell>
       <TableCell>
@@ -254,7 +255,7 @@ function UserRow({
                   <Pause className="h-4 w-4" />
                 </Button>
               }
-              title={`Suspend ${user.business_name}?`}
+              title={`Suspend ${user.email}?`}
               description="They'll be blocked from signing in and their widget will stop responding."
               confirmLabel="Suspend"
               destructive
@@ -271,7 +272,7 @@ function UserRow({
                 <Trash2 className="h-4 w-4 text-destructive" />
               </Button>
             }
-            title={`Delete ${user.business_name}?`}
+            title={`Delete ${user.email}?`}
             description="This permanently removes the account and all associated data. This cannot be undone."
             confirmLabel="Delete account"
             destructive

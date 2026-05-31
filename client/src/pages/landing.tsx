@@ -15,6 +15,8 @@ import {
   RefreshCw,
   Users,
   Terminal,
+  BookOpen,
+  Workflow,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -32,13 +34,31 @@ const HOW_IT_WORKS = [
     icon: Palette,
     step: "2",
     title: "Customize",
-    desc: "Set your bot's personality, appearance, tone, and behavior.",
+    desc: "Choose a bot type, then set its personality, appearance, tone, and rules.",
   },
   {
     icon: Code,
     step: "3",
     title: "Embed",
-    desc: "Copy one line of code and paste it on your website. Done.",
+    desc: "Copy one line of code, paste it on your website, and you are live.",
+  },
+];
+
+// ── The two bot types ─────────────────────────────────────────────────────────
+const BOT_TYPES = [
+  {
+    icon: BookOpen,
+    label: "FAQ Bot",
+    title: "Grounded answers from your knowledge",
+    desc: "A retrieval bot that answers strictly from your uploaded documents and website. Turn on Strict Mode and it never invents an answer. When something is out of scope, it shows the fallback message you define and points to the source it used.",
+    points: ["Answers cite your own files", "Strict Mode stops hallucinations", "Ideal for support and FAQs"],
+  },
+  {
+    icon: Workflow,
+    label: "Agentic Bot",
+    title: "Answers, then takes action",
+    desc: "Everything the FAQ bot does, plus the ability to act. Connect your tools and the agent can book meetings, raise tickets, update your CRM, and call your own APIs in the middle of a conversation.",
+    points: ["Books, escalates, and updates records", "Connect Zendesk, HubSpot, Calendly, webhooks", "Tool calls run inside the chat"],
   },
 ];
 
@@ -47,68 +67,68 @@ const FEATURES = [
   {
     icon: Zap,
     title: "Agent Actions",
-    desc: "The bot doesn't just answer — it acts. Trigger Zendesk tickets, HubSpot contacts, Calendly bookings, and custom webhooks mid-conversation.",
+    desc: "The agentic bot does more than reply. It opens Zendesk tickets, creates HubSpot contacts, books Calendly meetings, and calls custom webhooks mid conversation.",
   },
   {
     icon: Globe,
     title: "Omnichannel",
-    desc: "Deploy to your website widget, Slack workspace, and WhatsApp Business number — all from one project.",
+    desc: "Deploy to your website widget, Slack workspace, and WhatsApp Business number, all from a single project.",
   },
   {
     icon: RefreshCw,
-    title: "Self-Improving",
-    desc: "BotBlend analyses unanswered questions and drafts FAQ entries for you to review and publish with one click.",
+    title: "Self Improving",
+    desc: "BotBlend reviews unanswered questions and drafts new FAQ entries for you to approve and publish in one click.",
   },
   {
     icon: Users,
-    title: "Cross-Channel Memory",
-    desc: "Unified contact profiles link conversations across channels. Know when a Slack user is the same person who chatted on your website.",
+    title: "Cross Channel Memory",
+    desc: "Unified contact profiles link conversations across channels, so you know when a Slack user is the same person who chatted on your website.",
   },
   {
     icon: Brain,
     title: "Team Collaboration",
-    desc: "Invite teammates with role-based permissions. Manage documents, review leads, and monitor analytics together.",
+    desc: "Invite teammates with role based permissions to manage documents, review leads, and monitor analytics together.",
   },
   {
     icon: Terminal,
-    title: "Developer-First",
-    desc: "Official JS and Python SDKs, REST API, webhooks, and environment separation (dev / staging / production) built in.",
+    title: "Developer First",
+    desc: "Official JavaScript and Python SDKs, a REST API, webhooks, and separate dev, staging, and production environments.",
   },
 ];
 
-// ── Pricing tiers preview ─────────────────────────────────────────────────────
+// ── Pricing tiers preview (INR monthly, mirrors /pricing) ─────────────────────
 const PLANS = [
   {
     id: "free",
     name: "Free",
-    price: "$0",
-    period: "forever",
+    price: "₹0",
+    period: "to start",
     highlight: false,
-    features: ["500 queries / month", "3 documents", "1 project", "Embeddable widget", "Basic analytics"],
+    features: ["25 queries to get going", "3 documents", "1 project", "Embeddable widget", "No card required"],
   },
   {
-    id: "growth",
-    name: "Growth",
-    price: "$29",
+    id: "starter",
+    name: "Starter",
+    price: "₹415",
     period: "/ month",
     highlight: false,
-    features: ["10,000 queries / month", "100 documents", "5 projects", "API access", "Email support"],
+    features: ["1,000 queries / month", "20 documents", "3 projects", "Streaming replies", "Email support"],
   },
   {
     id: "pro",
     name: "Pro",
-    price: "$59",
+    price: "₹3,320",
     period: "/ month",
     highlight: true,
-    features: ["50,000 queries / month", "500 documents", "20 projects", "Remove branding", "Priority support"],
+    features: ["15,000 queries / month", "150 documents", "20 projects", "Agentic actions", "Remove branding"],
   },
   {
-    id: "enterprise",
-    name: "Enterprise",
-    price: "Custom",
-    period: "",
+    id: "business",
+    name: "Business",
+    price: "₹6,640",
+    period: "/ month",
     highlight: false,
-    features: ["Unlimited queries", "Unlimited documents", "Unlimited projects", "SLA + SSO", "Dedicated support"],
+    features: ["40,000 queries / month", "500 documents", "50 projects", "Custom CSS", "Slack support"],
   },
 ];
 
@@ -125,13 +145,12 @@ export default function Landing() {
           </Link>
           <div className="flex items-center gap-1 sm:gap-2 shrink-0">
             <ThemeToggle />
+            <a href="#bot-types" className="hidden md:inline-flex">
+              <Button variant="ghost" size="sm" className="rounded-full h-9 px-4">Product</Button>
+            </a>
             <Link href="/pricing">
               <Button variant="ghost" size="sm" className="hidden sm:inline-flex rounded-full h-9 px-4">Pricing</Button>
             </Link>
-            {/* Mobile: a single primary "Sign In" replaces "Get Started Free"
-                so there's only one CTA in the cramped top-right cluster.
-                Desktop: the original ghost "Sign In" + primary "Get Started
-                Free" pair stays unchanged. */}
             <Link href="/login" className="sm:hidden">
               <Button className="rounded-full h-9 px-4 text-sm">Sign In</Button>
             </Link>
@@ -170,7 +189,7 @@ export default function Landing() {
             className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full border border-white/10 bg-white/5 w-fit"
           >
             <Sparkles className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-primary shrink-0" />
-            <span className="text-xs sm:text-sm font-medium">Agentic AI. Ready in minutes.</span>
+            <span className="text-xs sm:text-sm font-medium">FAQ and agentic AI bots, ready in minutes</span>
           </motion.div>
 
           <motion.h1
@@ -179,8 +198,8 @@ export default function Landing() {
             transition={{ duration: 0.55, delay: 0.1 }}
             className="text-3xl sm:text-5xl md:text-6xl lg:text-7xl font-semibold tracking-tighter leading-[1.08]"
           >
-            The AI agent that doesn't just answer —{" "}
-            <span className="text-primary">it acts.</span>
+            The AI agent that doesn&apos;t just answer.{" "}
+            <span className="text-primary">It acts.</span>
           </motion.h1>
 
           <motion.p
@@ -189,7 +208,7 @@ export default function Landing() {
             transition={{ duration: 0.55, delay: 0.2 }}
             className="text-base sm:text-lg text-muted-foreground max-w-2xl leading-relaxed"
           >
-            Upload your docs. Connect your tools. Deploy across every channel. BotBlend turns your knowledge base into an AI agent that answers, books, escalates, and learns — automatically.
+            Upload your docs, connect your tools, and deploy across every channel. BotBlend turns your knowledge base into an AI bot that answers questions, books meetings, raises tickets, and keeps improving on its own.
           </motion.p>
 
           <motion.div
@@ -205,12 +224,74 @@ export default function Landing() {
               </Button>
             </Link>
             <Button size="lg" variant="outline" asChild className="rounded-full px-8 h-12 text-base w-full sm:w-auto bg-transparent border-white/10 hover:bg-white/5 hover:border-white/20 transition-colors">
-              <a href="#how-it-works" className="flex items-center gap-2">
+              <a href="#bot-types" className="flex items-center gap-2">
                 See How It Works
                 <ChevronDown className="w-4 h-4" />
               </a>
             </Button>
           </motion.div>
+
+          <motion.p
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: 0.5, delay: 0.45 }}
+            className="text-xs sm:text-sm text-muted-foreground/80"
+          >
+            Free to start with 25 queries. No credit card required.
+          </motion.p>
+        </div>
+      </section>
+
+      {/* ── Two bot types ─────────────────────────────────────────────────────── */}
+      <section id="bot-types" className="py-16 sm:py-20 lg:py-28 px-4 sm:px-6 border-t border-white/5 scroll-mt-20">
+        <div className="max-w-6xl mx-auto">
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true }}
+            transition={{ duration: 0.5 }}
+            className="text-center mb-12 sm:mb-16"
+          >
+            <p className="text-primary font-medium text-sm tracking-wide uppercase mb-3">Two ways to build</p>
+            <h2 className="text-2xl sm:text-3xl lg:text-4xl font-semibold tracking-tight mb-4">
+              Pick the bot that fits the job
+            </h2>
+            <p className="text-muted-foreground text-sm sm:text-base max-w-2xl mx-auto leading-relaxed">
+              Run a grounded FAQ bot, a tool using agentic bot, or both. You can switch the bot type anytime from your dashboard.
+            </p>
+          </motion.div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5 sm:gap-6">
+            {BOT_TYPES.map((b, i) => (
+              <motion.div
+                key={b.label}
+                initial={{ opacity: 0, y: 18 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true }}
+                transition={{ duration: 0.45, delay: i * 0.1 }}
+                className="rounded-2xl border border-white/10 bg-white/[0.03] p-7 sm:p-8 hover:border-primary/30 hover:bg-white/[0.05] transition-colors flex flex-col gap-4"
+              >
+                <div className="flex items-center gap-3">
+                  <div className="w-12 h-12 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center shrink-0">
+                    <b.icon className="w-6 h-6 text-primary" />
+                  </div>
+                  <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-primary/15 text-primary border border-primary/25">
+                    {b.label}
+                  </span>
+                </div>
+                <h3 className="text-xl font-semibold tracking-tight">{b.title}</h3>
+                <p className="text-sm text-muted-foreground leading-relaxed">{b.desc}</p>
+                <ul className="space-y-2 mt-1">
+                  {b.points.map((p) => (
+                    <li key={p} className="flex items-start gap-2 text-sm text-foreground/90">
+                      <CheckCircle2 className="w-4 h-4 text-primary shrink-0 mt-0.5" />
+                      <span>{p}</span>
+                    </li>
+                  ))}
+                </ul>
+              </motion.div>
+            ))}
+          </div>
         </div>
       </section>
 
@@ -225,7 +306,7 @@ export default function Landing() {
             className="text-center mb-12 sm:mb-16"
           >
             <p className="text-primary font-medium text-sm tracking-wide uppercase mb-3">How it works</p>
-            <h2 className="text-2xl sm:text-3xl lg:text-4xl font-semibold tracking-tight">From zero to live chatbot in 3 steps</h2>
+            <h2 className="text-2xl sm:text-3xl lg:text-4xl font-semibold tracking-tight">From zero to live bot in three steps</h2>
           </motion.div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-8 md:gap-6 lg:gap-10 relative">
@@ -269,10 +350,10 @@ export default function Landing() {
           >
             <p className="text-primary font-medium text-sm tracking-wide uppercase mb-3">Features</p>
             <h2 className="text-2xl sm:text-3xl lg:text-4xl font-semibold tracking-tight mb-4">
-              Not just a chatbot. An AI agent.
+              Everything you need to run it in production
             </h2>
             <p className="text-muted-foreground text-sm sm:text-base max-w-2xl mx-auto leading-relaxed">
-              From knowledge ingestion to cross-channel deployment — every capability you need, out of the box.
+              From knowledge ingestion to cross channel deployment, every capability you need is built in.
             </p>
           </motion.div>
 
@@ -307,8 +388,8 @@ export default function Landing() {
             transition={{ duration: 0.5 }}
           >
             <p className="text-primary font-medium text-sm tracking-wide uppercase mb-3">Live demo</p>
-            <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight mb-4">Try it yourself</h2>
-            <p className="text-muted-foreground text-sm sm:text-base mb-8">Ask a question below — powered by a real BotBlend project.</p>
+            <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight mb-4">See it in action</h2>
+            <p className="text-muted-foreground text-sm sm:text-base mb-8">A grounded answer with a cited source, just like your customers will get.</p>
           </motion.div>
 
           {/* Mock widget conversation */}
@@ -328,22 +409,22 @@ export default function Landing() {
             </div>
             <div className="space-y-3">
               <div className="ml-auto max-w-[80%] bg-primary/15 border border-primary/20 rounded-2xl rounded-tr-sm px-3 py-2 text-sm text-right">
-                What's your return policy?
+                What is your return policy?
               </div>
               <div className="max-w-[85%] bg-white/5 border border-white/10 rounded-2xl rounded-tl-sm px-3 py-2 text-sm text-muted-foreground">
-                We accept returns within 30 days of delivery. Items must be unused and in original packaging. Refunds are processed within 5–7 business days.
+                We accept returns within 30 days of delivery. Items must be unused and in original packaging. Refunds are processed within 5 to 7 business days.
                 <p className="text-xs text-muted-foreground/60 mt-1 font-mono">Source: returns-policy.pdf</p>
               </div>
             </div>
             <p className="text-xs text-center text-muted-foreground/50 pt-2 border-t border-white/5">
-              Sign up to create your own chatbot
+              Sign up to create your own bot
             </p>
           </motion.div>
 
           <div className="mt-6">
             <Link href="/signup">
               <Button className="rounded-full px-8 h-11 group">
-                Build your chatbot
+                Build your bot
                 <ArrowRight className="w-4 h-4 ml-2 group-hover:translate-x-0.5 transition-transform" />
               </Button>
             </Link>
@@ -363,9 +444,9 @@ export default function Landing() {
           >
             <p className="text-primary font-medium text-sm tracking-wide uppercase mb-3">Pricing</p>
             <h2 className="text-2xl sm:text-3xl lg:text-4xl font-semibold tracking-tight mb-4">
-              Simple, transparent pricing
+              Simple monthly pricing in rupees
             </h2>
-            <p className="text-muted-foreground text-sm sm:text-base">Start free. Upgrade when you're ready.</p>
+            <p className="text-muted-foreground text-sm sm:text-base">Start free, then pick a monthly plan that refreshes your quota every month.</p>
           </motion.div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
@@ -408,12 +489,6 @@ export default function Landing() {
                       Get started free
                     </Button>
                   </Link>
-                ) : plan.id === "enterprise" ? (
-                  <a href="mailto:sales@botgpt.com">
-                    <Button className="w-full rounded-full" variant="outline">
-                      Contact sales
-                    </Button>
-                  </a>
                 ) : (
                   <Link href="/pricing">
                     <Button
@@ -429,9 +504,9 @@ export default function Landing() {
           </div>
 
           <p className="text-center text-sm text-muted-foreground mt-8">
-            No free trials. No hidden fees. Cancel anytime.{" "}
+            Quota resets every renewal. Need more mid month? Top up 100 queries for ₹83.{" "}
             <Link href="/pricing" className="text-primary hover:underline">
-              See all 7 plans →
+              See all 6 plans
             </Link>
           </p>
         </div>
@@ -443,33 +518,33 @@ export default function Landing() {
           <h2 className="text-2xl sm:text-3xl font-semibold mb-8 text-center tracking-tight">Frequently asked questions</h2>
           <Accordion type="single" collapsible className="w-full space-y-1">
             <AccordionItem value="q1" className="border border-white/10 rounded-lg px-4 overflow-hidden">
-              <AccordionTrigger className="hover:no-underline hover:text-primary transition-colors py-4 text-left text-sm sm:text-base">What file formats are supported?</AccordionTrigger>
+              <AccordionTrigger className="hover:no-underline hover:text-primary transition-colors py-4 text-left text-sm sm:text-base">What is the difference between the FAQ bot and the agentic bot?</AccordionTrigger>
               <AccordionContent className="text-muted-foreground text-sm sm:text-base pb-4">
-                PDF, DOCX, CSV, TXT, HTML, Excel, Markdown, and JSON. Each file can be up to 50 MB. Upload multiple files to build one knowledge base.
+                The FAQ bot answers questions using only your uploaded knowledge, which is perfect for support and documentation. The agentic bot does all of that and can also take action, such as booking a meeting, raising a ticket, or calling your own API. You can switch a project between the two at any time.
               </AccordionContent>
             </AccordionItem>
             <AccordionItem value="q2" className="border border-white/10 rounded-lg px-4 overflow-hidden">
-              <AccordionTrigger className="hover:no-underline hover:text-primary transition-colors py-4 text-left text-sm sm:text-base">Will the bot make up answers?</AccordionTrigger>
+              <AccordionTrigger className="hover:no-underline hover:text-primary transition-colors py-4 text-left text-sm sm:text-base">What file formats are supported?</AccordionTrigger>
               <AccordionContent className="text-muted-foreground text-sm sm:text-base pb-4">
-                No. Enable Strict Mode and the bot will only answer from your uploaded documents. If a question isn't covered, it shows a custom fallback message you define.
+                PDF, DOCX, CSV, TXT, HTML, Excel, Markdown, and JSON. Each file can be up to 50 MB, and you can upload many files to build one knowledge base.
               </AccordionContent>
             </AccordionItem>
             <AccordionItem value="q3" className="border border-white/10 rounded-lg px-4 overflow-hidden">
-              <AccordionTrigger className="hover:no-underline hover:text-primary transition-colors py-4 text-left text-sm sm:text-base">How do I add the chatbot to my website?</AccordionTrigger>
+              <AccordionTrigger className="hover:no-underline hover:text-primary transition-colors py-4 text-left text-sm sm:text-base">Will the bot make up answers?</AccordionTrigger>
               <AccordionContent className="text-muted-foreground text-sm sm:text-base pb-4">
-                Copy one &lt;script&gt; tag from your dashboard and paste it before the &lt;/body&gt; tag. The chat widget appears on every page that loads the script.
+                No. Turn on Strict Mode and the bot only answers from your uploaded documents. If a question is not covered, it shows a custom fallback message that you define.
               </AccordionContent>
             </AccordionItem>
             <AccordionItem value="q4" className="border border-white/10 rounded-lg px-4 overflow-hidden">
-              <AccordionTrigger className="hover:no-underline hover:text-primary transition-colors py-4 text-left text-sm sm:text-base">How quickly is the bot ready after upload?</AccordionTrigger>
+              <AccordionTrigger className="hover:no-underline hover:text-primary transition-colors py-4 text-left text-sm sm:text-base">How do I add the bot to my website?</AccordionTrigger>
               <AccordionContent className="text-muted-foreground text-sm sm:text-base pb-4">
-                Usually within a minute. Once processing finishes, your bot is live. Add or update documents at any time.
+                Copy one &lt;script&gt; tag from your dashboard and paste it before the &lt;/body&gt; tag. The chat widget then appears on every page that loads the script.
               </AccordionContent>
             </AccordionItem>
             <AccordionItem value="q5" className="border border-white/10 rounded-lg px-4 overflow-hidden">
-              <AccordionTrigger className="hover:no-underline hover:text-primary transition-colors py-4 text-left text-sm sm:text-base">Is there a free plan?</AccordionTrigger>
+              <AccordionTrigger className="hover:no-underline hover:text-primary transition-colors py-4 text-left text-sm sm:text-base">How does pricing work?</AccordionTrigger>
               <AccordionContent className="text-muted-foreground text-sm sm:text-base pb-4">
-                Yes. Start for free with 500 queries/month and 5 documents. No credit card required. Upgrade when you need more.
+                Start free with 25 queries and no credit card. Paid plans are monthly subscriptions in rupees, and your query quota refreshes at every renewal. If you run low mid month, you can top up 100 extra queries for ₹83. Pay by UPI, card, netbanking, or wallet through Razorpay.
               </AccordionContent>
             </AccordionItem>
           </Accordion>
@@ -481,10 +556,10 @@ export default function Landing() {
         <div className="absolute inset-0 bg-primary/5 blur-3xl -z-10" />
         <div className="max-w-2xl mx-auto">
           <h2 className="text-2xl sm:text-3xl lg:text-4xl font-semibold mb-4 sm:mb-6 tracking-tight">
-            Ready to deploy an AI agent that acts?
+            Ready to deploy an AI bot that acts?
           </h2>
           <p className="text-muted-foreground text-sm sm:text-base mb-8">
-            Start free. No credit card required. Live in minutes.
+            Start free, no credit card required, and go live in minutes.
           </p>
           <div className="flex flex-col sm:flex-row gap-3 justify-center">
             <Link href="/signup">
@@ -508,11 +583,11 @@ export default function Landing() {
           <div className="flex items-center gap-2">
             <img src="/favicon.svg" alt="BotBlend" className="w-6 h-6 rounded" />
             <span className="font-medium text-foreground">BotBlend</span>
-            <span className="hidden sm:inline">— Built with FastAPI, React, and OpenAI</span>
+            <span className="hidden sm:inline text-muted-foreground/70">AI bots that answer and act</span>
           </div>
           <nav className="flex flex-wrap items-center gap-4 sm:gap-6 justify-center">
             <Link href="/pricing" className="hover:text-foreground transition-colors">Pricing</Link>
-            <a href="#" className="hover:text-foreground transition-colors">Docs</a>
+            <a href="#bot-types" className="hover:text-foreground transition-colors">Product</a>
             <Link href="/login" className="hover:text-foreground transition-colors">Login</Link>
             <Link href="/signup" className="hover:text-foreground transition-colors">Sign Up</Link>
           </nav>

@@ -5,8 +5,9 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
-export function formatCurrency(n: number, currency = "USD") {
-  return new Intl.NumberFormat("en-US", {
+// Billing runs in INR (Razorpay). Amounts from the API are already in rupees.
+export function formatCurrency(n: number, currency = "INR") {
+  return new Intl.NumberFormat("en-IN", {
     style: "currency",
     currency,
     maximumFractionDigits: n >= 100 ? 0 : 2,

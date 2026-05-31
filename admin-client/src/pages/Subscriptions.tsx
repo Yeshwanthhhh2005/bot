@@ -285,7 +285,7 @@ function PlanRow({ planRow }: { planRow: { plan: Plan; users: number; revenue: n
           </DialogHeader>
           <div className="space-y-3">
             <div className="space-y-1">
-              <Label>Price (USD)</Label>
+              <Label>Price (INR)</Label>
               <Input type="number" step="0.01" value={price} onChange={(e) => setPrice(e.target.value)} />
             </div>
             <div className="space-y-1">

@@ -123,7 +123,7 @@ function PlansTab() {
         <TableHeader>
           <TableRow>
             <TableHead>Plan</TableHead>
-            <TableHead>Price (USD)</TableHead>
+            <TableHead>Price (INR)</TableHead>
             <TableHead>Queries</TableHead>
             <TableHead>Features</TableHead>
             <TableHead>Active</TableHead>
