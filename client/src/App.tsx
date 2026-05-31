@@ -23,6 +23,7 @@ import Landing from "@/pages/landing";
 import Pricing from "@/pages/pricing";
 import Login from "@/pages/auth/login";
 import Signup from "@/pages/auth/signup";
+import ResetPassword from "@/pages/auth/reset-password";
 
 // Dashboard layout — also small enough to keep eager (it's a shell)
 import DashboardLayout from "@/components/layouts/DashboardLayout";
@@ -87,6 +88,7 @@ function Router() {
       <Route path="/pricing" component={Pricing} />
       <Route path="/login" component={Login} />
       <Route path="/signup" component={Signup} />
+      <Route path="/reset-password" component={ResetPassword} />
 
       {/* Dashboard Routes — protected, require valid JWT */}
       <Route path="/app/*">
