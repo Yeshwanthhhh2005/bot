@@ -114,12 +114,13 @@ async def get_me(
         user_row = await conn.fetchrow(
             """
             INSERT INTO users (id, email, username)
-            VALUES ($1, $2, $1::text)
+            VALUES ($1, $2, $3)
             ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email
             RETURNING id, email, onboarding_completed, (xmax = 0) AS is_new_insert
             """,
             current_user.user_id,
             current_user.email,
+            str(current_user.user_id),
         )
 
         # Fetch the user's first project

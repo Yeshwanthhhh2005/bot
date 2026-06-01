@@ -18,9 +18,10 @@ interface AuthContextType {
   projectId: string | null;
   setProjectId: (id: string) => void;
   isLoading: boolean;
-  /** True while an OAuth return is being verified against the backend, so the
-   *  dashboard isn't shown before we know the account is allowed in. */
-  isVerifying: boolean;
+  /** True only after /api/auth/me has confirmed (and provisioned) the account
+   *  for the current session. The dashboard must not render until this is true,
+   *  so a user is never shown the app before the backend account exists. */
+  accountReady: boolean;
   isNewUser: boolean;
   onboardingCompleted: boolean;
   markOnboardingComplete: () => Promise<void>;
@@ -34,7 +35,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [token, setToken] = useState<string | null>(null);
   const [projectId, setProjectIdState] = useState<string | null>(() => localStorage.getItem(PROJECT_KEY));
   const [isLoading, setIsLoading] = useState(true);
-  const [isVerifying, setIsVerifying] = useState(false);
+  const [accountReady, setAccountReady] = useState(false);
   const [isNewUser, setIsNewUser] = useState(false);
   const [onboardingCompleted, setOnboardingCompleted] = useState(false);
   const [, setLocation] = useLocation();
@@ -68,9 +69,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const isOAuthReturn = intent === "login" || intent === "signup";
     const url = isOAuthReturn ? `/api/auth/me?intent=${intent}` : "/api/auth/me";
 
-    // While an OAuth return is being checked, hold the dashboard back so a
-    // soon-to-be-rejected login doesn't flash the dashboard for a second.
-    if (isOAuthReturn) setIsVerifying(true);
+    // Fail closed: if the account can't be confirmed/provisioned, send the user
+    // back to /login with a notice rather than into a broken dashboard.
+    const bounceToLogin = async (notice: string) => {
+      sessionStorage.setItem("auth_notice", notice);
+      syncedTokenRef.current = null;
+      setAccountReady(false);
+      await supabase.auth.signOut();
+      setLocation("/login");
+    };
 
     try {
       const res = await fetch(url, {
@@ -78,37 +85,39 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
 
       // Login page + unregistered Google/GitHub account → backend refuses to
-      // create one. Sign back out and bounce to /login with a clear message
-      // instead of dropping them into a half-created dashboard.
+      // create one. Bounce back with a clear message.
       if (res.status === 403) {
         const body = await res.json().catch(() => null);
         const code = body?.detail?.code ?? body?.code;
         if (code === "not_registered") {
-          sessionStorage.setItem("auth_notice", "no_account");
-          syncedTokenRef.current = null;
-          await supabase.auth.signOut();
-          setLocation("/login");
+          await bounceToLogin("no_account");
           return;
         }
       }
 
-      if (res.ok) {
-        const data = await res.json();
-        if (data.default_project_id) {
-          localStorage.setItem(PROJECT_KEY, data.default_project_id);
-          setProjectIdState(data.default_project_id);
-        }
-        if (data.is_new_user) {
-          setIsNewUser(true);
-        }
-        if (typeof data.onboarding_completed === "boolean") {
-          setOnboardingCompleted(data.onboarding_completed);
-        }
+      if (!res.ok) {
+        // Account couldn't be loaded/created (e.g. server error). Do NOT show
+        // the dashboard — bounce to login so the user can retry cleanly.
+        await bounceToLogin("sync_failed");
+        return;
       }
+
+      const data = await res.json();
+      if (data.default_project_id) {
+        localStorage.setItem(PROJECT_KEY, data.default_project_id);
+        setProjectIdState(data.default_project_id);
+      }
+      if (data.is_new_user) {
+        setIsNewUser(true);
+      }
+      if (typeof data.onboarding_completed === "boolean") {
+        setOnboardingCompleted(data.onboarding_completed);
+      }
+      // Only now is the account confirmed — allow the dashboard to render.
+      setAccountReady(true);
     } catch (_) {
-      // non-fatal: workspace init failed but auth token is valid
-    } finally {
-      if (isOAuthReturn) setIsVerifying(false);
+      // Network/transport failure — also fail closed.
+      await bounceToLogin("sync_failed");
     }
   }
 
@@ -152,6 +161,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setProjectIdState(null);
         setIsNewUser(false);
         setOnboardingCompleted(false);
+        setAccountReady(false);
       }
     });
 
@@ -168,6 +178,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setProjectIdState(null);
     setIsNewUser(false);
     setOnboardingCompleted(false);
+    setAccountReady(false);
     setLocation("/login");
   };
 
@@ -178,7 +189,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       projectId,
       setProjectId,
       isLoading,
-      isVerifying,
+      accountReady,
       isNewUser,
       onboardingCompleted,
       markOnboardingComplete,

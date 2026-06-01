@@ -20,9 +20,14 @@ export default function Login() {
   // Show a message if we were bounced here after trying to sign in with an
   // unregistered Google/GitHub account.
   useEffect(() => {
-    if (sessionStorage.getItem("auth_notice") === "no_account") {
+    const notice = sessionStorage.getItem("auth_notice");
+    if (notice) {
       sessionStorage.removeItem("auth_notice");
-      setError("No account found for that Google/GitHub account. Please sign up first.");
+      if (notice === "no_account") {
+        setError("No account found for that Google/GitHub account. Please sign up first.");
+      } else if (notice === "sync_failed") {
+        setError("We couldn't load your account just now. Please sign in again.");
+      }
     }
   }, []);
 

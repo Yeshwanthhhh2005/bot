@@ -7,7 +7,7 @@ interface Props {
 }
 
 export function ProtectedRoute({ children }: Props) {
-  const { token, isLoading, isVerifying } = useAuth();
+  const { token, isLoading, accountReady } = useAuth();
   const [, setLocation] = useLocation();
 
   useEffect(() => {
@@ -16,9 +16,10 @@ export function ProtectedRoute({ children }: Props) {
     }
   }, [isLoading, token, setLocation]);
 
-  // isVerifying: an OAuth return is still being checked against the backend.
-  // Hold the loader so an about-to-be-rejected login never flashes the dashboard.
-  if (isLoading || isVerifying) {
+  // Show the loader until the backend has confirmed the account for this
+  // session (accountReady). This guarantees the dashboard — and the API calls
+  // its pages fire — never run before the user's account actually exists.
+  if (isLoading || (token && !accountReady)) {
     return (
       <div className="min-h-screen bg-background flex items-center justify-center">
         <div className="w-6 h-6 border-2 border-primary border-t-transparent rounded-full animate-spin" />
