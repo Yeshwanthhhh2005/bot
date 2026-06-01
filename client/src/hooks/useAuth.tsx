@@ -18,6 +18,9 @@ interface AuthContextType {
   projectId: string | null;
   setProjectId: (id: string) => void;
   isLoading: boolean;
+  /** True while an OAuth return is being verified against the backend, so the
+   *  dashboard isn't shown before we know the account is allowed in. */
+  isVerifying: boolean;
   isNewUser: boolean;
   onboardingCompleted: boolean;
   markOnboardingComplete: () => Promise<void>;
@@ -31,6 +34,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [token, setToken] = useState<string | null>(null);
   const [projectId, setProjectIdState] = useState<string | null>(() => localStorage.getItem(PROJECT_KEY));
   const [isLoading, setIsLoading] = useState(true);
+  const [isVerifying, setIsVerifying] = useState(false);
   const [isNewUser, setIsNewUser] = useState(false);
   const [onboardingCompleted, setOnboardingCompleted] = useState(false);
   const [, setLocation] = useLocation();
@@ -61,9 +65,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // to allow account creation. It's one-shot: consume it now.
     const intent = sessionStorage.getItem("oauth_intent");
     sessionStorage.removeItem("oauth_intent");
-    const url = intent === "login" || intent === "signup"
-      ? `/api/auth/me?intent=${intent}`
-      : "/api/auth/me";
+    const isOAuthReturn = intent === "login" || intent === "signup";
+    const url = isOAuthReturn ? `/api/auth/me?intent=${intent}` : "/api/auth/me";
+
+    // While an OAuth return is being checked, hold the dashboard back so a
+    // soon-to-be-rejected login doesn't flash the dashboard for a second.
+    if (isOAuthReturn) setIsVerifying(true);
 
     try {
       const res = await fetch(url, {
@@ -100,6 +107,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
     } catch (_) {
       // non-fatal: workspace init failed but auth token is valid
+    } finally {
+      if (isOAuthReturn) setIsVerifying(false);
     }
   }
 
@@ -169,6 +178,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       projectId,
       setProjectId,
       isLoading,
+      isVerifying,
       isNewUser,
       onboardingCompleted,
       markOnboardingComplete,

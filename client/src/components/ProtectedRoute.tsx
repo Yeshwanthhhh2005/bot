@@ -7,7 +7,7 @@ interface Props {
 }
 
 export function ProtectedRoute({ children }: Props) {
-  const { token, isLoading } = useAuth();
+  const { token, isLoading, isVerifying } = useAuth();
   const [, setLocation] = useLocation();
 
   useEffect(() => {
@@ -16,7 +16,9 @@ export function ProtectedRoute({ children }: Props) {
     }
   }, [isLoading, token, setLocation]);
 
-  if (isLoading) {
+  // isVerifying: an OAuth return is still being checked against the backend.
+  // Hold the loader so an about-to-be-rejected login never flashes the dashboard.
+  if (isLoading || isVerifying) {
     return (
       <div className="min-h-screen bg-background flex items-center justify-center">
         <div className="w-6 h-6 border-2 border-primary border-t-transparent rounded-full animate-spin" />
