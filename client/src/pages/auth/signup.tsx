@@ -43,6 +43,17 @@ export default function Signup() {
     return () => { if (timerRef.current) clearInterval(timerRef.current); };
   }, [mode]);
 
+  // Preview the OTP screen without a real signup: /signup?preview=otp
+  // (lets you see the verification UI even while SMTP delivery is being set up).
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("preview") === "otp") {
+      setEmail((e) => e || "you@example.com");
+      setMode("otp");
+      setResendIn(RESEND_SECONDS);
+    }
+  }, []);
+
   const validate = (): boolean => {
     const e: Errors = {};
     if (!name.trim()) e.name = "Please enter your full name.";
