@@ -6,6 +6,13 @@ export function friendlyAuthError(err: unknown): string {
   const raw = (err instanceof Error ? err.message : String(err ?? "")).toLowerCase();
   if (!raw) return "Something went wrong. Please try again.";
 
+  // Email send failures (SMTP misconfigured / provider rejecting) — Supabase
+  // returns "Error sending confirmation email" / "...recovery email".
+  if (raw.includes("error sending") || raw.includes("sending confirmation") ||
+      raw.includes("sending recovery") || raw.includes("sending magic") ||
+      raw.includes("unexpected_failure"))
+    return "We couldn't send the email just now. Please try again in a minute — if it keeps happening, contact support.";
+
   if (raw.includes("invalid login credentials"))
     return "Incorrect email or password.";
   if (raw.includes("email not confirmed"))
@@ -27,7 +34,7 @@ export function friendlyAuthError(err: unknown): string {
     return "This sign-in method isn't available yet. Please use email, or contact support.";
   if (raw.includes("network") || raw.includes("failed to fetch") || raw.includes("load failed"))
     return "Network error. Check your connection and try again.";
-  if (raw.includes("email link is invalid") || raw.includes("confirmation"))
+  if (raw.includes("email link is invalid"))
     return "That verification link is invalid or expired. Please request a new code.";
 
   return "Something went wrong. Please try again.";
