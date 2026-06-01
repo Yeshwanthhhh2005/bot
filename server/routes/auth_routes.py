@@ -84,10 +84,15 @@ async def get_me(current_user: TokenData = Depends(get_current_user)) -> MeRespo
     async with pool.acquire() as conn:
         # Upsert user — INSERT on first login, UPDATE email on subsequent logins.
         # Track is_new_user by checking if the row was just inserted (xmax = 0).
+        # username is set to the (globally unique) Supabase user id, NOT the
+        # email: the email isn't unique across providers, so if the same person
+        # signs in via email and later Google/GitHub (separate identities),
+        # username=email would hit the UNIQUE(username) constraint and 500.
+        # The id is always unique, so this stays collision-free.
         user_row = await conn.fetchrow(
             """
             INSERT INTO users (id, email, username)
-            VALUES ($1, $2, $2)
+            VALUES ($1, $2, $1::text)
             ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email
             RETURNING id, email, onboarding_completed, (xmax = 0) AS is_new_insert
             """,
