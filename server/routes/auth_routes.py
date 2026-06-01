@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from jose import jwt as jose_jwt
 from pydantic import BaseModel, Field
 
@@ -70,7 +70,15 @@ async def debug_token(request: Request) -> dict:
 
 
 @router.get("/me", response_model=MeResponse)
-async def get_me(current_user: TokenData = Depends(get_current_user)) -> MeResponse:
+async def get_me(
+    intent: str | None = Query(
+        None,
+        description="Sign-in intent. 'login' rejects accounts that don't exist yet "
+        "(so social login can't silently register people on the Login page). "
+        "'signup' (or no value) creates the account as usual.",
+    ),
+    current_user: TokenData = Depends(get_current_user),
+) -> MeResponse:
     """
     Called by the frontend after every Supabase login or session restore.
     - Upserts the user in our users table (keyed by Supabase UUID).
@@ -82,6 +90,20 @@ async def get_me(current_user: TokenData = Depends(get_current_user)) -> MeRespo
     except RuntimeError:
         raise HTTPException(503, detail="Database not available")
     async with pool.acquire() as conn:
+        # Login intent: if this Supabase identity has no account in our DB yet,
+        # do NOT create one. Supabase OAuth always creates an auth user on first
+        # "Continue with Google/GitHub", which would otherwise silently register
+        # anyone who clicks the button on the Login page. Reject instead so the
+        # frontend can sign them out and show "no account — please sign up".
+        # Signup-intent (and unspecified intent, e.g. internal API calls) create
+        # the account normally below.
+        if intent == "login":
+            already_exists = await conn.fetchval(
+                "SELECT 1 FROM users WHERE id = $1", current_user.user_id
+            )
+            if not already_exists:
+                raise HTTPException(status_code=403, detail={"code": "not_registered"})
+
         # Upsert user — INSERT on first login, UPDATE email on subsequent logins.
         # Track is_new_user by checking if the row was just inserted (xmax = 0).
         # username is set to the (globally unique) Supabase user id, NOT the

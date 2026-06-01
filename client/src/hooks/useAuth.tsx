@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect, ReactNode } from "react";
+import { createContext, useContext, useState, useEffect, useRef, ReactNode } from "react";
 import { useLocation } from "wouter";
 import { supabase } from "@/lib/supabase";
 import type { Session } from "@supabase/supabase-js";
@@ -34,6 +34,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [isNewUser, setIsNewUser] = useState(false);
   const [onboardingCompleted, setOnboardingCompleted] = useState(false);
   const [, setLocation] = useLocation();
+  // Guards against syncing the same session twice (getSession + onAuthStateChange
+  // both fire on an OAuth return). Keyed by access token so a refreshed token
+  // still re-syncs.
+  const syncedTokenRef = useRef<string | null>(null);
 
   const setProjectId = (id: string) => {
     setProjectIdState(id);
@@ -42,6 +46,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   async function syncWithBackend(session: Session) {
     const accessToken = session.access_token;
+    if (syncedTokenRef.current === accessToken) return; // already handled this session
+    syncedTokenRef.current = accessToken;
+
     localStorage.setItem(TOKEN_KEY, accessToken);
     setToken(accessToken);
     const email = session.user.email ?? "";
@@ -50,10 +57,34 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       || email.split("@")[0];
     setUser({ id: session.user.id, email, name });
 
+    // If this sync follows an OAuth click, the originating page told us whether
+    // to allow account creation. It's one-shot: consume it now.
+    const intent = sessionStorage.getItem("oauth_intent");
+    sessionStorage.removeItem("oauth_intent");
+    const url = intent === "login" || intent === "signup"
+      ? `/api/auth/me?intent=${intent}`
+      : "/api/auth/me";
+
     try {
-      const res = await fetch("/api/auth/me", {
+      const res = await fetch(url, {
         headers: { Authorization: `Bearer ${accessToken}` },
       });
+
+      // Login page + unregistered Google/GitHub account → backend refuses to
+      // create one. Sign back out and bounce to /login with a clear message
+      // instead of dropping them into a half-created dashboard.
+      if (res.status === 403) {
+        const body = await res.json().catch(() => null);
+        const code = body?.detail?.code ?? body?.code;
+        if (code === "not_registered") {
+          sessionStorage.setItem("auth_notice", "no_account");
+          syncedTokenRef.current = null;
+          await supabase.auth.signOut();
+          setLocation("/login");
+          return;
+        }
+      }
+
       if (res.ok) {
         const data = await res.json();
         if (data.default_project_id) {
@@ -104,6 +135,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (session) {
         syncWithBackend(session);
       } else {
+        syncedTokenRef.current = null;
         localStorage.removeItem(TOKEN_KEY);
         localStorage.removeItem(PROJECT_KEY);
         setToken(null);
@@ -118,6 +150,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logout = async () => {
+    syncedTokenRef.current = null;
     await supabase.auth.signOut();
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(PROJECT_KEY);

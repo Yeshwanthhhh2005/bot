@@ -28,9 +28,18 @@ function GoogleIcon() {
 export function OAuthButtons({
   onError,
   redirectTo = "/app/widget",
+  intent = "login",
 }: {
   onError?: (message: string) => void;
   redirectTo?: string;
+  /**
+   * "login"  — only existing accounts may sign in; unregistered Google/GitHub
+   *            accounts are rejected ("no account, please sign up").
+   * "signup" — first-time Google/GitHub sign-in creates the account.
+   * Stored in sessionStorage and read back after the OAuth redirect by
+   * AuthProvider.syncWithBackend, which forwards it to /api/auth/me.
+   */
+  intent?: "login" | "signup";
 }) {
   const [loading, setLoading] = useState<"google" | "github" | null>(null);
 
@@ -38,6 +47,9 @@ export function OAuthButtons({
     setLoading(provider);
     onError?.("");
     try {
+      // Remember which page started the OAuth flow so the post-redirect sync
+      // knows whether to allow account creation.
+      sessionStorage.setItem("oauth_intent", intent);
       const { error } = await supabase.auth.signInWithOAuth({
         provider,
         options: { redirectTo: `${window.location.origin}${redirectTo}` },
@@ -46,6 +58,9 @@ export function OAuthButtons({
       // below runs. An error here means the provider isn't configured.
       if (error) throw error;
     } catch (e) {
+      // Redirect never happened — drop the stored intent so it can't leak into
+      // a later sync.
+      sessionStorage.removeItem("oauth_intent");
       onError?.(friendlyAuthError(e));
       setLoading(null);
     }

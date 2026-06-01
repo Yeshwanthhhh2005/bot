@@ -71,6 +71,8 @@ export default function Signup() {
     ev.preventDefault();
     setFormError(null);
     if (!validate()) return;
+    // Email signup is not an OAuth flow — clear any stale OAuth intent.
+    sessionStorage.removeItem("oauth_intent");
     setIsLoading(true);
     try {
       const { data, error: authError } = await supabase.auth.signUp({
@@ -213,7 +215,7 @@ export default function Signup() {
                 </Button>
               </form>
 
-              <OAuthButtons onError={setFormError} />
+              <OAuthButtons intent="signup" onError={setFormError} />
 
               <div className="mt-6 text-center text-sm">
                 <span className="text-muted-foreground">Already have an account? </span>

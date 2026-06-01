@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Link, useLocation } from "wouter";
 import { motion } from "framer-motion";
 import { ArrowRight } from "lucide-react";
@@ -16,6 +16,15 @@ export default function Login() {
   const [isLoading, setIsLoading] = useState(false);
   const [resetSent, setResetSent] = useState(false);
   const [resetting, setResetting] = useState(false);
+
+  // Show a message if we were bounced here after trying to sign in with an
+  // unregistered Google/GitHub account.
+  useEffect(() => {
+    if (sessionStorage.getItem("auth_notice") === "no_account") {
+      sessionStorage.removeItem("auth_notice");
+      setError("No account found for that Google/GitHub account. Please sign up first.");
+    }
+  }, []);
 
   const handleForgotPassword = async () => {
     const emailInput = document.getElementById("email") as HTMLInputElement;
@@ -40,6 +49,9 @@ export default function Login() {
     e.preventDefault();
     setError(null);
     setIsLoading(true);
+    // Email login is not an OAuth flow — drop any stale OAuth intent so it
+    // can't reach the backend sync.
+    sessionStorage.removeItem("oauth_intent");
 
     const form = e.currentTarget;
     const email = (form.elements.namedItem("email") as HTMLInputElement).value;
@@ -148,7 +160,7 @@ export default function Login() {
             </div>
           </form>
 
-          <OAuthButtons onError={setError} />
+          <OAuthButtons intent="login" onError={setError} />
 
           <div className="mt-6 text-center text-sm">
             <span className="text-muted-foreground">Don't have an account? </span>
