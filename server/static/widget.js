@@ -1501,11 +1501,10 @@
   }
 
   // ── Load config ──────────────────────────────────────────────────────────────
-  function loadConfig(cb) {
-    var url = apiBase + "/api/widget/config" + (projectId ? "?project_id=" + encodeURIComponent(projectId) : "");
-    fetch(url, { method: "GET", headers: { Accept: "application/json" } })
-      .then(function (res) { return res.ok ? res.json() : Promise.resolve(null); })
-      .then(function (data) {
+  var CFG_CACHE_KEY = "botgpt_cfg_" + (projectId || "");
+  // Apply a config payload (from the server, or the last-known-good cache)
+  // onto the live `config` object and (re)inject any custom CSS.
+  function applyConfigData(data) {
         if (data) {
           config.bot_name        = data.bot_name        || "Assistant";
           config.avatar_url      = data.avatar_url      || "";
@@ -1567,9 +1566,43 @@
             document.head.appendChild(customStyle);
           }
         }
+  }
+
+  function loadConfig(cb, _attempt) {
+    _attempt = _attempt || 0;
+    var url = apiBase + "/api/widget/config" + (projectId ? "?project_id=" + encodeURIComponent(projectId) : "");
+    fetch(url, { method: "GET", headers: { Accept: "application/json" } })
+      .then(function (res) {
+        // Treat any non-2xx (cold-start 503, transient 5xx) as a failure so we
+        // retry / fall back to the saved design instead of rendering defaults.
+        if (!res.ok) throw new Error("config HTTP " + res.status);
+        return res.json();
+      })
+      .then(function (data) {
+        if (data) {
+          applyConfigData(data);
+          // Remember the last design that loaded successfully on this browser
+          // so a later transient failure never reverts the widget to defaults.
+          try { localStorage.setItem(CFG_CACHE_KEY, JSON.stringify(data)); } catch (_) {}
+        }
         if (typeof cb === "function") cb();
       })
-      .catch(function () { if (typeof cb === "function") cb(); });
+      .catch(function () {
+        // Never silently revert to the built-in defaults. Reuse the last
+        // design that successfully loaded on this browser. Only a visitor who
+        // has NEVER loaded a config keeps the defaults — and we retry a couple
+        // of times first (handles cold-start 503s) to avoid even that.
+        var usedCache = false;
+        try {
+          var cached = localStorage.getItem(CFG_CACHE_KEY);
+          if (cached) { applyConfigData(JSON.parse(cached)); usedCache = true; }
+        } catch (_) {}
+        if (!usedCache && _attempt < 2) {
+          setTimeout(function () { loadConfig(cb, _attempt + 1); }, 500 * (_attempt + 1));
+          return;
+        }
+        if (typeof cb === "function") cb();
+      });
   }
 
   // ── Init ─────────────────────────────────────────────────────────────────────
