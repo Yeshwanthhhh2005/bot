@@ -1689,6 +1689,48 @@ def _safe_for_prompt(text: str, *, limit: int) -> str:
     return s
 
 
+async def _enforce_input_guards(pool, project_id: UUID, pid_str: str, cc: dict, text: str) -> str:
+    """Apply the Behavior-page PII + content-moderation settings to an inbound
+    user message. Shared by the streaming and non-streaming widget endpoints so
+    both honor `pii_mode` and `moderation_level` identically.
+
+    Returns the (possibly PII-masked) text; raises HTTPException(400) when the
+    message must be blocked (pii_mode=block, or moderation flagged at the
+    configured level).
+    """
+    pii_mode = (cc.get("pii_mode") or "off").strip()
+    mod_level = (cc.get("moderation_level") or "off").strip()
+
+    if pii_mode != "off" and text:
+        from server.pii import detect_pii, mask_pii
+        findings = detect_pii(text)
+        if findings:
+            # Throttle PII audit-log writes to at most 1 row per project/minute.
+            import time as _time, asyncio as _asyncio
+            from server.audit import log_audit as _log_audit
+            _now = _time.monotonic()
+            if _now - _pii_audit_last.get(pid_str, 0.0) >= _PII_AUDIT_INTERVAL_SEC:
+                _pii_audit_last[pid_str] = _now
+                _asyncio.create_task(_log_audit(
+                    pool, user_id=None, project_id=project_id,
+                    action="pii.detected", resource_type="widget_query",
+                    details={"pii_types": list({f["type"] for f in findings}), "mode": pii_mode},
+                ))
+            if pii_mode == "block":
+                raise HTTPException(400, detail="Your message contains personal information that cannot be processed.")
+            if pii_mode == "mask":
+                text = mask_pii(text)
+            # mode == "detect": pipeline sees original text
+
+    if mod_level != "off" and text:
+        from server.moderation import check_moderation
+        mod = await check_moderation(text)
+        if mod["flagged"] and (mod_level == "strict" or mod["severe"]):
+            raise HTTPException(400, detail="Your message was flagged and cannot be processed.")
+
+    return text
+
+
 @router.post("/api/widget/query", response_model=WidgetQueryOut)
 async def widget_query(request: Request, req: WidgetQueryIn, background_tasks: BackgroundTasks) -> WidgetQueryOut:
     """
@@ -1803,43 +1845,7 @@ async def widget_query(request: Request, req: WidgetQueryIn, background_tasks: B
     # ── PII detection / moderation (before pipeline) ──────────────────────────
     _raw_cc = owner_row["chatbot_config"]
     _cc = json.loads(_raw_cc) if isinstance(_raw_cc, str) else (_raw_cc or {})
-    _pii_mode = (_cc.get("pii_mode") or "off").strip()
-    _mod_level = (_cc.get("moderation_level") or "off").strip()
-
-    if _pii_mode != "off":
-        from server.pii import detect_pii, mask_pii
-        _pii_findings = detect_pii(clean_question)
-        if _pii_findings:
-            # Bug 8 fix: throttle PII audit-log writes to at most 1 row per
-            # project per minute. Without this, a flood of PII-bearing turns
-            # would also flood audit_log (and Postgres write traffic).
-            import time as _time, asyncio as _asyncio
-            from server.audit import log_audit as _log_audit
-            _now = _time.monotonic()
-            _last = _pii_audit_last.get(_pid_str, 0.0)
-            if _now - _last >= _PII_AUDIT_INTERVAL_SEC:
-                _pii_audit_last[_pid_str] = _now
-                _asyncio.create_task(_log_audit(
-                    pool,
-                    user_id=None,
-                    project_id=req.project_id,
-                    action="pii.detected",
-                    resource_type="widget_query",
-                    details={"pii_types": list({f["type"] for f in _pii_findings}), "mode": _pii_mode},
-                ))
-            if _pii_mode == "block":
-                raise HTTPException(400, detail="Your message contains personal information that cannot be processed.")
-            if _pii_mode == "mask":
-                clean_question = mask_pii(clean_question)
-            # mode == "detect": pipeline sees original text
-
-    if _mod_level != "off":
-        from server.moderation import check_moderation
-        _mod = await check_moderation(clean_question)
-        if _mod["flagged"]:
-            if _mod_level == "strict" or _mod["severe"]:
-                raise HTTPException(400, detail="Your message was flagged and cannot be processed.")
-            # low mode: only block severe categories (already checked above)
+    clean_question = await _enforce_input_guards(pool, req.project_id, _pid_str, _cc, clean_question)
 
     # ── Delegate to shared pipeline ───────────────────────────────────────────
     from server.channels.pipeline import process_query
@@ -2090,6 +2096,14 @@ async def widget_query_stream(request: Request, req: WidgetStreamIn) -> Streamin
         handoff_triggers = []
 
     pii_mode: str = (cfg.get("pii_mode") or "off").strip()
+
+    # Apply the same PII + content-moderation guards as the non-streaming
+    # endpoint, so the Behavior-page settings work identically for streaming
+    # (paid) users. Runs before small-talk/canned/cache fast-paths so a blocked
+    # or flagged message never gets any reply, and masks PII for every tier
+    # (not just the agentic loop). Safe to raise here — the SSE stream hasn't
+    # started yet (same place check_agentic_call_quota raises below).
+    clean_question = await _enforce_input_guards(pool, req.project_id, str(req.project_id), cfg, clean_question)
 
     # Enforce agentic quota (skipped in test mode — quota still logged via turn_stats)
     if bot_type == "agentic" and not is_test_mode:
