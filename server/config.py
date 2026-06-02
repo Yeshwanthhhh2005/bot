@@ -77,7 +77,8 @@ class Settings(BaseSettings):
     # client/src/pages/dashboard/upload.tsx — the two MUST stay in sync, or
     # users get "File type not allowed: .md" on perfectly valid uploads.
     allowed_upload_extensions: tuple[str, ...] = (
-        ".pdf", ".docx", ".csv", ".txt", ".xlsx", ".md", ".html", ".htm", ".json",
+        ".pdf", ".docx", ".xlsx", ".csv", ".tsv", ".txt", ".log",
+        ".md", ".markdown", ".html", ".htm", ".xml", ".json", ".yaml", ".yml",
     )
 
     # Phase 3: embeddings (OpenAI text-embedding-3-small; 1536 dimensions)

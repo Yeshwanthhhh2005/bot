@@ -67,7 +67,10 @@ async def _verify_project_ownership(pool, project_id: UUID, user_id: UUID) -> No
     if not row:
         raise HTTPException(404, detail="Project not found")
 
-ALLOWED_EXTENSIONS = {".pdf", ".docx", ".csv", ".txt", ".xlsx", ".md", ".html", ".htm", ".json"}
+ALLOWED_EXTENSIONS = {
+    ".pdf", ".docx", ".xlsx", ".csv", ".tsv", ".txt", ".log",
+    ".md", ".markdown", ".html", ".htm", ".xml", ".json", ".yaml", ".yml",
+}
 
 # Global concurrency cap on parse+embed work so an upload burst can't blow memory
 # or saturate OpenAI.  Each task holds a whole file in RAM while parsing, so this
@@ -443,13 +446,35 @@ async def upload_documents(
     # *if* libmagic was built with the office-mime database; otherwise the
     # zip-internals check below (looks for `[Content_Types].xml`) is the
     # authoritative test.
+    # Map each sniffed MIME to the extensions it may legitimately carry. The
+    # check below only rejects when the sniff maps to a set the file's
+    # extension is NOT in (extension-spoof), so binary formats stay strict
+    # (a real PDF must sniff as application/pdf, etc.).
+    #
+    # All the text-based formats (.txt/.csv/.md/.html/.htm/.json) are very
+    # commonly sniffed by libmagic as "text/plain" regardless of their real
+    # extension, so every text extension is accepted under text/plain (and the
+    # more specific text sniffs). These are all parsed strictly as text by
+    # server/parsing.py, so there is no spoof/exec risk in being lenient here.
+    # Previously text/plain only allowed {.txt,.csv}, which silently rejected
+    # perfectly valid .md / .json / .html uploads the UI advertises as supported.
+    _TEXT_EXTS = {".txt", ".csv", ".tsv", ".log", ".md", ".markdown",
+                  ".html", ".htm", ".xml", ".json", ".yaml", ".yml"}
     _ALLOWED_MIME = {
         "application/pdf": {".pdf"},
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document": {".docx"},
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {".xlsx"},
-        "text/plain": {".txt", ".csv"},
+        "text/plain": _TEXT_EXTS,
         "text/csv": {".csv"},
+        "text/tab-separated-values": {".tsv"},
         "application/csv": {".csv"},
+        "text/markdown": {".md", ".markdown", ".txt"},
+        "text/html": {".html", ".htm", ".xml"},
+        "application/xhtml+xml": {".html", ".htm"},
+        "text/xml": {".html", ".htm", ".xml"},
+        "application/xml": {".html", ".htm", ".xml"},
+        "application/json": {".json"},
+        "text/json": {".json"},
     }
     # MIME types we explicitly accept as a generic zip but require the
     # zip-internals check to differentiate (see below). When the sniff is
@@ -1003,11 +1028,13 @@ async def scrape_url(
         from server.usage import get_plan_for_user
         plan = await get_plan_for_user(pool, current_user.user_id)
         plan_id = plan.get("id", "free")
-        # Plan-based minimum sync intervals
-        _min_interval = {"growth": 24, "pro": 12, "business": 6, "scale": 6, "enterprise": 6}
+        # Plan-based minimum sync intervals. Keyed to the plans that actually
+        # allow URL scraping (basic+); "growth" was a stale name that 403'd
+        # real basic/standard subscribers who CAN scrape.
+        _min_interval = {"basic": 24, "standard": 12, "pro": 12, "business": 6, "scale": 6, "enterprise": 6}
         min_h = _min_interval.get(plan_id)
         if min_h is None:
-            raise HTTPException(403, detail="Auto-sync is not available on your current plan. Upgrade to Growth or higher.")
+            raise HTTPException(403, detail="Auto-sync is not available on your current plan. Upgrade to Basic or higher.")
         if sync_interval not in (6, 12, 24, 48, 72, 168):
             raise HTTPException(400, detail="sync_interval_hours must be one of: 6, 12, 24, 48, 72, 168")
         if sync_interval < min_h:

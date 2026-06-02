@@ -23,7 +23,7 @@ const API = "/api/documents";
 const UPLOAD_URL = "/api/documents/upload";
 const SCRAPE_URL = "/api/documents/scrape";
 const MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024;
-const ALLOWED_EXTENSIONS = [".pdf", ".docx", ".csv", ".txt", ".xlsx", ".md", ".html", ".htm", ".json"];
+const ALLOWED_EXTENSIONS = [".pdf", ".docx", ".xlsx", ".csv", ".tsv", ".txt", ".log", ".md", ".markdown", ".html", ".htm", ".xml", ".json", ".yaml", ".yml"];
 
 function isAllowedFile(file: File): boolean {
   const name = file.name.toLowerCase();
@@ -32,7 +32,7 @@ function isAllowedFile(file: File): boolean {
 
 function validateFiles(files: File[]): string | null {
   for (const f of files) {
-    if (!isAllowedFile(f)) return `"${f.name}" has an unsupported format. Use PDF, DOCX, CSV, TXT, XLSX, MD, HTML, or JSON.`;
+    if (!isAllowedFile(f)) return `"${f.name}" has an unsupported format. Use PDF, DOCX, XLSX, CSV/TSV, TXT, MD, HTML, XML, JSON, or YAML.`;
     if (f.size > MAX_FILE_SIZE_BYTES) return `"${f.name}" is too large. Maximum size is 50MB.`;
   }
   return null;
@@ -453,7 +453,7 @@ export default function FileUpload() {
     e.preventDefault(); setIsDragging(false); setValidationError(null);
     const all = Array.from(e.dataTransfer.files);
     const dropped = all.filter(isAllowedFile);
-    if (dropped.length === 0) { if (all.length > 0) setValidationError("Only PDF, DOCX, XLSX, CSV, TXT, MD, HTML, and JSON files are supported."); return; }
+    if (dropped.length === 0) { if (all.length > 0) setValidationError("Only document and text files are supported (PDF, DOCX, XLSX, CSV/TSV, TXT, MD, HTML, XML, JSON, YAML)."); return; }
     const err = validateFiles(dropped);
     if (err) { setValidationError(err); return; }
     uploadMutation.mutate(dropped);
@@ -508,7 +508,7 @@ export default function FileUpload() {
             <Globe className="w-6 h-6 text-primary" />
           </div>
           <div className="space-y-1">
-            <p className="font-medium text-foreground">URL scraping requires a Growth plan or higher</p>
+            <p className="font-medium text-foreground">URL scraping requires a Basic plan or higher</p>
             <p className="text-sm text-muted-foreground">Upgrade to import content directly from URLs and sitemaps.</p>
           </div>
           <a
@@ -682,11 +682,13 @@ export default function FileUpload() {
           <FormatBadge label="XLSX" color="text-green-400" />
           <FormatBadge label="MD" color="text-purple-400" />
           <FormatBadge label="HTML" color="text-orange-400" />
+          <FormatBadge label="XML" color="text-orange-300" />
           <FormatBadge label="JSON" color="text-cyan-400" />
-          <span className="text-xs text-muted-foreground ml-1">· Max 50 MB</span>
+          <FormatBadge label="YAML" color="text-pink-400" />
+          <span className="text-xs text-muted-foreground ml-1">· TSV, LOG too · Max 50 MB</span>
         </div>
 
-        <input ref={fileInputRef} type="file" accept=".pdf,.docx,.csv,.txt,.xlsx,.md,.html,.htm,.json" multiple className="hidden" onChange={handleSelectFiles} />
+        <input ref={fileInputRef} type="file" accept=".pdf,.docx,.xlsx,.csv,.tsv,.txt,.log,.md,.markdown,.html,.htm,.xml,.json,.yaml,.yml" multiple className="hidden" onChange={handleSelectFiles} />
 
         <Button
           variant="secondary"

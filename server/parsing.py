@@ -83,8 +83,24 @@ def parse_csv(path: Path) -> str:
 
 
 def parse_txt(path: Path) -> str:
-    """Read and clean plain text file."""
+    """Read and clean a plain-text file (also used for .log/.yaml/.yml)."""
     return _clean_text(path.read_text(encoding="utf-8", errors="replace"))
+
+
+def parse_tsv(path: Path) -> str:
+    """Extract a tab-separated file like CSV: 'Header1: value, Header2: value'."""
+    with open(path, newline="", encoding="utf-8", errors="replace") as f:
+        reader = csv.reader(f, delimiter="\t")
+        rows = list(reader)
+    if not rows:
+        return ""
+    headers = [h.strip() for h in rows[0]]
+    lines: list[str] = [", ".join(headers)]
+    for row in rows[1:]:
+        pairs = [f"{h}: {v.strip()}" for h, v in zip(headers, row) if v.strip()]
+        if pairs:
+            lines.append(", ".join(pairs))
+    return _clean_text("\n".join(lines))
 
 
 def parse_xlsx(path: Path) -> str:
@@ -184,11 +200,17 @@ def parse_document(path: Path, suffix: str) -> str:
         ".pdf":  parse_pdf,
         ".docx": parse_docx,
         ".csv":  parse_csv,
+        ".tsv":  parse_tsv,
         ".txt":  parse_txt,
+        ".log":  parse_txt,
+        ".yaml": parse_txt,
+        ".yml":  parse_txt,
         ".xlsx": parse_xlsx,
         ".md":   parse_md,
+        ".markdown": parse_md,
         ".html": parse_html,
         ".htm":  parse_html,
+        ".xml":  parse_html,
         ".json": parse_json,
     }
     parser = parsers.get(suffix)
