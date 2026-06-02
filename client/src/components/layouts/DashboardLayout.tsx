@@ -23,6 +23,7 @@ import { LowQueryBanner } from "@/components/QueryCounter";
 import { PlanUsageCard } from "@/components/PlanUsageCard";
 import { AutoQueriesExhausted } from "@/components/QueriesExhaustedModal";
 import OnboardingWizard from "@/components/OnboardingWizard";
+import ProfileSetup from "@/components/ProfileSetup";
 import { NotificationBell } from "@/components/NotificationBell";
 import { isComingSoon, isComingSoonByHref } from "@/config/featureFlags";
 
@@ -515,7 +516,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const [location] = useLocation();
   const [isMobileOpen, setIsMobileOpen] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(false);
-  const { user, logout, token, projectId, isNewUser, onboardingCompleted } = useAuth();
+  const { user, logout, token, projectId, isNewUser, onboardingCompleted, needsProfile, markProfileComplete } = useAuth();
 
   // Show onboarding wizard for new users who haven't completed it yet
   const shouldShowOnboarding = (isNewUser || !onboardingCompleted) && isNewUser;
@@ -545,8 +546,12 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
   return (
     <div className="min-h-screen bg-background flex selection:bg-primary/20">
+      {/* Profile step for Google/GitHub users (collects what the signup form would).
+          Shows first; the product onboarding wizard follows once it's done. */}
+      {needsProfile && <ProfileSetup onDone={markProfileComplete} />}
+
       {/* Onboarding wizard (shown once on first login) */}
-      {(shouldShowOnboarding || showOnboarding) && (
+      {!needsProfile && (shouldShowOnboarding || showOnboarding) && (
         <OnboardingWizard onDone={() => setShowOnboarding(false)} />
       )}
 

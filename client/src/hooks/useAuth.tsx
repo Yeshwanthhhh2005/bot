@@ -23,6 +23,10 @@ interface AuthContextType {
    *  so a user is never shown the app before the backend account exists. */
   accountReady: boolean;
   isNewUser: boolean;
+  /** True for a Google/GitHub user who hasn't filled in the profile details
+   *  (business name) that the email signup form collects. */
+  needsProfile: boolean;
+  markProfileComplete: () => void;
   onboardingCompleted: boolean;
   markOnboardingComplete: () => Promise<void>;
   logout: () => Promise<void>;
@@ -37,6 +41,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [isLoading, setIsLoading] = useState(true);
   const [accountReady, setAccountReady] = useState(false);
   const [isNewUser, setIsNewUser] = useState(false);
+  const [needsProfile, setNeedsProfile] = useState(false);
   const [onboardingCompleted, setOnboardingCompleted] = useState(false);
   const [, setLocation] = useLocation();
   // Guards against syncing the same session twice (getSession + onAuthStateChange
@@ -61,6 +66,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       || (session.user.user_metadata?.full_name as string | undefined)
       || email.split("@")[0];
     setUser({ id: session.user.id, email, name });
+
+    // Google/GitHub users skip the email signup form, so they have no business
+    // name yet. Flag them so we can collect it once, right after login.
+    const provider = (session.user.app_metadata as { provider?: string } | undefined)?.provider;
+    const isOAuth = provider === "google" || provider === "github";
+    const hasBusiness = !!(session.user.user_metadata as { business_name?: string } | undefined)?.business_name;
+    setNeedsProfile(isOAuth && !hasBusiness);
 
     // If this sync follows an OAuth click, the originating page told us whether
     // to allow account creation. It's one-shot: consume it now.
@@ -121,6 +133,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }
 
+  const markProfileComplete = () => setNeedsProfile(false);
+
   const markOnboardingComplete = async () => {
     setIsNewUser(false);
     setOnboardingCompleted(true);
@@ -160,6 +174,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setUser(null);
         setProjectIdState(null);
         setIsNewUser(false);
+        setNeedsProfile(false);
         setOnboardingCompleted(false);
         setAccountReady(false);
       }
@@ -191,6 +206,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isLoading,
       accountReady,
       isNewUser,
+      needsProfile,
+      markProfileComplete,
       onboardingCompleted,
       markOnboardingComplete,
       logout,
