@@ -14,7 +14,7 @@ const CONTENT: Record<Doc, { title: string; sections: { h: string; p: string }[]
       { h: "2. The service", p: "BotBlend lets you build AI chatbots (FAQ and agentic) from your own content and embed them on your website and channels. You are responsible for the content you upload and for how your bots respond to your users." },
       { h: "3. Accounts", p: "You must provide accurate signup information, keep your credentials secure, and are responsible for activity under your account. You must be able to form a binding contract to use the service." },
       { h: "4. Acceptable use", p: "Do not use BotBlend for unlawful, harmful, infringing, or abusive purposes, to send spam, or to upload content you do not have the rights to. We may suspend accounts that violate these terms." },
-      { h: "5. Plans & billing", p: "Paid plans are billed monthly in INR via Razorpay and renew until cancelled. Your query quota resets each billing cycle. Pay-as-you-go is a prepaid wallet charged per query. See the Refund Policy for refunds." },
+      { h: "5. Plans & billing", p: "Paid plans are billed monthly in INR via Razorpay and renew until cancelled. You can cancel anytime to stop future charges and keep access until the end of the current cycle. Your query quota resets each billing cycle. Pay-as-you-go is a prepaid wallet charged per query. All payments are non-refundable; see the Refund Policy." },
       { h: "6. Availability & changes", p: "We work to keep the service available but provide it on an as-is basis without warranties. We may update features and these terms; continued use after changes means you accept them." },
       { h: "7. Contact", p: "Questions about these terms? Contact us through the support options in your dashboard." },
     ],
@@ -33,10 +33,10 @@ const CONTENT: Record<Doc, { title: string; sections: { h: string; p: string }[]
   refund: {
     title: "Refund Policy",
     sections: [
-      { h: "Refunds are available", p: "We want you to be satisfied. If something isn't right, reach out and we'll make it fair." },
-      { h: "Monthly subscriptions", p: "You can cancel anytime and you won't be charged again. If you were charged for a cycle you didn't intend to renew, contact us within 7 days of the charge for a refund of that cycle, provided usage was minimal." },
-      { h: "Pay-as-you-go wallet", p: "Unused prepaid pay-as-you-go balance is refundable on request. We refund the remaining unused balance; queries already consumed are non-refundable." },
-      { h: "How to request", p: "Contact us through the support options in your dashboard with your account email and the charge in question. Refunds are issued to your original Razorpay payment method, typically within 5–7 business days." },
+      { h: "No refunds", p: "All payments to BotBlend are final and non-refundable. This includes monthly subscriptions, top-ups, and pay-as-you-go wallet credits. Please review your plan carefully before purchasing." },
+      { h: "Cancel anytime", p: "You can cancel your subscription at any time from your dashboard. Cancelling stops all future charges and you keep access until the end of your current billing cycle. We will not charge you again after you cancel." },
+      { h: "No partial or unused-balance refunds", p: "We do not refund unused queries, remaining wallet balance, or partial billing periods. After cancellation, any remaining allowance expires at the end of the current cycle." },
+      { h: "Charged in error?", p: "If you believe you were charged incorrectly, contact us through the support options in your dashboard with your account email and the charge in question, and we will review it." },
     ],
   },
 };

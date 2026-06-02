@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { Link, useLocation } from "wouter";
 import { motion } from "framer-motion";
-import { ArrowRight, MailCheck } from "lucide-react";
+import { ArrowRight, MailCheck, Eye, EyeOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -25,6 +25,8 @@ export default function Signup() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirm, setShowConfirm] = useState(false);
   const [agreed, setAgreed] = useState(false);
   const [errors, setErrors] = useState<Errors>({});
   const [formError, setFormError] = useState<string | null>(null);
@@ -85,13 +87,22 @@ export default function Signup() {
         },
       });
       if (authError) throw authError;
+      // Supabase hides an already-registered (confirmed) email: it returns a
+      // user with an EMPTY identities array, no session and no error, and sends
+      // no email. Detect that and tell them to sign in, instead of dropping
+      // them on an OTP screen waiting for a code that will never arrive.
+      const alreadyRegistered = !!data.user && (data.user.identities?.length ?? 0) === 0;
+      if (alreadyRegistered) {
+        setFormError("This email is already registered. Please sign in instead.");
+        return;
+      }
       if (data.session) {
         setLocation("/app/widget");
         return;
       }
       setMode("otp");
       setResendIn(RESEND_SECONDS);
-      setOtpInfo(`We've sent a 6-digit verification code to ${email.trim()}. It expires in 10 minutes.`);
+      setOtpInfo(`We've sent a 6-digit verification code to ${email.trim()}. It expires in 5 minutes.`);
     } catch (err) {
       setFormError(friendlyAuthError(err));
     } finally {
@@ -128,7 +139,7 @@ export default function Signup() {
       const { error: rErr } = await supabase.auth.resend({ type: "signup", email: email.trim() });
       if (rErr) throw rErr;
       setResendIn(RESEND_SECONDS);
-      setOtpInfo("A new code is on its way. It expires in 10 minutes.");
+      setOtpInfo("A new code is on its way. It expires in 5 minutes.");
     } catch (err) {
       setOtpError(friendlyAuthError(err));
     }
@@ -182,12 +193,24 @@ export default function Signup() {
                 </div>
                 <div>
                   <Label htmlFor="password" className="text-muted-foreground">Password</Label>
-                  <Input id="password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} className={`mt-1 ${inputCls}`} placeholder="Create a password" />
+                  <div className="relative mt-1">
+                    <Input id="password" type={showPassword ? "text" : "password"} value={password} onChange={(e) => setPassword(e.target.value)} className={`${inputCls} pr-10`} placeholder="Create a password" />
+                    <button type="button" tabIndex={-1} onClick={() => setShowPassword((v) => !v)} aria-label={showPassword ? "Hide password" : "Show password"}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors">
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
                   {fieldErr("password")}
                 </div>
                 <div>
                   <Label htmlFor="confirm" className="text-muted-foreground">Confirm Password</Label>
-                  <Input id="confirm" type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)} className={`mt-1 ${inputCls}`} placeholder="Confirm your password" />
+                  <div className="relative mt-1">
+                    <Input id="confirm" type={showConfirm ? "text" : "password"} value={confirm} onChange={(e) => setConfirm(e.target.value)} className={`${inputCls} pr-10`} placeholder="Confirm your password" />
+                    <button type="button" tabIndex={-1} onClick={() => setShowConfirm((v) => !v)} aria-label={showConfirm ? "Hide password" : "Show password"}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors">
+                      {showConfirm ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
                   {fieldErr("confirm")}
                 </div>
 
@@ -200,11 +223,9 @@ export default function Signup() {
                     <span className="text-xs text-muted-foreground leading-relaxed">
                       I agree to BotBlend's{" "}
                       <a href="/terms" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">Terms of Service</a> and{" "}
-                      <a href="/privacy" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">Privacy Policy</a>. I understand that refunds are available as per our{" "}
-                      <a href="/refund" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">refund policy</a>.
+                      <a href="/privacy" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">Privacy Policy</a>.
                     </span>
                   </label>
-                  <p className="mt-1.5 text-xs text-emerald-500">✅ Refunds available — see our refund policy for details.</p>
                   {fieldErr("terms")}
                 </div>
 
@@ -245,7 +266,7 @@ export default function Signup() {
                   {verifying ? "Verifying..." : "Verify Email"}
                 </Button>
               </form>
-              <p className="mt-4 text-center text-xs text-muted-foreground">Your code expires in 10 minutes.</p>
+              <p className="mt-4 text-center text-xs text-muted-foreground">Your code expires in 5 minutes.</p>
               <div className="mt-2 text-center text-sm">
                 {resendIn > 0
                   ? <span className="text-muted-foreground">Resend code in {resendIn}s</span>
