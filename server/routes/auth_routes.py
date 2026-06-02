@@ -1,5 +1,5 @@
 """
-Auth routes for BotBlend (Supabase auth).
+Auth routes for BotPlexus (Supabase auth).
 
 Supabase handles signup/login on the frontend.
 This router provides:

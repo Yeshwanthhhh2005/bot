@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "botgpt"
 version = "1.0.0"
-description = "Official Python SDK for BotBlend"
+description = "Official Python SDK for BotPlexus"
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.9"

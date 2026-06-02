@@ -1,9 +1,9 @@
 /**
- * BotBlend JavaScript / TypeScript SDK
+ * BotPlexus JavaScript / TypeScript SDK
  *
  * Minimal usage:
- *   import { BotBlend } from "@botgpt/sdk";
- *   const bot = new BotBlend({ projectId: "proj_...", baseUrl: "https://your-instance.com" });
+ *   import { BotPlexus } from "@botgpt/sdk";
+ *   const bot = new BotPlexus({ projectId: "proj_...", baseUrl: "https://your-instance.com" });
  *   await bot.ask("How do I reset my password?");
  *
  * Streaming usage:
@@ -12,10 +12,10 @@
  *   }
  */
 
-export interface BotBlendOptions {
-  /** Your BotBlend project ID */
+export interface BotPlexusOptions {
+  /** Your BotPlexus project ID */
   projectId: string;
-  /** Base URL of your BotBlend deployment (no trailing slash) */
+  /** Base URL of your BotPlexus deployment (no trailing slash) */
   baseUrl: string;
   /** Optional: persist a session ID to maintain conversation context */
   sessionId?: string;
@@ -42,13 +42,13 @@ export interface StreamEvent {
   action_taken?: string | null;
 }
 
-export class BotBlend {
+export class BotPlexus {
   private projectId: string;
   private baseUrl: string;
   private sessionId: string | null;
   private timeoutMs: number;
 
-  constructor(options: BotBlendOptions) {
+  constructor(options: BotPlexusOptions) {
     this.projectId = options.projectId;
     this.baseUrl = options.baseUrl.replace(/\/$/, "");
     this.sessionId = options.sessionId ?? null;
@@ -92,7 +92,7 @@ export class BotBlend {
           result.sessionId = event.session_id;
         }
       } else if (event.type === "error") {
-        throw new Error(event.content ?? "Unknown BotBlend error");
+        throw new Error(event.content ?? "Unknown BotPlexus error");
       }
     }
 
@@ -117,7 +117,7 @@ export class BotBlend {
       } else if (event.type === "done" && event.session_id) {
         this.sessionId = event.session_id;
       } else if (event.type === "error") {
-        throw new Error(event.content ?? "Unknown BotBlend error");
+        throw new Error(event.content ?? "Unknown BotPlexus error");
       }
     }
   }
@@ -146,7 +146,7 @@ export class BotBlend {
     } catch (err: unknown) {
       clearTimeout(timer);
       if (err instanceof Error && err.name === "AbortError") {
-        throw new Error(`BotBlend request timed out after ${this.timeoutMs}ms`);
+        throw new Error(`BotPlexus request timed out after ${this.timeoutMs}ms`);
       }
       throw err;
     }
@@ -154,12 +154,12 @@ export class BotBlend {
     if (!response.ok) {
       clearTimeout(timer);
       const body = await response.text().catch(() => "");
-      throw new Error(`BotBlend HTTP ${response.status}: ${body}`);
+      throw new Error(`BotPlexus HTTP ${response.status}: ${body}`);
     }
 
     if (!response.body) {
       clearTimeout(timer);
-      throw new Error("BotBlend: response body is null");
+      throw new Error("BotPlexus: response body is null");
     }
 
     const reader = response.body.getReader();
@@ -192,4 +192,4 @@ export class BotBlend {
   }
 }
 
-export default BotBlend;
+export default BotPlexus;

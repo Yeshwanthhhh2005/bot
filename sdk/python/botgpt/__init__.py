@@ -1,3 +1,3 @@
-from .client import AskResult, AsyncBotBlend, BotBlend
+from .client import AskResult, AsyncBotPlexus, BotPlexus
 
-__all__ = ["BotBlend", "AsyncBotBlend", "AskResult"]
+__all__ = ["BotPlexus", "AsyncBotPlexus", "AskResult"]

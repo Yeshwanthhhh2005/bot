@@ -1,4 +1,4 @@
-"""Seed (or update) an admin user for the BotBlend admin console.
+"""Seed (or update) an admin user for the BotPlexus admin console.
 
 Usage:
     python -m scripts.seed_admin <email> <password> [--role super_admin] [--name "Full Name"] [--enable-2fa]
@@ -74,7 +74,7 @@ async def _run(email: str, password: str, role: str, name: str | None, enable_2f
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Seed/update an admin user for the BotBlend admin console.")
+    ap = argparse.ArgumentParser(description="Seed/update an admin user for the BotPlexus admin console.")
     ap.add_argument("email")
     ap.add_argument("password")
     ap.add_argument("--role", choices=ALL_ROLES, default="super_admin")

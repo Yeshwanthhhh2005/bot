@@ -57,7 +57,7 @@ def _get_client():
         _client = razorpay.Client(
             auth=(settings.razorpay_key_id, settings.razorpay_key_secret)
         )
-        _client.set_app_details({"title": "BotBlend", "version": "1.0"})
+        _client.set_app_details({"title": "BotPlexus", "version": "1.0"})
     return _client
 
 

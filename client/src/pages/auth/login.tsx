@@ -89,7 +89,7 @@ export default function Login() {
       <div className="sm:mx-auto sm:w-full sm:max-w-md z-10">
         <Link href="/">
           <div className="flex justify-center items-center gap-2 cursor-pointer mb-6">
-            <img src="/favicon.svg" alt="BotBlend" className="w-10 h-10 rounded-xl" />
+            <img src="/favicon.svg" alt="BotPlexus" className="w-10 h-10 rounded-xl" />
           </div>
         </Link>
         <h2 className="mt-2 text-center text-3xl font-semibold tracking-tight text-foreground">

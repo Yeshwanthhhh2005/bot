@@ -1,4 +1,4 @@
-# BotBlend Requirements Audit (PDF vs Codebase)
+# BotPlexus Requirements Audit (PDF vs Codebase)
 
 This document maps the **Product Vision & Technical Requirements** PDF to the implementation and verifies each item. Audit date: Phase 1–7 implementation complete.
 

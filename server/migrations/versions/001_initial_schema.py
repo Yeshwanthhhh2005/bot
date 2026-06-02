@@ -1,4 +1,4 @@
-"""Initial schema — full BotBlend database setup.
+"""Initial schema — full BotPlexus database setup.
 
 Revision ID: 001
 Revises:

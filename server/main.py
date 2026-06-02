@@ -1,5 +1,5 @@
 """
-FastAPI backend for BotBlend (Phase 1: Infrastructure & MVP).
+FastAPI backend for BotPlexus (Phase 1: Infrastructure & MVP).
 Serves API routes and, in production, static client + SPA fallback.
 
 Phase 2+ will use FastAPI BackgroundTasks (or Celery) for file parsing and embedding.
@@ -266,7 +266,7 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(
-    title="BotBlend API",
+    title="BotPlexus API",
     description=(
         "AI-powered customer support chatbot platform built on RAG. "
         "Upload documents and get a ready-to-embed chatbot. "
@@ -414,12 +414,13 @@ _WIDGET_CORS_PATH_PREFIXES = (
 # Headers the widget actually sends. Keep tight so a stray header doesn't
 # fail the preflight (which would manifest as a silent fetch error in the
 # browser console with no obvious cause).
-# Accept both the legacy X-BotGPT-* and the rebranded X-BotBlend-* header
-# names so existing customer integrations that copied an older widget
-# snippet keep working through the brand transition. Drop the legacy
-# names after a deprecation window.
+# Accept the current X-BotPlexus-* names plus the legacy X-BotGPT-* and
+# X-BotBlend-* (prior brand) names, so any widget snippet copied before the
+# rebrand keeps working through the transition. Drop the legacy names after a
+# deprecation window.
 _WIDGET_CORS_ALLOW_HEADERS = (
     "Content-Type, Authorization, "
+    "X-BotPlexus-Project-Id, X-BotPlexus-Test, "
     "X-BotBlend-Project-Id, X-BotBlend-Test, "
     "X-BotGPT-Project-Id, X-BotGPT-Test, "
     "X-Requested-With, Accept, Origin, Referer"
@@ -935,7 +936,7 @@ def index_html():
     if not _serve_spa:
         return JSONResponse(
             {
-                "message": "BotBlend API",
+                "message": "BotPlexus API",
                 "docs": "/docs",
                 "health": "/health",
                 "frontend": "In development, use the frontend at http://localhost:5173",

@@ -1,4 +1,4 @@
-# BotBlend — Load Testing & LLM Cost Analysis
+# BotPlexus — Load Testing & LLM Cost Analysis
 
 > **Document type:** synthetic analysis grounded in the current codebase.
 > **Method:** numbers below are derived by reading the actual pipeline
@@ -45,7 +45,7 @@
 
 ## PART 0 — Reality Check on the Brief
 
-The brief in the prompt assumes a generic 3-tier RAG architecture. BotBlend's
+The brief in the prompt assumes a generic 3-tier RAG architecture. BotPlexus's
 actual implementation differs in three load-bearing ways. Calling them out
 up front so the rest of the document makes sense.
 
@@ -191,7 +191,7 @@ chat traffic per backend pod (with current pool config).**
 
 **Pass criteria:** recovery < 2 min — **expected pass**. The system was
 hardened for this in the Production-Hardening sprint
-([memory/project_status.md](../../.claude/projects/c--Users-91807-Downloads-BotBlend/memory/project_status.md)).
+([memory/project_status.md](../../.claude/projects/c--Users-91807-Downloads-BotPlexus/memory/project_status.md)).
 
 #### Scenario 6 — Soak (100 VUs, 60 min)
 
@@ -375,7 +375,7 @@ these in for real. Below are the *modelled* averages.
 | Agentic, 3 tool round-trips (gpt-4o) | Tier 3b multi-iter | ~$0.012 |
 
 **Insight:** the "complex multi-part" case in the brief is not a separate
-tier in BotBlend — same `gpt-4o-mini` call, ~30% more output tokens. The
+tier in BotPlexus — same `gpt-4o-mini` call, ~30% more output tokens. The
 real cost step-changes happen when (a) the project flips to agentic, or
 (b) self-healing iterates ≥3 attempts.
 
@@ -412,7 +412,7 @@ Using the blended ~$0.00038 / query above:
 | 1,000,000 (after Tier-1 lift to 50%) | ~$240 | If semantic-cache hit-rate doubles |
 | 1,000,000 (with 10% agentic mix, all gpt-4o) | ~$1,030 | Agentic dominates the bill |
 
-**The brief's ~$800 figure assumed Tier-3 = gpt-4o.** With BotBlend
+**The brief's ~$800 figure assumed Tier-3 = gpt-4o.** With BotPlexus
 defaulting to gpt-4o-mini on the RAG path, the realistic 1M-query bill
 is **closer to $380**, *unless* agentic adoption rises — that's the line
 to watch.
@@ -420,7 +420,7 @@ to watch.
 ### 2.6 Revenue × cost margin per plan
 
 Using the query-pack pricing from migration 016
-([project_status.md](../../.claude/projects/c--Users-91807-Downloads-BotBlend/memory/project_status.md)):
+([project_status.md](../../.claude/projects/c--Users-91807-Downloads-BotPlexus/memory/project_status.md)):
 
 | Plan | Price (USD) | Queries | $ / query (revenue) | $ / query (LLM cost \[est.]) | Gross margin |
 |---|---|---|---|---|---|

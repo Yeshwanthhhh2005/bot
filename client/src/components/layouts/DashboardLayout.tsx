@@ -307,9 +307,9 @@ function NavContent({
     <div className="flex flex-col h-full">
       <div className="p-6 pb-4 flex items-center gap-3">
         <div className="w-8 h-8 flex items-center justify-center">
-          <img src="/favicon.svg" alt="BotBlend logo" className="w-8 h-8 rounded-lg" />
+          <img src="/favicon.svg" alt="BotPlexus logo" className="w-8 h-8 rounded-lg" />
         </div>
-        <span className="font-semibold tracking-tight text-lg">BotBlend</span>
+        <span className="font-semibold tracking-tight text-lg">BotPlexus</span>
       </div>
 
       <ProjectSwitcher token={token} />
@@ -586,7 +586,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       </div>
 
       {/* Mobile Header — packing everything onto a 360 px phone means
-          dropping the "BotBlend" wordmark below sm (logo alone is enough
+          dropping the "BotPlexus" wordmark below sm (logo alone is enough
           for brand recognition) and using minimal padding / gaps.
           Help + Feedback are NOT in this bar — they live at the bottom of
           the slide-out drawer (MOBILE_BOTTOM_NAV_ITEMS). */}
@@ -594,7 +594,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         {/* Left cluster — logo + (optional) wordmark + agentic toggle */}
         <Link href="/app/widget">
           <div className="w-9 h-9 flex items-center justify-center rounded-lg flex-shrink-0 cursor-pointer">
-            <img src="/favicon.svg" alt="BotBlend logo" className="w-8 h-8 rounded-lg" />
+            <img src="/favicon.svg" alt="BotPlexus logo" className="w-8 h-8 rounded-lg" />
           </div>
         </Link>
         {/* Wordmark hidden on mobile — logo alone is recognizable enough

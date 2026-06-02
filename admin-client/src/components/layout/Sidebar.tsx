@@ -95,7 +95,7 @@ function SidebarBrand({ onClose }: { onClose?: () => void }) {
         <ShieldCheck className="h-4 w-4" />
       </div>
       <div className="flex flex-col leading-tight flex-1 min-w-0">
-        <span className="text-sm font-semibold">BotBlend</span>
+        <span className="text-sm font-semibold">BotPlexus</span>
         <span className="text-[10px] uppercase tracking-wider text-muted-foreground">Admin Console</span>
       </div>
       {onClose && (

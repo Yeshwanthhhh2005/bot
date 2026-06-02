@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================================
-# BotBlend — promote a Cloud Run revision to 100% traffic
+# BotPlexus — promote a Cloud Run revision to 100% traffic
 # ----------------------------------------------------------------------------
 # After scripts/deploy.sh prod (which deploys with --no-traffic), use this to
 # shift 100% of traffic to the new revision. Split out so a human eyeballs

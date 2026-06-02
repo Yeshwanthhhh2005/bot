@@ -27,7 +27,7 @@ except ImportError:
 
 
 class Settings(BaseSettings):
-    """BotBlend server settings. Load from env and .env file."""
+    """BotPlexus server settings. Load from env and .env file."""
 
     model_config = SettingsConfigDict(
         env_file=_env_path,
@@ -344,7 +344,7 @@ class Settings(BaseSettings):
     # Transactional email via Resend (https://resend.com)
     # Leave RESEND_API_KEY empty to disable email sending (emails are logged instead).
     resend_api_key: str = ""
-    from_email: str = "BotBlend <noreply@botgpt.ai>"
+    from_email: str = "BotPlexus <noreply@botgpt.ai>"
 
     # Trusted proxy IPs for X-Forwarded-Proto inspection (comma-separated).
     # Leave empty to trust all proxies — correct for single-proxy setups like Cloudflare or Railway.

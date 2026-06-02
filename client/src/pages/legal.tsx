@@ -10,10 +10,10 @@ const CONTENT: Record<Doc, { title: string; sections: { h: string; p: string }[]
   terms: {
     title: "Terms of Service",
     sections: [
-      { h: "1. Acceptance", p: "By creating a BotBlend account or using the service, you agree to these Terms of Service and our Privacy Policy. If you do not agree, do not use the service." },
-      { h: "2. The service", p: "BotBlend lets you build AI chatbots (FAQ and agentic) from your own content and embed them on your website and channels. You are responsible for the content you upload and for how your bots respond to your users." },
+      { h: "1. Acceptance", p: "By creating a BotPlexus account or using the service, you agree to these Terms of Service and our Privacy Policy. If you do not agree, do not use the service." },
+      { h: "2. The service", p: "BotPlexus lets you build AI chatbots (FAQ and agentic) from your own content and embed them on your website and channels. You are responsible for the content you upload and for how your bots respond to your users." },
       { h: "3. Accounts", p: "You must provide accurate signup information, keep your credentials secure, and are responsible for activity under your account. You must be able to form a binding contract to use the service." },
-      { h: "4. Acceptable use", p: "Do not use BotBlend for unlawful, harmful, infringing, or abusive purposes, to send spam, or to upload content you do not have the rights to. We may suspend accounts that violate these terms." },
+      { h: "4. Acceptable use", p: "Do not use BotPlexus for unlawful, harmful, infringing, or abusive purposes, to send spam, or to upload content you do not have the rights to. We may suspend accounts that violate these terms." },
       { h: "5. Plans & billing", p: "Paid plans are billed monthly in INR via Razorpay and renew until cancelled. You can cancel anytime to stop future charges and keep access until the end of the current cycle. Your query quota resets each billing cycle. Pay-as-you-go is a prepaid wallet charged per query. All payments are non-refundable; see the Refund Policy." },
       { h: "6. Availability & changes", p: "We work to keep the service available but provide it on an as-is basis without warranties. We may update features and these terms; continued use after changes means you accept them." },
       { h: "7. Contact", p: "Questions about these terms? Contact us through the support options in your dashboard." },
@@ -33,7 +33,7 @@ const CONTENT: Record<Doc, { title: string; sections: { h: string; p: string }[]
   refund: {
     title: "Refund Policy",
     sections: [
-      { h: "No refunds", p: "All payments to BotBlend are final and non-refundable. This includes monthly subscriptions, top-ups, and pay-as-you-go wallet credits. Please review your plan carefully before purchasing." },
+      { h: "No refunds", p: "All payments to BotPlexus are final and non-refundable. This includes monthly subscriptions, top-ups, and pay-as-you-go wallet credits. Please review your plan carefully before purchasing." },
       { h: "Cancel anytime", p: "You can cancel your subscription at any time from your dashboard. Cancelling stops all future charges and you keep access until the end of your current billing cycle. We will not charge you again after you cancel." },
       { h: "No partial or unused-balance refunds", p: "We do not refund unused queries, remaining wallet balance, or partial billing periods. After cancellation, any remaining allowance expires at the end of the current cycle." },
       { h: "Charged in error?", p: "If you believe you were charged incorrectly, contact us through the support options in your dashboard with your account email and the charge in question, and we will review it." },
@@ -51,8 +51,8 @@ export function LegalPage({ doc }: { doc: Doc }) {
           <ArrowRight className="w-4 h-4 rotate-180" /> Back
         </Link>
         <div className="flex items-center gap-2 mb-1">
-          <img src="/favicon.svg" alt="BotBlend" className="w-7 h-7 rounded-lg" />
-          <span className="font-semibold tracking-tight">BotBlend</span>
+          <img src="/favicon.svg" alt="BotPlexus" className="w-7 h-7 rounded-lg" />
+          <span className="font-semibold tracking-tight">BotPlexus</span>
         </div>
         <h1 className="text-3xl font-semibold tracking-tight mt-4">{c.title}</h1>
         <p className="text-xs text-muted-foreground mt-1">Last updated {UPDATED}</p>

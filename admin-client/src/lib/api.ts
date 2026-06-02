@@ -1,5 +1,5 @@
 /**
- * BotBlend Admin API client.
+ * BotPlexus Admin API client.
  *
  * Hits the real FastAPI server at /api/admin/*. The function signatures are
  * the same as the original mock layer — the rest of the frontend doesn't

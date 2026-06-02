@@ -1,22 +1,22 @@
 ================================================================
-       BOTBLEND — COMPLETE KNOWLEDGE BASE & PRODUCT GUIDE
+       BOTPLEXUS — COMPLETE KNOWLEDGE BASE & PRODUCT GUIDE
 ================================================================
 
-WHAT IS BOTBLEND?
+WHAT IS BOTPLEXUS?
 ---------------
-BotBlend is an AI-powered chatbot platform that lets any business or individual
+BotPlexus is an AI-powered chatbot platform that lets any business or individual
 create a smart, customizable support agent in minutes — no coding required.
-You upload your FAQs, product docs, or any text files, and BotBlend turns them
+You upload your FAQs, product docs, or any text files, and BotPlexus turns them
 into a 24/7 AI chatbot that answers your customers' questions accurately.
 The chatbot can be embedded on any website with a single line of code.
 
-BotBlend is built on top of OpenAI's GPT models and uses Retrieval-Augmented
+BotPlexus is built on top of OpenAI's GPT models and uses Retrieval-Augmented
 Generation (RAG) — meaning it answers questions using YOUR content, not just
 general internet knowledge. This keeps answers accurate, on-brand, and
 relevant to your specific business.
 
 
-WHO IS BOTBLEND FOR?
+WHO IS BOTPLEXUS FOR?
 ------------------
 - Small and medium businesses that need 24/7 customer support
 - E-commerce stores wanting to handle product and order FAQs automatically
@@ -30,7 +30,7 @@ WHO IS BOTBLEND FOR?
 KEY FEATURES
 ------------
 1. Document Upload & RAG
-   Upload PDFs, Word documents, or plain text files. BotBlend reads, chunks,
+   Upload PDFs, Word documents, or plain text files. BotPlexus reads, chunks,
    and indexes all content so the AI can retrieve the most relevant passages
    when answering questions.
 
@@ -109,14 +109,14 @@ KEY FEATURES
 
 HOW TO GET STARTED (STEP BY STEP)
 ----------------------------------
-Step 1: Sign up at the BotBlend website and log in.
+Step 1: Sign up at the BotPlexus website and log in.
 
 Step 2: Your first project is created automatically. You can rename it
         in Settings or create additional projects from the top navigation.
 
 Step 3: Go to "Upload" in the dashboard sidebar. Upload your FAQs, product
         documentation, support articles, or any text content as PDF or TXT
-        files. BotBlend processes and indexes each file automatically.
+        files. BotPlexus processes and indexes each file automatically.
 
 Step 4: Go to "Embed Widget" to set up your chatbot's basic appearance —
         bot name, welcome message, and theme color.
@@ -143,7 +143,7 @@ Paste this single line into your website's HTML (before the closing </body> tag)
     data-api-base="https://YOUR-BACKEND-URL">
   </script>
 
-Replace YOUR-BACKEND-URL with your BotBlend backend URL and YOUR-PROJECT-ID
+Replace YOUR-BACKEND-URL with your BotPlexus backend URL and YOUR-PROJECT-ID
 with the project ID shown on the Embed Widget page in your dashboard.
 
 The widget works on any website or platform:
@@ -162,7 +162,7 @@ UPLOADING DOCUMENTS — TIPS & BEST PRACTICES
 - Content that works best: FAQs, product descriptions, how-to guides,
   policies, pricing pages, onboarding guides, support articles
 - Keep document content clear and factual — avoid vague or contradictory info
-- You can upload multiple documents; BotBlend searches across all of them
+- You can upload multiple documents; BotPlexus searches across all of them
 - After uploading, the bot immediately starts using the new content
 - You can delete and re-upload documents at any time from the Upload page
 - Enable "Strict Mode" in Behavior settings if you want the bot to ONLY
@@ -268,7 +268,7 @@ Custom Instructions:
   Examples:
   - "Always end responses with a follow-up question."
   - "Never mention pricing unless the user explicitly asks."
-  - "Refer to yourself in third person as 'your BotBlend assistant'."
+  - "Refer to yourself in third person as 'your BotPlexus assistant'."
   - "If a user seems frustrated, offer to connect them with a human agent."
 
 
@@ -367,7 +367,7 @@ To upgrade your plan, go to Settings in the dashboard and click
 
 FREQUENTLY ASKED QUESTIONS
 ----------------------------
-Q: Does BotBlend work without coding knowledge?
+Q: Does BotPlexus work without coding knowledge?
 A: Yes. Uploading documents and embedding the widget requires no coding.
    You can fully set up your chatbot using only the dashboard.
 
@@ -388,7 +388,7 @@ A: If Strict Mode is off, the bot uses its general AI knowledge to try
    to answer. If Strict Mode is on, the bot uses your configured fallback
    answer and does not guess.
 
-Q: Can I use BotBlend on multiple websites?
+Q: Can I use BotPlexus on multiple websites?
 A: Yes on Pro and Enterprise plans. The Free plan supports 1 domain.
    Each website uses the same embed snippet — just paste it on any page.
 
@@ -412,12 +412,12 @@ A: Add an instruction in Custom Instructions such as:
 
 Q: Can I white-label the chatbot with my own branding?
 A: On Enterprise plans, white-label options are available. On all plans,
-   you can set a custom bot name, avatar, colors, and remove any BotBlend
+   you can set a custom bot name, avatar, colors, and remove any BotPlexus
    branding from the widget appearance.
 
-Q: What AI model does BotBlend use?
-A: BotBlend is powered by OpenAI's GPT models with streaming responses.
-   The exact model version is managed by BotBlend to ensure the best balance
+Q: What AI model does BotPlexus use?
+A: BotPlexus is powered by OpenAI's GPT models with streaming responses.
+   The exact model version is managed by BotPlexus to ensure the best balance
    of speed, accuracy, and cost.
 
 Q: Can I change the chatbot's settings after it's live?
@@ -458,5 +458,5 @@ Enterprise and partnership inquiries: contact the sales team via the
 Pricing page in your dashboard.
 
 ================================================================
-                    END OF BOTBLEND KNOWLEDGE BASE
+                    END OF BOTPLEXUS KNOWLEDGE BASE
 ================================================================

@@ -1,5 +1,5 @@
 """
-BotBlend smoke test — hits every embed surface and validates the responses.
+BotPlexus smoke test — hits every embed surface and validates the responses.
 Run from the repo root:
     python smoke_test.py [--base http://localhost:5055] [--project-id UUID]
 Exit code: 0 if everything passes, 1 if anything fails.
@@ -52,7 +52,7 @@ async def test_widget_js(client: httpx.AsyncClient, base: str) -> None:
     check("sends botgpt:close postMessage",         "botgpt:close" in body)
     check("has fullscreen CSS rule",                ".botgpt-fullscreen" in body)
     check("iOS webkit message bridge present",      "webkit.messageHandlers" in body)
-    check("Android JS interface bridge present",    "BotBlendAndroid" in body)
+    check("Android JS interface bridge present",    "BotPlexusAndroid" in body)
 
 
 # ── 2. /api/widget/config ────────────────────────────────────────────────────
@@ -233,9 +233,9 @@ def test_dashboard_snippets() -> None:
     # 8 mobile snippets (4 platforms x 2 patterns)
     mobile_required = {
         "iOS fullscreen":     ("class ChatViewController", "WKWebView"),
-        "iOS widget":         ("BotBlendBubble",             "addToKeyWindow"),
+        "iOS widget":         ("BotPlexusBubble",             "addToKeyWindow"),
         "Android fullscreen": ("class ChatActivity",       "loadUrl"),
-        "Android widget":     ("BotBlendBubble",             "BottomSheetDialog"),
+        "Android widget":     ("BotPlexusBubble",             "BottomSheetDialog"),
         "RN fullscreen":      ("react-native-webview",     "ChatScreen"),
         "RN widget":          ("ChatBubble",               "presentationStyle"),
         "Flutter fullscreen": ("webview_flutter",          "ChatPage"),
@@ -243,7 +243,7 @@ def test_dashboard_snippets() -> None:
     }
     # All four widget snippets must now fetch the widget config so the FAB matches
     # the dashboard customization (theme_color, avatar_url, bot_name).
-    for plat in ("BotBlendBubble", "ChatBubble"):
+    for plat in ("BotPlexusBubble", "ChatBubble"):
         pass  # placeholder so the file change is checked below
     check("widget snippets fetch /api/widget/config",
           content.count("/api/widget/config") >= 4,
@@ -301,7 +301,7 @@ async def main() -> int:
     args = ap.parse_args()
 
     print("=" * 60)
-    print("BotBlend smoke test")
+    print("BotPlexus smoke test")
     print(f"  base:       {args.base}")
     print(f"  project_id: {args.project_id}")
     print("=" * 60)

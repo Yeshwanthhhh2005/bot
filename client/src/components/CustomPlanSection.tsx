@@ -118,7 +118,7 @@ export function CustomPlanSection() {
       const data = await res.json();
       if (!res.ok) throw new Error(data?.detail?.detail || data?.detail || "Top-up unavailable");
       const result = await openRazorpayCheckout({
-        key: data.key_id, name: "BotBlend", description: `Pay-as-you-go wallet top-up (₹${rupeeAmt})`,
+        key: data.key_id, name: "BotPlexus", description: `Pay-as-you-go wallet top-up (₹${rupeeAmt})`,
         order_id: data.order_id, amount: data.amount, currency: "INR", prefill: data.prefill, theme: { color: "#7c3aed" },
       });
       if (!result) return;

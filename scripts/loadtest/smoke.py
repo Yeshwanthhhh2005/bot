@@ -1,5 +1,5 @@
 """
-Smoke load test for BotBlend widget query endpoint.
+Smoke load test for BotPlexus widget query endpoint.
 
 Replaces the k6 script in docs/LOAD-AND-COST-ANALYSIS.md Appendix A with a
 pure-Python equivalent so no extra install is needed. Uses asyncio + httpx
@@ -182,7 +182,7 @@ def print_report(agg: Aggregate, vus: int, duration: int) -> None:
 
     print()
     print("=" * 64)
-    print("BotBlend smoke load test — RESULTS")
+    print("BotPlexus smoke load test — RESULTS")
     print("=" * 64)
     print(f"VUs            : {vus}")
     print(f"Duration       : {duration}s (wall {wall:.1f}s)")

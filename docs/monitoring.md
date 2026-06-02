@@ -1,6 +1,6 @@
-# BotBlend Observability
+# BotPlexus Observability
 
-BotBlend ships with a Prometheus + Grafana monitoring stack and optional Sentry error tracking.
+BotPlexus ships with a Prometheus + Grafana monitoring stack and optional Sentry error tracking.
 
 ## Quick start
 
@@ -21,7 +21,7 @@ Set `GRAFANA_PASSWORD` in `.env` to change the Grafana admin password before fir
 
 ## Grafana
 
-The **BotBlend Overview** dashboard loads automatically on first login. It shows:
+The **BotPlexus Overview** dashboard loads automatically on first login. It shows:
 
 | Panel | What it tracks |
 |---|---|

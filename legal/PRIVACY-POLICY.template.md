@@ -8,7 +8,7 @@ _Last updated: [DATE]._
 
 ## 1. Who we are
 
-[COMPANY NAME] ("we", "us", "our") operates the BotBlend platform at
+[COMPANY NAME] ("we", "us", "our") operates the BotPlexus platform at
 [DOMAIN]. We are the data controller for your account information and a
 data processor for the content you ingest into your chatbot.
 

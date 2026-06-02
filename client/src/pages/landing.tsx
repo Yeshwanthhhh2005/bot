@@ -77,7 +77,7 @@ const FEATURES = [
   {
     icon: RefreshCw,
     title: "Self Improving",
-    desc: "BotBlend reviews unanswered questions and drafts new FAQ entries for you to approve and publish in one click.",
+    desc: "BotPlexus reviews unanswered questions and drafts new FAQ entries for you to approve and publish in one click.",
   },
   {
     icon: Users,
@@ -140,8 +140,8 @@ export default function Landing() {
       <nav className="fixed top-0 left-0 right-0 z-50 glass border-b border-white/5">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-4">
           <Link href="/" className="flex items-center gap-2 min-w-0">
-            <img src="/favicon.svg" alt="BotBlend" className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg shrink-0" />
-            <span className="font-semibold text-base sm:text-lg tracking-tight truncate">BotBlend</span>
+            <img src="/favicon.svg" alt="BotPlexus" className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg shrink-0" />
+            <span className="font-semibold text-base sm:text-lg tracking-tight truncate">BotPlexus</span>
           </Link>
           <div className="flex items-center gap-1 sm:gap-2 shrink-0">
             <ThemeToggle />
@@ -208,7 +208,7 @@ export default function Landing() {
             transition={{ duration: 0.55, delay: 0.2 }}
             className="text-base sm:text-lg text-muted-foreground max-w-2xl leading-relaxed"
           >
-            Upload your docs, connect your tools, and deploy across every channel. BotBlend turns your knowledge base into an AI bot that answers questions, books meetings, raises tickets, and keeps improving on its own.
+            Upload your docs, connect your tools, and deploy across every channel. BotPlexus turns your knowledge base into an AI bot that answers questions, books meetings, raises tickets, and keeps improving on its own.
           </motion.p>
 
           <motion.div
@@ -581,8 +581,8 @@ export default function Landing() {
       <footer className="border-t border-white/5 py-8 px-4 sm:px-6">
         <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4 text-sm text-muted-foreground">
           <div className="flex items-center gap-2">
-            <img src="/favicon.svg" alt="BotBlend" className="w-6 h-6 rounded" />
-            <span className="font-medium text-foreground">BotBlend</span>
+            <img src="/favicon.svg" alt="BotPlexus" className="w-6 h-6 rounded" />
+            <span className="font-medium text-foreground">BotPlexus</span>
             <span className="hidden sm:inline text-muted-foreground/70">AI bots that answer and act</span>
           </div>
           <nav className="flex flex-wrap items-center gap-4 sm:gap-6 justify-center">
@@ -591,7 +591,7 @@ export default function Landing() {
             <Link href="/login" className="hover:text-foreground transition-colors">Login</Link>
             <Link href="/signup" className="hover:text-foreground transition-colors">Sign Up</Link>
           </nav>
-          <p className="text-xs">© {new Date().getFullYear()} BotBlend. All rights reserved.</p>
+          <p className="text-xs">© {new Date().getFullYear()} BotPlexus. All rights reserved.</p>
         </div>
       </footer>
 

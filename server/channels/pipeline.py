@@ -218,7 +218,7 @@ async def get_or_create_channel_session(
     channel_conversation_id: str,
     channel_user_id: str,
 ) -> UUID:
-    """Map a channel conversation to a BotBlend session, creating one if needed."""
+    """Map a channel conversation to a BotPlexus session, creating one if needed."""
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
             """SELECT session_id FROM channel_session_map

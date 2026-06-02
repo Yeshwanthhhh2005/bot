@@ -1,4 +1,4 @@
-# BotBlend — Operational Runbook
+# BotPlexus — Operational Runbook
 
 For on-call. Find the closest matching symptom; follow the steps.
 

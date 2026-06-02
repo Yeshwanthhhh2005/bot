@@ -251,7 +251,7 @@ export default function FeedbackPage() {
             We'd Love Your Feedback! 💬
           </h1>
           <p className="text-sm text-muted-foreground mt-1 leading-relaxed">
-            Please share your valuable experience with BotBlend. Your feedback
+            Please share your valuable experience with BotPlexus. Your feedback
             helps us grow — whether it's a compliment, a suggested improvement,
             or a bug you've encountered, we're all ears!
           </p>
@@ -276,7 +276,7 @@ export default function FeedbackPage() {
                 Thank you for your feedback!
               </p>
               <p className="text-xs text-emerald-700/80 dark:text-emerald-300/80 mt-0.5">
-                We really appreciate it and will use it to make BotBlend better
+                We really appreciate it and will use it to make BotPlexus better
                 for you.
               </p>
             </div>

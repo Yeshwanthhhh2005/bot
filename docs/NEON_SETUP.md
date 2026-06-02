@@ -1,6 +1,6 @@
-# Neon Database Setup for BotBlend
+# Neon Database Setup for BotPlexus
 
-BotBlend uses **Neon** (serverless Postgres with pgvector) as the recommended database. This guide gets you from zero to a working connection.
+BotPlexus uses **Neon** (serverless Postgres with pgvector) as the recommended database. This guide gets you from zero to a working connection.
 
 ## 1. Create a Neon project
 
@@ -23,9 +23,9 @@ BotBlend uses **Neon** (serverless Postgres with pgvector) as the recommended da
    postgresql://USER:PASSWORD@ep-xxxxx-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require
    ```
 
-## 3. Configure BotBlend
+## 3. Configure BotPlexus
 
-1. In the BotBlend project root, open or create `.env`.
+1. In the BotPlexus project root, open or create `.env`.
 2. Set `DATABASE_URL` to the copied string (no quotes needed, one line):
    ```env
    DATABASE_URL=postgresql://youruser:yourpassword@ep-xxxxx-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require
@@ -63,7 +63,7 @@ DATABASE_POOL_MAX_SIZE=10
 
 ## Schema and SQL (Neon-compatible)
 
-All database usage in BotBlend is written for **Neon** (and any Postgres with pgvector):
+All database usage in BotPlexus is written for **Neon** (and any Postgres with pgvector):
 
 - **`server/schema.sql`** — Tables and indexes for Neon (projects, documents, chunks, queries, users, JSONB config). Uses standard Postgres: `UUID`, `TIMESTAMPTZ`, `JSONB`, `vector(1536)`, `DO $$ ... $$` for idempotent alters.
 - **`server/database.py`** — Creates `vector` extension on connect; runs schema with correct handling of `DO $$` blocks; creates HNSW index on `chunks.embedding` (pgvector 0.5+).

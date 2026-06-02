@@ -1,4 +1,4 @@
-# Ruff configuration for BotBlend backend
+# Ruff configuration for BotPlexus backend
 # https://docs.astral.sh/ruff/configuration/
 
 line-length = 100

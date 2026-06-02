@@ -58,7 +58,7 @@ GREETINGS: list[str] = [
 ]
 
 # Bot-name-aware greetings — fires when the user addresses the bot by name
-# ("hi BotBlend", "hey BotBlend"). Slightly more personal so it doesn't feel
+# ("hi BotPlexus", "hey BotPlexus"). Slightly more personal so it doesn't feel
 # generic when the visitor took the time to use the name.
 GREETING_NAMED: list[str] = [
     "Hey! Always good to be recognized. What can I help with?",
@@ -667,7 +667,7 @@ _PATTERNS: list[tuple[re.Pattern[str], list[str]]] = [
                 r"nope\s+nope|"
                 r"nah\s+(im\s+good|i\s+am\s+good))\s*[!.]?$"), EMPHATIC_NO),
 
-    # ── Bot-name-aware greeting ("hi BotBlend", "hey BotBlend") ─────────────────
+    # ── Bot-name-aware greeting ("hi BotPlexus", "hey BotPlexus") ─────────────────
     # Bot name is interpolated at lookup time via _normalise; match generic
     # forms here. Operators rarely use names with spaces in their bot, so
     # we accept any single-word name (1-30 chars).

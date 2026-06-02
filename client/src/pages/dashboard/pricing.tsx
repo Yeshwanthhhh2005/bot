@@ -112,7 +112,7 @@ export default function DashboardPricing() {
 
       const result = await openRazorpayCheckout({
         key: data.key_id,
-        name: "BotBlend",
+        name: "BotPlexus",
         description: `${data.plan_name} — ${data.queries_included.toLocaleString()} queries / month`,
         subscription_id: data.subscription_id,
         currency: "INR",
@@ -156,7 +156,7 @@ export default function DashboardPricing() {
 
       const result = await openRazorpayCheckout({
         key: data.key_id,
-        name: "BotBlend",
+        name: "BotPlexus",
         description: `${data.queries_included} query top-up`,
         order_id: data.order_id,
         amount: data.amount,

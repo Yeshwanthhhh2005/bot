@@ -49,7 +49,7 @@ export default function Login() {
           <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-primary text-primary-foreground mb-3 shadow-md">
             <ShieldCheck className="h-6 w-6" />
           </div>
-          <h1 className="text-2xl font-bold tracking-tight">BotBlend Admin Console</h1>
+          <h1 className="text-2xl font-bold tracking-tight">BotPlexus Admin Console</h1>
           <p className="mt-1 text-sm text-muted-foreground">Restricted access — authorised personnel only.</p>
         </div>
 

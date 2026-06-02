@@ -41,7 +41,7 @@ Example spec for an HTTP tool:
 
 ### OpenAPI import
 
-Click **Import OpenAPI** and provide a URL or paste raw YAML. BotBlend parses every operation and creates one tool per endpoint automatically.
+Click **Import OpenAPI** and provide a URL or paste raw YAML. BotPlexus parses every operation and creates one tool per endpoint automatically.
 
 ### Built-in tools
 
@@ -64,7 +64,7 @@ Secrets are encrypted API keys and tokens the agent can inject into HTTP headers
 2. Enter a name (alphanumeric, dashes, underscores — e.g. `SHOPIFY_API_KEY`) and the plaintext value.
 3. Reference it in tool specs using `{{secrets.SHOPIFY_API_KEY}}`.
 
-BotBlend substitutes the decrypted value at execution time; the plaintext is never logged or stored anywhere except the encrypted column.
+BotPlexus substitutes the decrypted value at execution time; the plaintext is never logged or stored anywhere except the encrypted column.
 
 ---
 
@@ -204,7 +204,7 @@ Your endpoint **must** honour the `Idempotency-Key` header by:
 
 This is identical to the pattern required by [Stripe's idempotency keys](https://docs.stripe.com/api/idempotent_requests). Stripe's documentation is the canonical reference for implementing server-side idempotency correctly.
 
-> **Important:** BotBlend injects the header but cannot enforce that your server honours it. If your endpoint ignores `Idempotency-Key`, destructive actions may still execute more than once on retry.
+> **Important:** BotPlexus injects the header but cannot enforce that your server honours it. If your endpoint ignores `Idempotency-Key`, destructive actions may still execute more than once on retry.
 
 ---
 
@@ -268,7 +268,7 @@ because no packet left the host.
 
 ## Connecting Internal APIs
 
-BotBlend's tool executor makes outbound HTTPS calls from its cloud host to your tool URLs.  
+BotPlexus's tool executor makes outbound HTTPS calls from its cloud host to your tool URLs.  
 If your business API runs inside a private network (local dev machine, VPC, on-prem server), it is not directly reachable from the internet. Use one of the following patterns to expose it securely.
 
 ---
@@ -293,7 +293,7 @@ cloudflared tunnel run --url http://localhost:8080 my-api-tunnel
 ```
 
 Your API is now reachable at `https://my-api-tunnel.<your-account>.cfargotunnel.com`.  
-Use that URL as the `url_template` in your BotBlend tool spec.
+Use that URL as the `url_template` in your BotPlexus tool spec.
 
 **Advantages:** Custom domain, persistent URL, free tier available, mTLS optional.
 
@@ -325,13 +325,13 @@ If your API runs in an AWS VPC, use API Gateway with a VPC Link to expose it wit
 2. Create a **VPC Link** in API Gateway pointing to that NLB.
 3. Create an API Gateway **HTTP API** with a VPC Link integration.
 4. Deploy the stage — API Gateway gives you a public `https://xxx.execute-api.<region>.amazonaws.com/` URL.
-5. Secure it with an **API key** or **IAM auth**, then store the key in BotBlend Secrets and reference it as `{{secrets.AWS_API_KEY}}` in the tool spec `Authorization` header.
+5. Secure it with an **API key** or **IAM auth**, then store the key in BotPlexus Secrets and reference it as `{{secrets.AWS_API_KEY}}` in the tool spec `Authorization` header.
 
 ---
 
 ### SSRF Allowlist
 
-By default, BotBlend blocks requests to private IP ranges (10.x, 172.16–31.x, 192.168.x, 127.x, and link-local) to prevent server-side request forgery.  
+By default, BotPlexus blocks requests to private IP ranges (10.x, 172.16–31.x, 192.168.x, 127.x, and link-local) to prevent server-side request forgery.  
 All three patterns above route traffic through a public endpoint, so they work within this constraint — your internal service is never directly targeted.
 
 ---

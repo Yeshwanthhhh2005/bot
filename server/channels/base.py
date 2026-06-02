@@ -17,7 +17,7 @@ class ChannelMessage:
     channel: str                          # "widget", "slack", "whatsapp", "email", etc.
     channel_user_id: str                  # Unique user ID within the channel (e.g., Slack user ID)
     channel_conversation_id: Optional[str] = None  # Channel's own conversation/thread ID
-    session_id: Optional[UUID] = None     # BotBlend session ID (mapped from channel conversation)
+    session_id: Optional[UUID] = None     # BotPlexus session ID (mapped from channel conversation)
     user_name: Optional[str] = None
     user_email: Optional[str] = None
     metadata: dict = field(default_factory=dict)

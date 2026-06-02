@@ -1,4 +1,4 @@
-# BotBlend — Scaling to 1,000 Concurrent Users
+# BotPlexus — Scaling to 1,000 Concurrent Users
 
 The code changes in the May 2026 cost-and-load pass took the single-pod
 ceiling from ~120 → ~300 concurrent chat users. Getting to **1,000+**
@@ -85,7 +85,7 @@ is sufficient.
 
 ### 4. Load balancer + sticky sessions (NOT required)
 
-Sessions in BotBlend are stored in Postgres (`chat_sessions`), so any pod
+Sessions in BotPlexus are stored in Postgres (`chat_sessions`), so any pod
 can handle any user's next turn. Use a round-robin balancer — DO NOT
 turn on sticky sessions; it concentrates load and defeats the point of
 horizontal scaling.
@@ -97,7 +97,7 @@ pod that owns their generator coroutine.
 
 ### 5. `TRUSTED_PROXIES`
 
-When you put a load balancer in front, BotBlend must be told that the LB
+When you put a load balancer in front, BotPlexus must be told that the LB
 is the trusted IP so it can read `X-Forwarded-For` correctly. Otherwise
 every chat looks like it came from the LB's IP and the rate-limit
 middleware turns into a denial-of-service against yourself.
@@ -162,7 +162,7 @@ above 1,000:
 - **Egress bandwidth on streaming.** SSE chats stream 200–500 tokens
   over 2–5 seconds. At 1K concurrent streamers that's noticeable; some
   providers throttle long-lived connections at the LB layer.
-- **Single-region latency for global users.** BotBlend is region-pinned to
+- **Single-region latency for global users.** BotPlexus is region-pinned to
   wherever Postgres lives. p95 from far-away users will be 400ms+ of
   pure network time on top of the in-region budget. Multi-region needs
   read-replicas + write-region routing, which is a separate project.

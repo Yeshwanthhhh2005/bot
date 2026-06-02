@@ -1709,7 +1709,7 @@ function TestAgentPanel({ projectId, token }: TestAgentPanelProps) {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "X-BotBlend-Test": "1",
+          "X-BotPlexus-Test": "1",
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({ question: msg, project_id: projectId }),

@@ -1,6 +1,6 @@
 # RLS Rollout — Engineer's Guide
 
-BotBlend now has **Row-Level Security** policies on every PII-bearing table
+BotPlexus now has **Row-Level Security** policies on every PII-bearing table
 (migration `014_rls_pii_tables.py` extends the original schema policies to
 `customers`, `customer_memory`, `audit_log`, `agentic_turns`,
 `tool_egress_log`, `pending_turns`).
@@ -109,7 +109,7 @@ Once every route in the migration queue is converted:
    tenant-scoped table will fail loudly (no rows returned).
 4. Fix the holdouts. Ship.
 
-After that, BotBlend has true database-layer tenant isolation. A bug in any
+After that, BotPlexus has true database-layer tenant isolation. A bug in any
 single route cannot cross-leak — Postgres refuses.
 
 ## Performance note

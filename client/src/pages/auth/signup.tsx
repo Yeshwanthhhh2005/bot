@@ -159,7 +159,7 @@ export default function Signup() {
       <div className="sm:mx-auto sm:w-full sm:max-w-md z-10">
         <Link href="/">
           <div className="flex justify-center items-center gap-2 cursor-pointer mb-6">
-            <img src="/favicon.svg" alt="BotBlend" className="w-10 h-10 rounded-xl" />
+            <img src="/favicon.svg" alt="BotPlexus" className="w-10 h-10 rounded-xl" />
           </div>
         </Link>
         <h2 className="mt-2 text-center text-3xl font-semibold tracking-tight text-foreground">
@@ -221,7 +221,7 @@ export default function Signup() {
                       onChange={(e) => { setAgreed(e.target.checked); if (e.target.checked) setErrors((p) => ({ ...p, terms: undefined })); }}
                       className="mt-0.5 h-4 w-4 rounded border-input accent-primary shrink-0" />
                     <span className="text-xs text-muted-foreground leading-relaxed">
-                      I agree to BotBlend's{" "}
+                      I agree to BotPlexus's{" "}
                       <a href="/terms" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">Terms of Service</a> and{" "}
                       <a href="/privacy" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">Privacy Policy</a>.
                     </span>

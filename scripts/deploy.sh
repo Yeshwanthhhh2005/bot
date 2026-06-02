@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================================
-# BotBlend — one-command deploy to Cloud Run
+# BotPlexus — one-command deploy to Cloud Run
 # ----------------------------------------------------------------------------
 # Use this for the FIRST deploy (before Cloud Build / GitHub Actions are
 # wired up) and for emergency deploys when CI is down. After the first run,

@@ -25,7 +25,7 @@ interface Step {
 }
 
 const STEPS: Step[] = [
-  { id: 1, icon: CheckCircle, title: "Welcome to BotBlend!", subtitle: "Let's set up your first chatbot in 3 quick steps." },
+  { id: 1, icon: CheckCircle, title: "Welcome to BotPlexus!", subtitle: "Let's set up your first chatbot in 3 quick steps." },
   { id: 2, icon: UploadCloud, title: "Upload your first document", subtitle: "Your bot learns from the files you upload." },
   { id: 3, icon: Palette, title: "Customize your bot", subtitle: "Give your bot a name and a welcome message." },
   { id: 4, icon: Code, title: "You're all set!", subtitle: "Copy the embed code and paste it on your website." },
@@ -158,7 +158,7 @@ export default function OnboardingWizard({ onDone }: OnboardingWizardProps) {
         {/* Header */}
         <div className="flex items-center justify-between px-6 pt-5 pb-4">
           <div className="flex items-center gap-3">
-            <img src="/favicon.svg" alt="BotBlend" className="w-7 h-7 rounded-lg" />
+            <img src="/favicon.svg" alt="BotPlexus" className="w-7 h-7 rounded-lg" />
             <span className="font-semibold text-sm text-muted-foreground">
               Step {step} of {STEPS.length}
             </span>

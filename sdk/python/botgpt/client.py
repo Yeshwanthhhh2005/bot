@@ -1,11 +1,11 @@
 """
-BotBlend Python SDK
+BotPlexus Python SDK
 
 Minimal usage::
 
-    from botgpt import BotBlend
+    from botgpt import BotPlexus
 
-    bot = BotBlend(project_id="proj_...", base_url="https://your-instance.com")
+    bot = BotPlexus(project_id="proj_...", base_url="https://your-instance.com")
     result = bot.ask("How do I reset my password?")
     print(result.answer)
 
@@ -17,10 +17,10 @@ Streaming usage::
 Async usage::
 
     import asyncio
-    from botgpt import AsyncBotBlend
+    from botgpt import AsyncBotPlexus
 
     async def main():
-        bot = AsyncBotBlend(project_id="proj_...", base_url="https://your-instance.com")
+        bot = AsyncBotPlexus(project_id="proj_...", base_url="https://your-instance.com")
         result = await bot.ask("How do I reset my password?")
         print(result.answer)
 
@@ -46,8 +46,8 @@ class AskResult:
     action_taken: Optional[str] = None
 
 
-class BotBlend:
-    """Synchronous BotBlend client."""
+class BotPlexus:
+    """Synchronous BotPlexus client."""
 
     def __init__(
         self,
@@ -90,7 +90,7 @@ class BotBlend:
                     self.session_id = event["session_id"]
                     result.session_id = self.session_id
             elif etype == "error":
-                raise RuntimeError(f"BotBlend error: {event.get('content', 'unknown')}")
+                raise RuntimeError(f"BotPlexus error: {event.get('content', 'unknown')}")
         return result
 
     def stream(self, question: str) -> Iterator[str]:
@@ -106,7 +106,7 @@ class BotBlend:
             elif etype == "done" and event.get("session_id"):
                 self.session_id = event["session_id"]
             elif etype == "error":
-                raise RuntimeError(f"BotBlend error: {event.get('content', 'unknown')}")
+                raise RuntimeError(f"BotPlexus error: {event.get('content', 'unknown')}")
 
     def _stream_raw(self, question: str) -> Iterator[dict]:
         url = f"{self.base_url}/api/widget/stream"
@@ -139,8 +139,8 @@ class BotBlend:
                             pass
 
 
-class AsyncBotBlend:
-    """Async BotBlend client (requires an async runtime, e.g. asyncio or anyio)."""
+class AsyncBotPlexus:
+    """Async BotPlexus client (requires an async runtime, e.g. asyncio or anyio)."""
 
     def __init__(
         self,
@@ -182,7 +182,7 @@ class AsyncBotBlend:
                     self.session_id = event["session_id"]
                     result.session_id = self.session_id
             elif etype == "error":
-                raise RuntimeError(f"BotBlend error: {event.get('content', 'unknown')}")
+                raise RuntimeError(f"BotPlexus error: {event.get('content', 'unknown')}")
         return result
 
     async def stream(self, question: str) -> AsyncIterator[str]:
@@ -198,7 +198,7 @@ class AsyncBotBlend:
             elif etype == "done" and event.get("session_id"):
                 self.session_id = event["session_id"]
             elif etype == "error":
-                raise RuntimeError(f"BotBlend error: {event.get('content', 'unknown')}")
+                raise RuntimeError(f"BotPlexus error: {event.get('content', 'unknown')}")
 
     async def _stream_raw(self, question: str) -> AsyncIterator[dict]:
         url = f"{self.base_url}/api/widget/stream"

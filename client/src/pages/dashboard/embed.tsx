@@ -503,14 +503,14 @@ class ChatPage extends StatelessWidget {
 import UIKit
 import WebKit
 
-final class BotBlendBubble: UIButton {
+final class BotPlexusBubble: UIButton {
     static let apiBase = "${base}"
     static let projectId = "${pidPlaceholder}"
 
     static func addToKeyWindow() {
         guard let window = UIApplication.shared.connectedScenes
             .compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return }
-        let bubble = BotBlendBubble(type: .system)
+        let bubble = BotPlexusBubble(type: .system)
         bubble.translatesAutoresizingMaskIntoConstraints = false
         window.addSubview(bubble)
         NSLayoutConstraint.activate([
@@ -588,7 +588,7 @@ extension UIColor {
 }
 
 // In your AppDelegate or SceneDelegate, AFTER the window is set up:
-//     BotBlendBubble.addToKeyWindow()`,
+//     BotPlexusBubble.addToKeyWindow()`,
       android: `// Floating chat bubble that matches your dashboard customization
 // (color, avatar, bot name) and overlays every Activity.
 //
@@ -617,7 +617,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 
-object BotBlendBubble {
+object BotPlexusBubble {
     private const val API_BASE = "${base}"
     private const val PROJECT_ID = "${pidPlaceholder}"
     private val http = OkHttpClient()
@@ -693,7 +693,7 @@ object BotBlendBubble {
 
 // In your Application class:
 //   class MyApp : Application() {
-//       override fun onCreate() { super.onCreate(); BotBlendBubble.install(this) }
+//       override fun onCreate() { super.onCreate(); BotPlexusBubble.install(this) }
 //   }
 // And register in AndroidManifest.xml: <application android:name=".MyApp" ...>`,
       reactNative: `// Floating chat bubble that matches your dashboard customization

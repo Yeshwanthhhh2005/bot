@@ -1941,8 +1941,9 @@ async def widget_query_stream(request: Request, req: WidgetStreamIn) -> Streamin
     # ── Test mode: authenticated workspace owners only ────────────────────────
     # Accept both new and legacy header names during rebrand transition.
     is_test_mode = (
-        request.headers.get("X-BotBlend-Test") == "1"
+        request.headers.get("X-BotPlexus-Test") == "1"
         or request.headers.get("X-BotBlend-Test") == "1"
+        or request.headers.get("X-BotGPT-Test") == "1"
     )
     if is_test_mode:
         _auth_hdr = request.headers.get("authorization", "")

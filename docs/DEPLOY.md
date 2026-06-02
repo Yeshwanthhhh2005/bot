@@ -1,4 +1,4 @@
-# BotBlend — Production Deploy Guide
+# BotPlexus — Production Deploy Guide
 
 This is the canonical deployment runbook. If a step here disagrees with code
 comments or README, this document wins.

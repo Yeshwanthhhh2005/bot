@@ -1,5 +1,5 @@
 """
-Webhook execution engine for BotBlend.
+Webhook execution engine for BotPlexus.
 
 Flow:
   fire_webhooks_for_trigger()

@@ -1,5 +1,5 @@
 """
-Audit log utility for BotBlend.
+Audit log utility for BotPlexus.
 All writes are fire-and-forget: failures are logged but never raise.
 """
 from __future__ import annotations

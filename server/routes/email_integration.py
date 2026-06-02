@@ -313,8 +313,8 @@ async def send_test_email(
             _send_email_sync,
             cfg,
             body.to_email.strip(),
-            "BotBlend Email Integration Test",
-            "This is a test email from your BotBlend email integration. Your SMTP configuration is working correctly!",
+            "BotPlexus Email Integration Test",
+            "This is a test email from your BotPlexus email integration. Your SMTP configuration is working correctly!",
         )
     except Exception as e:
         raise HTTPException(400, detail=f"Failed to send test email: {e}")
