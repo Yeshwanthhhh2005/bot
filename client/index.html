@@ -34,12 +34,13 @@
   <script type="module" src="/src/main.tsx"></script>
   <!--
     Self-embedded BotPlexus widget. Dogfooding: the dashboard hosts its own
-    chatbot so we test the embed path on every page load. Points at the live
-    Cloud Run URL (same-origin with the dashboard → satisfies the strict
-    `script-src 'self'` CSP). Replace data-project-id with a different bot's
-    UUID to swap which assistant appears here.
+    chatbot so we test the embed path on every page load. Uses a RELATIVE,
+    same-origin URL (no hardcoded host) so it loads from whatever domain serves
+    the app — run.app, botplexus.com, etc. — and always satisfies the strict
+    `script-src 'self'` CSP. With no data-api-base the widget calls the API on
+    the current origin. Replace data-project-id to swap which assistant appears.
   -->
-  <script src="https://botgpt-test-508798627755.asia-south1.run.app/widget.v1.js" data-project-id="f6008c81-e43f-461f-94a9-76f6c4beabea" data-api-base="https://botgpt-test-508798627755.asia-south1.run.app"></script>
+  <script src="/widget.v1.js" data-project-id="f6008c81-e43f-461f-94a9-76f6c4beabea"></script>
 </body>
 
 </html>
