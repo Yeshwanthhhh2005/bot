@@ -216,21 +216,38 @@ async def test_session_lock(client: httpx.AsyncClient, base: str, pid: str, sess
 # ── 8. Dashboard mobile + web snippets exist with right shape ────────────────
 
 def test_dashboard_snippets() -> None:
-    print("\n[8] Dashboard snippet sanity (embed.tsx)")
-    tsx = Path(__file__).parent / "client" / "src" / "pages" / "dashboard" / "embed.tsx"
+    print("\n[8] Dashboard snippet sanity (embed.tsx + shared embed-snippets.ts)")
+    base_dir = Path(__file__).parent / "client" / "src"
+    tsx = base_dir / "pages" / "dashboard" / "embed.tsx"
+    help_tsx = base_dir / "pages" / "dashboard" / "help-embed.tsx"
+    lib = base_dir / "lib" / "embed-snippets.ts"
     if not tsx.exists():
         check("embed.tsx exists", False, str(tsx))
         return
+    if not lib.exists():
+        check("shared embed-snippets.ts exists", False, str(lib))
+        return
     content = tsx.read_text(encoding="utf-8")
+    help_content = help_tsx.read_text(encoding="utf-8") if help_tsx.exists() else ""
+    # Snippet bodies now live in the shared module so the Embed page and the
+    # Help Me Embed page can never drift; check both files import it.
+    lib_content = lib.read_text(encoding="utf-8")
 
-    # State / wiring
+    # State / wiring (still on the Embed page)
     check("mobilePattern state is wired",   "mobilePattern" in content and "setMobilePattern" in content)
     check("webPattern state is wired",      "webPattern" in content and "setWebPattern" in content)
     check("iframeSnippet defined",          "iframeSnippet" in content)
     check("widgetSnippet defined",          "widgetSnippet" in content)
     check("embedUrl defined",               "embedUrl" in content)
 
-    # 8 mobile snippets (4 platforms x 2 patterns)
+    # Both pages must pull snippets from the single shared source of truth.
+    check("embed.tsx imports shared embed-snippets",
+          "@/lib/embed-snippets" in content and "buildMobileSnippets" in content)
+    check("help-embed.tsx imports shared embed-snippets",
+          "@/lib/embed-snippets" in help_content and "buildMobileSnippets" in help_content,
+          "help-embed.tsx missing or not using the shared generator")
+
+    # 8 mobile snippets (4 platforms x 2 patterns) — now sourced from the lib.
     mobile_required = {
         "iOS fullscreen":     ("class ChatViewController", "WKWebView"),
         "iOS widget":         ("BotPlexusBubble",             "addToKeyWindow"),
@@ -241,15 +258,13 @@ def test_dashboard_snippets() -> None:
         "Flutter fullscreen": ("webview_flutter",          "ChatPage"),
         "Flutter widget":     ("showModalBottomSheet",     "ChatBubble"),
     }
-    # All four widget snippets must now fetch the widget config so the FAB matches
+    # All four widget snippets must fetch the widget config so the FAB matches
     # the dashboard customization (theme_color, avatar_url, bot_name).
-    for plat in ("BotPlexusBubble", "ChatBubble"):
-        pass  # placeholder so the file change is checked below
     check("widget snippets fetch /api/widget/config",
-          content.count("/api/widget/config") >= 4,
-          f"found {content.count('/api/widget/config')} references (expected >= 4)")
+          lib_content.count("/api/widget/config") >= 4,
+          f"found {lib_content.count('/api/widget/config')} references (expected >= 4)")
     for name, keywords in mobile_required.items():
-        missing = [k for k in keywords if k not in content]
+        missing = [k for k in keywords if k not in lib_content]
         check(f"mobile snippet present: {name}", not missing,
               f"missing keywords: {missing}" if missing else "")
 
