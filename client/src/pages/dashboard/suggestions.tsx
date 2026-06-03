@@ -263,7 +263,7 @@ export default function SuggestionsPage() {
 
   return (
     <div className="p-6 max-w-4xl mx-auto space-y-6">
-      {/* Header — matches the dashboard standard (customization / behavior /
+      {/* Header, matches the dashboard standard (customization / behavior /
           team): title text-2xl→3xl, description text-sm→base mt-1.5, primary
           action as a rounded-full pill that goes full-width on mobile. */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -286,7 +286,7 @@ export default function SuggestionsPage() {
       {genResult && (
         <div className="bg-primary/10 border border-primary/20 rounded-lg px-4 py-3 text-sm text-primary">
           {genResult.created === 0
-            ? "No new suggestions — not enough low-confidence queries yet, or all topics are already covered."
+            ? "No new suggestions, not enough low-confidence queries yet, or all topics are already covered."
             : `Created ${genResult.created} new suggestion${genResult.created !== 1 ? "s" : ""}.`}
         </div>
       )}

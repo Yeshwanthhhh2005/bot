@@ -237,7 +237,7 @@ export default function Settings() {
                 <p className="text-sm font-medium">Password</p>
                 <p className="text-sm text-muted-foreground mt-0.5">
                   {passwordResetSent
-                    ? "Reset link sent — check your inbox."
+                    ? "Reset link sent, check your inbox."
                     : "We'll email you a secure link to set a new password."}
                 </p>
               </div>

@@ -101,7 +101,7 @@ function Avatar({ name, email }: { name?: string | null; email?: string | null }
 // ── Stats bar ─────────────────────────────────────────────────────────────────
 
 function StatsBar({ token, projectId }: { token: string | null; projectId: string | null }) {
-  // Single backend call returns all three stats — replaces two limit=1 list
+  // Single backend call returns all three stats, replaces two limit=1 list
   // queries that just read `total` for the same numbers.
   const { data } = useQuery<ContactStats>({
     queryKey: ["/api/contacts/stats", projectId],
@@ -424,7 +424,7 @@ export default function Contacts() {
   return (
     <div className="flex h-full gap-0">
       <div className={`flex flex-col min-w-0 flex-1 space-y-6 ${selectedId ? "hidden lg:flex" : ""}`}>
-      {/* Header — matches the dashboard standard (title text-2xl→3xl,
+      {/* Header, matches the dashboard standard (title text-2xl→3xl,
           description text-sm→base mt-1.5, action as rounded-full pill). */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
         <div>

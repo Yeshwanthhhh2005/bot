@@ -123,7 +123,7 @@ export default function NotificationsPage() {
             Notifications
           </h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Everything happening across your projects — limits, widget, handoffs, training & more.
+            Everything happening across your projects, limits, widget, handoffs, training & more.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -189,7 +189,7 @@ export default function NotificationsPage() {
             <p className="text-sm font-medium text-muted-foreground">
               {unreadOnly || filter !== "all"
                 ? "No notifications match this filter."
-                : "You're all caught up — nothing to show."}
+                : "You're all caught up, nothing to show."}
             </p>
           </div>
         ) : (

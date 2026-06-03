@@ -591,7 +591,7 @@ export default function FileUpload() {
 
           {scrapeMutation.isSuccess && (
             <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="text-sm text-emerald-400 flex items-center gap-1.5">
-              <CheckCircle2 className="w-4 h-4 shrink-0" />Import queued — document will appear below shortly.
+              <CheckCircle2 className="w-4 h-4 shrink-0" />Import queued, document will appear below shortly.
             </motion.p>
           )}
 

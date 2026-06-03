@@ -252,7 +252,7 @@ export default function FeedbackPage() {
           </h1>
           <p className="text-sm text-muted-foreground mt-1 leading-relaxed">
             Please share your valuable experience with BotPlexus. Your feedback
-            helps us grow — whether it's a compliment, a suggested improvement,
+            helps us grow, whether it's a compliment, a suggested improvement,
             or a bug you've encountered, we're all ears!
           </p>
         </div>

@@ -333,11 +333,11 @@ function ActionPacksSection({ projectId, token }: { projectId: string | null; to
 interface Project { id: string; name: string; bot_type: string; agentic_model: string; per_customer_hourly_limit: number; strict_rules: boolean; }
 
 const MODEL_DESCRIPTIONS: Record<string, string> = {
-  "gpt-4o-mini":               "gpt-4o-mini — fastest/cheapest, simple lookups",
-  "gpt-4o":                    "gpt-4o — balanced OpenAI (recommended)",
-  "claude-haiku-4-5":          "Claude Haiku — fast & affordable Anthropic model",
-  "claude-sonnet-4-6":         "Claude Sonnet — balanced Anthropic (recommended)",
-  "claude-opus-4-7":           "Claude Opus — highest quality Anthropic model",
+  "gpt-4o-mini":               "gpt-4o-mini, fastest/cheapest, simple lookups",
+  "gpt-4o":                    "gpt-4o, balanced OpenAI (recommended)",
+  "claude-haiku-4-5":          "Claude Haiku, fast & affordable Anthropic model",
+  "claude-sonnet-4-6":         "Claude Sonnet, balanced Anthropic (recommended)",
+  "claude-opus-4-7":           "Claude Opus, highest quality Anthropic model",
 };
 
 interface Tool {
@@ -1338,7 +1338,7 @@ function TestToolDialog({ open, onOpenChange, tool, projectId, token }: TestTool
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>Test — {tool?.name}</DialogTitle>
+          <DialogTitle>Test, {tool?.name}</DialogTitle>
         </DialogHeader>
         <div className="space-y-3 py-2">
           <div className="space-y-1.5">
@@ -1489,7 +1489,7 @@ function SecretDialog({ open, onOpenChange, projectId, token, onSaved }: SecretD
           <div className="space-y-1.5">
             <Label>Value</Label>
             <Input type="password" value={value} onChange={(e) => setValue(e.target.value)} placeholder="sk-…" />
-            <p className="text-[11px] text-muted-foreground">Stored encrypted — never returned in plaintext</p>
+            <p className="text-[11px] text-muted-foreground">Stored encrypted, never returned in plaintext</p>
           </div>
         </div>
         <DialogFooter>
@@ -1532,7 +1532,7 @@ function ToolExecutionDrawer({ open, onOpenChange, tool, projectId, token }: Too
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <BarChart2 className="w-4 h-4 text-muted-foreground" />
-            Last 20 executions — <span className="font-mono">{tool?.name}</span>
+            Last 20 executions, <span className="font-mono">{tool?.name}</span>
           </DialogTitle>
         </DialogHeader>
         <div className="overflow-y-auto flex-1 -mx-6 px-6">
@@ -1791,7 +1791,7 @@ function TestAgentPanel({ projectId, token }: TestAgentPanelProps) {
       <div className="flex items-center gap-2 px-5 py-3 border-b border-border bg-primary/5">
         <FlaskConical className="w-4 h-4 text-primary shrink-0" />
         <span className="text-sm font-semibold text-primary">Test Agent</span>
-        <span className="text-xs text-muted-foreground ml-auto">Dry-run — no messages stored, no quota charged</span>
+        <span className="text-xs text-muted-foreground ml-auto">Dry-run, no messages stored, no quota charged</span>
       </div>
       <div className="px-5 py-4 space-y-3">
         <div className="flex gap-2 items-end">
@@ -2166,7 +2166,7 @@ function AgentPageInner() {
                 : "bg-muted border-border text-muted-foreground"
             }`}>
               <div className={`w-1.5 h-1.5 rounded-full ${isAgentic ? "bg-emerald-500" : "bg-muted-foreground/40"}`} />
-              {isAgentic ? "Agentic mode active" : "FAQ mode — agentic off"}
+              {isAgentic ? "Agentic mode active" : "FAQ mode, agentic off"}
             </div>
           )}
         </div>
@@ -2181,7 +2181,7 @@ function AgentPageInner() {
               <h2 className="text-lg font-semibold">Activate Agentic Mode</h2>
               <p className="text-sm text-muted-foreground max-w-md">
                 Switch this project from FAQ bot to an agentic bot that can call APIs, look up orders,
-                process refunds, and run custom workflows — all from within the chat widget.
+                process refunds, and run custom workflows, all from within the chat widget.
               </p>
             </div>
             <div className="flex flex-col sm:flex-row gap-3 items-center text-xs text-muted-foreground">
@@ -2339,7 +2339,7 @@ function AgentPageInner() {
                   {savingStrictRules && <Loader2 className="w-3 h-3 animate-spin text-muted-foreground" />}
                 </div>
                 <p className="text-xs text-muted-foreground mt-0.5">
-                  Injects safety constraints into every agentic system prompt — prevents hallucination and data leaks.
+                  Injects safety constraints into every agentic system prompt, prevents hallucination and data leaks.
                 </p>
               </div>
               <button
@@ -2371,7 +2371,7 @@ function AgentPageInner() {
                 {rulesExpanded ? "Hide" : "Show"} strict rules
               </button>
               {rulesExpanded && (
-                <pre className="mt-2 text-[11px] leading-relaxed text-muted-foreground bg-muted/40 rounded-lg px-3 py-2.5 whitespace-pre-wrap font-mono select-none">{`RULES — follow strictly:
+                <pre className="mt-2 text-[11px] leading-relaxed text-muted-foreground bg-muted/40 rounded-lg px-3 py-2.5 whitespace-pre-wrap font-mono select-none">{`RULES, follow strictly:
 
 Never invent order IDs, refund amounts, account numbers, dates, or prices. If you don't know, call a tool or ask the user.
 Before any destructive action (refund, cancel, delete, send email), state in one sentence what you're about to do and why. The system will prompt for confirmation if required.
@@ -2454,7 +2454,7 @@ Keep responses under 200 words unless explicitly asked for more.`}</pre>
                         step: "1",
                         icon: <Wrench className="w-5 h-5 text-primary" />,
                         title: "Add a tool",
-                        body: "Click \"Add Tool\" and paste the HTTP endpoint you want the agent to call — e.g. your order lookup API.",
+                        body: "Click \"Add Tool\" and paste the HTTP endpoint you want the agent to call, e.g. your order lookup API.",
                         action: (
                           <button
                             onClick={() => setToolDialogOpen(true)}
@@ -2687,7 +2687,7 @@ Keep responses under 200 words unless explicitly asked for more.`}</pre>
               <div className="flex items-center justify-between px-5 py-4 border-b border-border">
                 <div>
                   <h2 className="font-semibold text-sm">Content Guardrails</h2>
-                  <p className="text-xs text-muted-foreground mt-0.5">Regex rules checked before every model call — block or warn on matches</p>
+                  <p className="text-xs text-muted-foreground mt-0.5">Regex rules checked before every model call, block or warn on matches</p>
                 </div>
                 <Button size="sm" onClick={() => setGuardrailDialogOpen(true)}>
                   <Plus className="w-3.5 h-3.5 mr-1.5" /> Add Rule
@@ -2754,7 +2754,7 @@ Keep responses under 200 words unless explicitly asked for more.`}</pre>
               <div className="px-5 py-4 border-b border-border">
                 <h2 className="font-semibold text-sm">Tool Execution Log</h2>
                 <p className="text-xs text-muted-foreground mt-0.5">
-                  History of every tool call made by the agent — click a row to inspect arguments and results
+                  History of every tool call made by the agent, click a row to inspect arguments and results
                 </p>
               </div>
 

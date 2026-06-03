@@ -315,7 +315,7 @@ function LanguageModal({
           )}
         </div>
 
-        {/* Footer — selected language */}
+        {/* Footer, selected language */}
         <div className="px-5 py-3.5 border-t border-border bg-muted/40 flex-shrink-0">
           <p className="text-sm text-muted-foreground">
             Selected language:{" "}
@@ -544,7 +544,7 @@ export default function Behavior() {
   return (
     <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="max-w-3xl space-y-6">
 
-      {/* Header — on mobile the title, description, and action buttons stack
+      {/* Header, on mobile the title, description, and action buttons stack
           vertically (otherwise the two right-aligned buttons collide with the
           title and overflow the viewport on phones). */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -583,10 +583,10 @@ export default function Behavior() {
               className="w-full bg-background border border-input rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary/50"
               placeholder="Hi! How can I help you today?"
             />
-            {/* Bug 9 fix: this field is shared with the Customization page —
+            {/* Bug 9 fix: this field is shared with the Customization page,
                 last write wins, so users know to edit it in one place. */}
             <p className="text-[11px] text-muted-foreground/80 mt-1">
-              Also editable on <Link href="/app/customization"><a className="underline hover:text-foreground">Customization</a></Link> — saving on either page updates the same setting.
+              Also editable on <Link href="/app/customization"><a className="underline hover:text-foreground">Customization</a></Link>, saving on either page updates the same setting.
             </p>
           </div>
           <div>
@@ -881,10 +881,10 @@ export default function Behavior() {
               onChange={(e) => set("pii_mode", e.target.value)}
               className="w-full bg-background border border-input rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary/50"
             >
-              <option value="off">Off — no PII handling</option>
-              <option value="detect">Detect — log PII occurrences (message unchanged)</option>
-              <option value="mask">Mask — replace PII with [TYPE_REDACTED]</option>
-              <option value="block">Block — reject messages containing PII</option>
+              <option value="off">Off: no PII handling</option>
+              <option value="detect">Detect: log PII occurrences (message unchanged)</option>
+              <option value="mask">Mask: replace PII with [TYPE_REDACTED]</option>
+              <option value="block">Block: reject messages containing PII</option>
             </select>
           </div>
           <div>
@@ -897,9 +897,9 @@ export default function Behavior() {
               onChange={(e) => set("moderation_level", e.target.value)}
               className="w-full bg-background border border-input rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary/50"
             >
-              <option value="off">Off — no moderation</option>
-              <option value="low">Low — block only severe content (violence/graphic, self-harm, etc.)</option>
-              <option value="strict">Strict — block any flagged content</option>
+              <option value="off">Off: no moderation</option>
+              <option value="low">Low: block only severe content (violence/graphic, self-harm, etc.)</option>
+              <option value="strict">Strict: block any flagged content</option>
             </select>
           </div>
         </div>

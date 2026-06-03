@@ -149,9 +149,9 @@ function InviteModal({
               onChange={(e) => setRole(e.target.value)}
               className="w-full bg-background border border-input rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary/50"
             >
-              <option value="admin">Admin — everything except billing & delete</option>
-              <option value="editor">Editor — manage docs & config, view analytics</option>
-              <option value="viewer">Viewer — view analytics & conversations only</option>
+              <option value="admin">Admin, everything except billing & delete</option>
+              <option value="editor">Editor, manage docs & config, view analytics</option>
+              <option value="viewer">Viewer, view analytics & conversations only</option>
             </select>
           </div>
           {error && <p className="text-sm text-destructive">{error}</p>}
@@ -340,7 +340,7 @@ export default function Team() {
   return (
     <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="max-w-4xl space-y-6">
 
-      {/* Header — stacks on mobile so the Invite Member button doesn't
+      {/* Header, stacks on mobile so the Invite Member button doesn't
           collide with the title block. */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>

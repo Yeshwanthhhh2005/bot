@@ -173,7 +173,7 @@ function TemplatesInner() {
       <div>
         <h1 className="text-3xl font-semibold tracking-tight">Templates</h1>
         <p className="text-muted-foreground mt-2">
-          Start with a pre-built configuration. Templates set your greeting, fallback message, tone, response length, and AI Actions — your role (set on the Embedded Widget page) and visual customization are never touched.
+          Start with a pre-built configuration. Templates set your greeting, fallback message, tone, response length, and AI Actions, your role (set on the Embedded Widget page) and visual customization are never touched.
         </p>
       </div>
 

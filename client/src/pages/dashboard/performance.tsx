@@ -105,7 +105,7 @@ export default function Performance() {
               <p className="text-2xl font-semibold">{total.toLocaleString()}</p>
               {data?.period_start && data?.period_end && (
                 <p className="text-xs text-muted-foreground mt-1">
-                  {data.period_start} – {data.period_end}
+                  {data.period_start}, {data.period_end}
                 </p>
               )}
             </div>
@@ -115,7 +115,7 @@ export default function Performance() {
             <h3 className="text-lg font-medium mb-6">Period</h3>
             <div className="flex-1 flex flex-col justify-center text-muted-foreground text-sm">
               {data?.period_start && data?.period_end ? (
-                <p>{data.period_start} – {data.period_end}</p>
+                <p>{data.period_start}, {data.period_end}</p>
               ) : (
                 <p>No data in the last 30 days.</p>
               )}

@@ -71,7 +71,7 @@ export default function OnboardingWizard({ onDone }: OnboardingWizardProps) {
         method: "POST", headers,
       });
     } catch (_) {
-      // non-fatal — user can adjust in Behavior later
+      // non-fatal, user can adjust in Behavior later
     } finally {
       setApplyingTemplate(false);
     }
@@ -298,7 +298,7 @@ export default function OnboardingWizard({ onDone }: OnboardingWizardProps) {
                       </div>
                       {selectedTemplate && (
                         <p className="text-[10px] text-emerald-400 mt-1.5 flex items-center gap-1">
-                          <CheckCircle className="w-3 h-3" />Template applied — you can still adjust these fields.
+                          <CheckCircle className="w-3 h-3" />Template applied, you can still adjust these fields.
                         </p>
                       )}
                     </div>

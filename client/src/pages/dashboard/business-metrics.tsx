@@ -191,7 +191,7 @@ export default function BusinessMetricsPage() {
 
   return (
     <div className="p-6 max-w-5xl mx-auto space-y-6">
-      {/* Header — matches the dashboard standard (title text-2xl→3xl,
+      {/* Header, matches the dashboard standard (title text-2xl→3xl,
           description text-sm→base mt-1.5). The segmented period selector
           stays segmented (it's the action control) but goes full-width on
           mobile so each option gets equal share via flex-1. */}

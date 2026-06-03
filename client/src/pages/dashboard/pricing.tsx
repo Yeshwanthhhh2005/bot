@@ -113,7 +113,7 @@ export default function DashboardPricing() {
       const result = await openRazorpayCheckout({
         key: data.key_id,
         name: "BotPlexus",
-        description: `${data.plan_name} — ${data.queries_included.toLocaleString()} queries / month`,
+        description: `${data.plan_name}, ${data.queries_included.toLocaleString()} queries / month`,
         subscription_id: data.subscription_id,
         currency: "INR",
         prefill: data.prefill,
@@ -131,7 +131,7 @@ export default function DashboardPricing() {
           razorpay_signature: result.razorpay_signature,
         }),
       });
-      if (!verify.ok) throw new Error("Payment verification failed — if you were charged, your queries will appear shortly.");
+      if (!verify.ok) throw new Error("Payment verification failed. If you were charged, your queries will appear shortly.");
 
       toast({ title: "Subscribed!", description: `Your ${data.plan_name} plan is active.` });
       await afterPayment();
@@ -176,7 +176,7 @@ export default function DashboardPricing() {
           razorpay_signature: result.razorpay_signature,
         }),
       });
-      if (!verify.ok) throw new Error("Payment verification failed — if you were charged, your queries will appear shortly.");
+      if (!verify.ok) throw new Error("Payment verification failed. If you were charged, your queries will appear shortly.");
 
       toast({ title: "Top-up added", description: `${data.queries_included} queries added to your balance.` });
       await afterPayment();
@@ -366,7 +366,7 @@ export default function DashboardPricing() {
                   <Info className="w-3.5 h-3.5 shrink-0" />
                   <span>
                     {sub?.is_subscription
-                      ? `Available again after your renewal — top-ups are disabled within ${sub.topup_min_days ?? 5} days of a reset.`
+                      ? `Available again after your renewal, top-ups are disabled within ${sub.topup_min_days ?? 5} days of a reset.`
                       : "Subscribe to a monthly plan to unlock top-ups."}
                   </span>
                 </div>

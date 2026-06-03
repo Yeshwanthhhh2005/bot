@@ -190,7 +190,7 @@ export default function Usage() {
             )}
             {lowBalance && (
               <p className="text-xs text-amber-700 dark:text-amber-300 mt-3">
-                Running low — top up to avoid an interruption.
+                Running low, top up to avoid an interruption.
               </p>
             )}
           </div>

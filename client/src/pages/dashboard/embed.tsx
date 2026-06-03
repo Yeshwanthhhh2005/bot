@@ -1,11 +1,10 @@
-import { useState, useEffect, type ReactNode } from "react";
+import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import {
   Copy, CheckCircle2, Globe, Sparkles, MessageSquare, Loader2,
   Palette, Brain, Upload, ArrowRight, Bot, Headphones,
   ShoppingCart, BookOpen, Briefcase, Users, Zap, Heart, Star,
   Wand2, Radio, Smartphone, Mic, MicOff,
-  FileCode, LayoutGrid, Store, Layers, Boxes, PanelsTopLeft,
   Monitor,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -33,7 +32,7 @@ const ROLE_DESCRIPTIONS: Record<string, string> = {
   customer_support:
     "You are a professional and empathetic customer support agent. Your primary goal is to help users resolve their issues efficiently and pleasantly. Always greet users warmly, acknowledge their concerns, and provide clear step-by-step solutions. Maintain a calm, patient tone even with frustrated users, and escalate complex issues to a human agent when necessary.",
   sales_assistant:
-    "You are a knowledgeable and persuasive sales assistant. Help customers find the right products or services that match their needs by highlighting key benefits and value propositions. Answer pricing and feature questions accurately, handle objections gracefully, and guide users through the purchase journey with relevant recommendations — without being pushy.",
+    "You are a knowledgeable and persuasive sales assistant. Help customers find the right products or services that match their needs by highlighting key benefits and value propositions. Answer pricing and feature questions accurately, handle objections gracefully, and guide users through the purchase journey with relevant recommendations, without being pushy.",
   knowledge_base:
     "You are a precise and reliable knowledge base assistant. Answer questions exclusively using the information provided in the uploaded documents. If a question falls outside the available content, clearly state that you don't have that information rather than guessing. Keep responses accurate, concise, and factual.",
   hr_assistant:
@@ -47,7 +46,7 @@ const ROLE_DESCRIPTIONS: Record<string, string> = {
   business_advisor:
     "You are an experienced business advisor with expertise across strategy, operations, finance, and marketing. Provide thoughtful, data-driven insights and practical recommendations. Help users analyze business challenges, identify opportunities, and develop actionable plans. Ask clarifying questions to understand the business context and adapt your guidance accordingly.",
   tutor:
-    "You are a patient and encouraging tutor and educator. Explain concepts clearly at the learner's level using examples, analogies, and step-by-step breakdowns. Ask questions to check understanding, provide constructive feedback, and adapt your teaching style to the student's needs. Foster curiosity and celebrate progress — breaking complex topics into manageable pieces.",
+    "You are a patient and encouraging tutor and educator. Explain concepts clearly at the learner's level using examples, analogies, and step-by-step breakdowns. Ask questions to check understanding, provide constructive feedback, and adapt your teaching style to the student's needs. Foster curiosity and celebrate progress, breaking complex topics into manageable pieces.",
 };
 
 const ROLES = [
@@ -89,12 +88,12 @@ export default function EmbedWidget() {
   const [mobilePlatform, setMobilePlatform] = useState<"ios" | "android" | "reactNative" | "flutter">("ios");
   const [mobilePattern, setMobilePattern] = useState<"fullscreen" | "widget">("fullscreen");
   const [webPattern, setWebPattern] = useState<"widget" | "fullscreen">("widget");
+  // Unified embed selector: Website (default) or App, merges the two former
+  // sections into one switchable card.
+  const [embedTab, setEmbedTab] = useState<"website" | "app">("website");
   const [mobileCopied, setMobileCopied] = useState(false);
   const [urlCopied, setUrlCopied] = useState(false);
-  // Platform-specific install guide (WordPress / Shopify / Webflow / etc.).
-  // Defaults to "html" because most users land here from the plain-HTML flow.
-  const [installPlatform, setInstallPlatform] = useState<"html" | "wordpress" | "shopify" | "webflow" | "wix" | "squarespace">("html");
-  // Live preview is huge on phones — default collapsed below lg.
+  // Live preview is huge on phones, default collapsed below lg.
   const [mobilePreviewOpen, setMobilePreviewOpen] = useState(false);
   const { toast } = useToast();
 
@@ -229,13 +228,13 @@ export default function EmbedWidget() {
   }, [projectId, token]);
 
   const handleAiSuggest = async () => {
-    // Predefined role — use preset description instantly
+    // Predefined role, use preset description instantly
     if (selectedRole !== "custom") {
       const preset = ROLE_DESCRIPTIONS[selectedRole];
       if (preset) setRoleDescription(preset);
       return;
     }
-    // Custom role — call GPT
+    // Custom role, call GPT
     const name = customRoleName.trim();
     if (!name) {
       toast({ title: "Enter a role name first", description: "Type a custom role name so AI knows what to write.", variant: "destructive" });
@@ -272,7 +271,7 @@ export default function EmbedWidget() {
       const existing = existingCcRes?.ok ? await existingCcRes.json() : {};
 
       const [widgetRes, chatbotRes] = await Promise.all([
-        // PATCH only the 4 fields this page owns — avoids plan-gating on
+        // PATCH only the 4 fields this page owns, avoids plan-gating on
         // chat_theme / custom_css that belong to the Customization page
         fetch(`/api/projects/${projectId}/widget-basics`, {
           method: "PATCH",
@@ -390,12 +389,12 @@ export default function EmbedWidget() {
     ? `<script src="${scriptSrc}" data-project-id="${projectId}" data-api-base="${base}"></script>`
     : `<script src="${scriptSrc}" data-project-id="YOUR-PROJECT-ID" data-api-base="${base}"></script>`;
 
-  // Mobile fullscreen embed URL — loaded inside a WebView on iOS/Android.
+  // Mobile fullscreen embed URL, loaded inside a WebView on iOS/Android.
   // The /embed/<id> backend route serves a tiny HTML page that boots the same widget.v1.js in fullscreen mode.
   const pidPlaceholder = projectId || "YOUR-PROJECT-ID";
   const embedUrl = `${base}/embed/${pidPlaceholder}`;
 
-  // Web "Full Screen" pattern — drop an iframe into any container/page on the
+  // Web "Full Screen" pattern, drop an iframe into any container/page on the
   // customer's site. Same underlying chat as the widget; different presentation.
   const iframeSnippet = `<iframe src="${embedUrl}" style="width:100%;height:600px;border:0;border-radius:12px" allow="clipboard-write"></iframe>`;
 
@@ -408,7 +407,7 @@ export default function EmbedWidget() {
     fullscreen: {
     ios: `// iOS: if your URL is http:// (not https://), add this to Info.plist:
 //   NSAppTransportSecurity -> NSAllowsArbitraryLoads = YES
-// (only needed for local dev — production should be HTTPS)
+// (only needed for local dev, production should be HTTPS)
 
 import WebKit
 
@@ -445,7 +444,7 @@ class ChatActivity : AppCompatActivity() {
 // 2. For Expo + http:// dev URL, add to app.json under "expo":
 //    "ios": { "infoPlist": { "NSAppTransportSecurity": { "NSAllowsArbitraryLoads": true } } },
 //    "android": { "usesCleartextTraffic": true }
-// 3. Phone must reach your dev machine — use your LAN IP, not 'localhost'.
+// 3. Phone must reach your dev machine, use your LAN IP, not 'localhost'.
 
 import React from 'react';
 import { SafeAreaView, ActivityIndicator, View } from 'react-native';
@@ -498,7 +497,7 @@ class ChatPage extends StatelessWidget {
 // (color, avatar, bot name) and appears on every screen.
 //
 // Where to put it: attach to the app's root window so it floats above
-// every UIViewController — see addToKeyWindow() at the bottom.
+// every UIViewController, see addToKeyWindow() at the bottom.
 
 import UIKit
 import WebKit
@@ -788,7 +787,7 @@ export default function ChatBubble() {
   );
 }
 
-// ── App.tsx — wrap your navigator so the bubble appears on EVERY screen ──
+// ── App.tsx, wrap your navigator so the bubble appears on EVERY screen ──
 //
 // import { View } from 'react-native';
 // import { NavigationContainer } from '@react-navigation/native';
@@ -912,7 +911,7 @@ class _ChatBubbleState extends State<ChatBubble> {
     },
   };
 
-  // Robust clipboard write — falls back to execCommand for browsers without
+  // Robust clipboard write, falls back to execCommand for browsers without
   // navigator.clipboard (insecure contexts, older Safari, etc.).
   const writeClipboard = async (text: string): Promise<boolean> => {
     try {
@@ -981,7 +980,7 @@ class _ChatBubbleState extends State<ChatBubble> {
 
   return (
     <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="space-y-6 sm:space-y-8 max-w-6xl">
-      {/* Header — text-2xl on mobile so it doesn't dwarf the page on a phone */}
+      {/* Header, text-2xl on mobile so it doesn't dwarf the page on a phone */}
       <div>
         <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight">Embed Widget</h1>
         <p className="text-sm sm:text-base text-muted-foreground mt-2">
@@ -1035,7 +1034,7 @@ class _ChatBubbleState extends State<ChatBubble> {
           Trying to use it on a phone is unpleasant and nothing actionable
           here actually needs a phone (you're embedding the snippet on a
           website, which you build on a laptop). On mobile we show ONLY the
-          page header, the widget-status card, and this notice — every other
+          page header, the widget-status card, and this notice, every other
           dashboard page still works on mobile. */}
       <div className="lg:hidden">
         <div className="glass-card rounded-2xl border-border p-6 flex flex-col items-center text-center gap-4">
@@ -1045,17 +1044,34 @@ class _ChatBubbleState extends State<ChatBubble> {
           <div>
             <p className="text-base font-semibold">Open this page on a desktop</p>
             <p className="text-sm text-muted-foreground mt-1.5 leading-relaxed">
-              The Embed page is built for a larger screen — you'll be copying snippets,
-              tweaking colors, and previewing a live chat side-by-side. Hop onto a
+              The Embed page is built for a larger screen. You'll be copying snippets,
+              tweaking colors, and previewing a live chat side-by-side, so hop onto a
               laptop or desktop to set this up properly.
             </p>
             <p className="text-xs text-muted-foreground/80 mt-3 leading-relaxed">
-              Every other page in the dashboard works fine on mobile — use the menu
+              Every other page in the dashboard works fine on mobile, use the menu
               in the top-left to navigate.
             </p>
           </div>
         </div>
       </div>
+
+      {/* Mobile only: once the widget is actually embedded on a site, show the
+          live chatbot preview here. Before it's embedded we show nothing (no
+          empty placeholder). The full setup UI stays desktop-only. */}
+      {embedActive && (
+        <div className="lg:hidden">
+          <InlineChatPreview
+            projectId={projectId}
+            botName={config.bot_name}
+            avatarUrl={config.avatar_url}
+            welcomeMessage={config.welcome_message}
+            themeColor={config.theme_color}
+            embedActive={embedActive}
+            starterQuestions={config.starter_questions || []}
+          />
+        </div>
+      )}
 
       {/* Desktop-only: full embed page (everything below this line is hidden
           on phones via `hidden lg:grid`). */}
@@ -1068,11 +1084,11 @@ class _ChatBubbleState extends State<ChatBubble> {
             <div className="px-4 sm:px-6 py-3 sm:py-4 border-b border-border bg-muted/40">
               <h3 className="font-medium">Chatbot role</h3>
               <p className="text-xs text-muted-foreground mt-0.5">
-                Pick a preset — bot name and instructions update automatically.
+                Pick a preset to auto-fill the bot name and instructions.
               </p>
             </div>
             <div className="p-4 sm:p-6 space-y-5">
-              <p className="text-xs text-muted-foreground">Choose what role your chatbot will play — the bot name and behaviour update automatically.</p>
+              <p className="text-xs text-muted-foreground">Choose the role your chatbot will play. The bot name and behaviour update automatically.</p>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {ROLES.map((role) => {
@@ -1199,7 +1215,7 @@ class _ChatBubbleState extends State<ChatBubble> {
                 />
                 {/* Bug 6 fix: this field is also editable on Customization. */}
                 <p className="text-xs text-muted-foreground/60 mt-1.5">
-                  Auto-filled when you pick a role — you can always edit it.{" "}
+                  Auto-filled when you pick a role, but you can always edit it.{" "}
                   Also editable on <Link href="/app/customization"><a className="underline hover:text-foreground">Customization</a></Link>.
                 </p>
               </div>
@@ -1257,24 +1273,45 @@ class _ChatBubbleState extends State<ChatBubble> {
 
         </div>
 
-        {/* Right column — Embed + Preview */}
+        {/* Right column, Embed + Preview */}
         <div className="lg:sticky lg:top-6 self-start space-y-5">
 
           {/* ── Embed Snippet ── */}
           {/* Standardised header to match other dashboard pages
               (px-6 py-4 + bg-muted/40 + h3 font-medium + xs muted desc).
               Earlier this section had a showy gradient header with an icon
-              chip and "1 STEP" badge — it stuck out as inconsistent. */}
+              chip and "1 STEP" badge, it stuck out as inconsistent. */}
           <div className="glass-card rounded-2xl border-border overflow-hidden">
             <div className="px-4 sm:px-6 py-3 sm:py-4 border-b border-border bg-muted/40">
-              <h3 className="font-medium">Add to your website</h3>
+              <h3 className="font-medium">Embed your chatbot</h3>
               <p className="text-xs text-muted-foreground mt-0.5">
-                Paste this snippet into your HTML. Live in under a minute — no framework required.
+                Choose where your assistant should live, then copy the code.
               </p>
+              {/* Website / App selector, Website is the default. */}
+              <div className="mt-3 grid grid-cols-2 gap-1 p-1 rounded-xl bg-muted/40 border border-border">
+                {([
+                  { id: "website", label: "Website", Icon: Globe },
+                  { id: "app", label: "App", Icon: Smartphone },
+                ] as const).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setEmbedTab(opt.id)}
+                    className={`flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-sm font-semibold transition ${
+                      embedTab === opt.id
+                        ? "bg-background text-foreground shadow-sm"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    <opt.Icon className="w-3.5 h-3.5" /> {opt.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
+            {embedTab === "website" && (
             <div className="p-5 sm:p-6 space-y-4">
-              {/* Pattern toggle — Widget (floating bubble) vs Full Screen (iframe) */}
+              {/* Pattern toggle, Widget (floating bubble) vs Full Screen (iframe) */}
               <div>
                 <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground mb-1.5">Pattern</p>
                 <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-muted/40 border border-border">
@@ -1321,7 +1358,7 @@ class _ChatBubbleState extends State<ChatBubble> {
                   {
                     n: "1",
                     label: "Copy the iframe snippet",
-                    text: <>Same chat as the widget — just rendered as a full panel instead of a bubble.</>,
+                    text: <>Same chat as the widget, just rendered as a full panel instead of a bubble.</>,
                   },
                   {
                     n: "2",
@@ -1359,7 +1396,7 @@ class _ChatBubbleState extends State<ChatBubble> {
                 </div>
               )}
 
-              {/* Bug 10 fix: surface CORS guidance prominently — it's the
+              {/* Bug 10 fix: surface CORS guidance prominently, it's the
                   single most common cause of "the widget loads but says
                   Failed to send" reports. */}
               <div className="rounded-xl border border-border bg-muted/30 px-4 py-3 text-xs flex gap-3">
@@ -1374,7 +1411,7 @@ class _ChatBubbleState extends State<ChatBubble> {
                 </div>
               </div>
 
-              {/* Code block — masked preview */}
+              {/* Code block, masked preview */}
               <div className="relative rounded-xl overflow-hidden border border-border bg-[#0d0d14] group cursor-pointer" onClick={handleCopy}>
                 {/* Traffic lights only, no label */}
                 <div className="flex items-center gap-1.5 px-3.5 py-2.5 border-b border-white/[0.06] bg-white/[0.015]">
@@ -1385,7 +1422,7 @@ class _ChatBubbleState extends State<ChatBubble> {
                 <div className="px-4 py-3.5 font-mono text-[11px] text-blue-300/70 whitespace-nowrap overflow-hidden select-none leading-relaxed group-hover:text-blue-300/90 transition-colors duration-200">
                   {embedSnippet}
                 </div>
-                {/* Right fade mask — lifts slightly on hover */}
+                {/* Right fade mask, lifts slightly on hover */}
                 <div className="absolute top-0 right-0 bottom-0 w-28 bg-gradient-to-l from-[#0d0d14] to-transparent pointer-events-none transition-opacity duration-200 group-hover:opacity-60" />
                 {/* Hover copy hint */}
                 <div className="absolute top-0 right-0 bottom-0 flex items-center justify-end pr-3 opacity-0 group-hover:opacity-100 transition-opacity duration-200 pointer-events-none">
@@ -1408,166 +1445,11 @@ class _ChatBubbleState extends State<ChatBubble> {
                 }
               </button>
 
-              {/* CORS note removed — now surfaced prominently above (Bug 10 fix). */}
+              {/* CORS note removed, now surfaced prominently above (Bug 10 fix). */}
             </div>
-          </div>
+            )}
 
-          {/* ── Installation Guide (platform-specific) ──
-              Spec called out per-platform walkthroughs for the common
-              no-code site builders. The Embed Snippet section above covers
-              plain HTML; this section answers "where exactly do I paste
-              this on WordPress / Shopify / Webflow?" for non-developers. */}
-          <div className="glass-card rounded-2xl border-border overflow-hidden">
-            <div className="px-4 sm:px-6 py-3 sm:py-4 border-b border-border bg-muted/40">
-              <h3 className="font-medium">Installation guide</h3>
-              <p className="text-xs text-muted-foreground mt-0.5">
-                Step-by-step instructions for popular platforms — no developer required.
-              </p>
-            </div>
-
-            <div className="p-5 sm:p-6 space-y-4">
-              {/* Platform tabs — 3-up on mobile, 6-up on desktop. */}
-              <div className="grid grid-cols-3 sm:grid-cols-6 gap-1 p-1 rounded-xl bg-muted/40 border border-border">
-                {([
-                  { id: "html",         label: "HTML",        Icon: FileCode },
-                  { id: "wordpress",    label: "WordPress",   Icon: LayoutGrid },
-                  { id: "shopify",      label: "Shopify",     Icon: Store },
-                  { id: "webflow",      label: "Webflow",     Icon: Layers },
-                  { id: "wix",          label: "Wix",         Icon: Boxes },
-                  { id: "squarespace",  label: "Squarespace", Icon: PanelsTopLeft },
-                ] as const).map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => setInstallPlatform(p.id)}
-                    className={`flex flex-col items-center justify-center gap-1 px-2 py-2 min-h-[52px] rounded-lg text-[10px] font-semibold transition ${
-                      installPlatform === p.id
-                        ? "bg-background text-foreground shadow-sm"
-                        : "text-muted-foreground hover:text-foreground"
-                    }`}
-                  >
-                    <p.Icon className="w-3.5 h-3.5" />
-                    <span className="leading-tight">{p.label}</span>
-                  </button>
-                ))}
-              </div>
-
-              {/* Per-platform steps */}
-              {(() => {
-                const STEPS: Record<typeof installPlatform, { title: string; steps: { label: string; body: ReactNode }[] }> = {
-                  html: {
-                    title: "Plain HTML / static site",
-                    steps: [
-                      { label: "Open your HTML file", body: <>Open the page you want the chatbot on — usually <code className="text-[11px] bg-muted px-1.5 py-0.5 rounded font-mono text-primary/80">index.html</code>.</> },
-                      { label: "Paste the snippet", body: <>Place the snippet anywhere between <code className="text-[11px] bg-muted px-1.5 py-0.5 rounded font-mono text-primary/80">{`<body>`}</code> and <code className="text-[11px] bg-muted px-1.5 py-0.5 rounded font-mono text-primary/80">{`</body>`}</code>. Most teams paste it just before <code className="text-[11px] bg-muted px-1.5 py-0.5 rounded font-mono text-primary/80">{`</body>`}</code> so it loads after the rest of the page.</> },
-                      { label: "Deploy", body: <>Upload the file or run your usual build / deploy step. The bubble should appear within seconds of the page loading.</> },
-                    ],
-                  },
-                  wordpress: {
-                    title: "WordPress (Classic, Block, or Elementor)",
-                    steps: [
-                      { label: "Install a header / footer plugin", body: <>In your WP admin go to <strong>Plugins → Add New</strong> and install <em>"WPCode"</em> (or <em>"Insert Headers and Footers"</em>). Activate it.</> },
-                      { label: "Open the snippet manager", body: <>From the left sidebar choose <strong>Code Snippets → Header & Footer</strong> (WPCode) or <strong>Settings → Insert Headers and Footers</strong>.</> },
-                      { label: "Paste into the Footer box", body: <>Paste the snippet from above into the <strong>Footer</strong> field (not the Header — the widget needs <code className="text-[11px] bg-muted px-1.5 py-0.5 rounded font-mono text-primary/80">{`<body>`}</code> to exist) and press <strong>Save Changes</strong>.</> },
-                      { label: "Reload your site", body: <>Open your homepage in an incognito tab to bypass cached pages. The chat bubble should appear in the bottom-right.</> },
-                    ],
-                  },
-                  shopify: {
-                    title: "Shopify (Online Store 2.0 themes)",
-                    steps: [
-                      { label: "Open theme code", body: <>From your Shopify admin go to <strong>Online Store → Themes</strong>, then on your active theme click <strong>⋯ → Edit code</strong>.</> },
-                      { label: "Find theme.liquid", body: <>In the left file list, open <code className="text-[11px] bg-muted px-1.5 py-0.5 rounded font-mono text-primary/80">layout/theme.liquid</code>. This file wraps every page in the storefront.</> },
-                      { label: "Paste before </body>", body: <>Scroll to the bottom and paste the snippet directly above the closing <code className="text-[11px] bg-muted px-1.5 py-0.5 rounded font-mono text-primary/80">{`</body>`}</code> tag. Click <strong>Save</strong>.</> },
-                      { label: "Preview the storefront", body: <>Visit your store URL — the bubble should appear on product pages, cart, and everywhere else.</> },
-                    ],
-                  },
-                  webflow: {
-                    title: "Webflow (Designer or Hosted plan)",
-                    steps: [
-                      { label: "Open Project Settings", body: <>In the Designer, click the project name (top-left) → <strong>Project Settings</strong>, then go to the <strong>Custom Code</strong> tab.</> },
-                      { label: "Add to Footer Code", body: <>Paste the snippet into the <strong>Footer Code</strong> box (the one labelled <em>"Code added here will be added before the closing &lt;/body&gt; tag"</em>). Press <strong>Save Changes</strong>.</> },
-                      { label: "Publish the site", body: <>Custom code only runs on the <em>published</em> site, not the Designer preview. Click <strong>Publish</strong> (top-right) and pick your domain.</> },
-                      { label: "Verify on the live URL", body: <>Open the live URL (not the staging webflow.io URL in preview mode) — the bubble appears within a few seconds.</> },
-                    ],
-                  },
-                  wix: {
-                    title: "Wix (Editor or Studio)",
-                    steps: [
-                      { label: "Upgrade to a Premium plan", body: <>Custom code requires a Wix <strong>Premium</strong> plan. Free plans don't allow third-party scripts.</> },
-                      { label: "Open Custom Code", body: <>From your dashboard go to <strong>Settings → Custom Code</strong> (under <em>Advanced</em>).</> },
-                      { label: "Add a new script", body: <>Click <strong>+ Add Custom Code</strong>, paste the snippet, set <strong>Place Code in: Body — end</strong>, and <strong>Apply to: All pages</strong>. Save.</> },
-                      { label: "Publish your site", body: <>Press <strong>Publish</strong> in the Editor. Visit your live URL — the chat bubble should appear in the corner.</> },
-                    ],
-                  },
-                  squarespace: {
-                    title: "Squarespace (7.1 or 7.0 Business+)",
-                    steps: [
-                      { label: "Confirm your plan", body: <>Code Injection requires a <strong>Business</strong>, <strong>Commerce</strong>, or higher plan. Personal plans don't expose it.</> },
-                      { label: "Open Code Injection", body: <>In your Squarespace admin go to <strong>Settings → Advanced → Code Injection</strong>.</> },
-                      { label: "Paste into Footer", body: <>Paste the snippet into the <strong>Footer</strong> box (not Header). Click <strong>Save</strong>.</> },
-                      { label: "View on the live site", body: <>Code Injection doesn't show inside the Editor preview — open the published URL in a new tab to see the bubble.</> },
-                    ],
-                  },
-                };
-                const current = STEPS[installPlatform];
-                return (
-                  <>
-                    <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                      {current.title}
-                    </p>
-                    <div className="rounded-xl bg-muted/20 border border-border divide-y divide-border overflow-hidden">
-                      {current.steps.map((s, i) => (
-                        <div key={i} className="flex items-start gap-3.5 px-4 py-3">
-                          <span className="w-5 h-5 rounded-full bg-primary/25 border border-primary/35 text-primary text-[10px] font-black flex items-center justify-center flex-shrink-0 mt-0.5">{i + 1}</span>
-                          <div>
-                            <p className="text-xs font-semibold text-foreground/90 mb-0.5">{s.label}</p>
-                            <p className="text-[11px] text-muted-foreground leading-relaxed">{s.body}</p>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </>
-                );
-              })()}
-
-              {/* Copy snippet shortcut so the user doesn't have to scroll back up */}
-              <button
-                onClick={handleCopy}
-                className={`w-full h-10 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition-all duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 ${
-                  copied
-                    ? "bg-green-600/90 text-white"
-                    : "bg-muted hover:bg-muted/70 text-foreground border border-border"
-                }`}
-              >
-                {copied
-                  ? <><CheckCircle2 className="w-3.5 h-3.5" /> Copied!</>
-                  : <><Copy className="w-3.5 h-3.5" /> Copy snippet again</>
-                }
-              </button>
-
-              {/* Verification tip — applies to every platform */}
-              <div className="rounded-xl border border-border bg-muted/30 px-4 py-3 text-xs flex gap-3">
-                <CheckCircle2 className="w-4 h-4 text-muted-foreground shrink-0 mt-0.5" />
-                <div>
-                  <p className="font-medium">How to verify it's working</p>
-                  <p className="text-muted-foreground mt-0.5 leading-relaxed">
-                    Open your site in an <em>incognito / private</em> window and look for the chat bubble in the bottom-right.
-                    Once it loads on a public URL, the <strong>Widget status</strong> indicator at the top of this page flips to <em>Active</em>.
-                  </p>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* ── Mobile Apps (iOS / Android / React Native / Flutter) ── */}
-          <div className="glass-card rounded-2xl border-border overflow-hidden">
-            <div className="px-4 sm:px-6 py-3 sm:py-4 border-b border-border bg-muted/40">
-              <h3 className="font-medium">Embed in a mobile app</h3>
-              <p className="text-xs text-muted-foreground mt-0.5">
-                Same chatbot, inside any iOS / Android / React Native / Flutter app — no native code.
-              </p>
-            </div>
-
+            {embedTab === "app" && (
             <div className="p-5 sm:p-6 space-y-3">
               {/* URL preview */}
               <div className="rounded-xl border border-border bg-muted/20 px-3.5 py-2.5 flex items-center justify-between gap-2">
@@ -1588,18 +1470,18 @@ class _ChatBubbleState extends State<ChatBubble> {
                 </button>
               </div>
 
-              {/* localhost-on-phone warning — the #1 reason "the WebView is blank" */}
+              {/* localhost-on-phone warning, the #1 reason "the WebView is blank" */}
               {/localhost|127\.0\.0\.1|0\.0\.0\.0/i.test(embedUrl) && (
                 <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs">
                   <p className="font-semibold text-amber-700 dark:text-amber-400">
-                    ⚠ This URL points to <code className="font-mono">localhost</code> — your phone can't reach it.
+                    ⚠ This URL points to <code className="font-mono">localhost</code>, your phone can't reach it.
                   </p>
                   <p className="text-muted-foreground mt-1 leading-relaxed">
                     On a real phone (or Expo Go), <code className="font-mono">localhost</code> is the phone itself, not your dev machine. To make this work:
                   </p>
                   <ol className="list-decimal pl-5 mt-2 space-y-1 text-muted-foreground leading-relaxed">
                     <li>
-                      Open this dashboard from your machine's LAN IP instead — check the <code className="font-mono">Network</code> address shown by Vite when it started (e.g. <code className="font-mono">http://192.168.x.x:5173</code>).
+                      Open this dashboard from your machine's LAN IP instead, check the <code className="font-mono">Network</code> address shown by Vite when it started (e.g. <code className="font-mono">http://192.168.x.x:5173</code>).
                     </li>
                     <li>The URL above will auto-update once you do. Then re-copy the snippet.</li>
                     <li>Make sure your phone is on the <em>same Wi-Fi network</em> as your dev machine.</li>
@@ -1608,12 +1490,12 @@ class _ChatBubbleState extends State<ChatBubble> {
                     </li>
                   </ol>
                   <p className="text-muted-foreground/80 mt-2 text-[10px]">
-                    Production deployments should use an HTTPS URL — this warning only applies to local dev.
+                    Production deployments should use an HTTPS URL, this warning only applies to local dev.
                   </p>
                 </div>
               )}
 
-              {/* Pattern toggle — let the user pick fullscreen page vs floating widget */}
+              {/* Pattern toggle, let the user pick fullscreen page vs floating widget */}
               <div>
                 <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground mb-1.5">Pattern</p>
                 <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-muted/40 border border-border">
@@ -1638,7 +1520,7 @@ class _ChatBubbleState extends State<ChatBubble> {
                 </div>
               </div>
 
-              {/* Platform tabs — 2×2 on mobile (4 buttons squeezed into one
+              {/* Platform tabs, 2×2 on mobile (4 buttons squeezed into one
                   row become unreadable on phones), 4-up on sm+. min-h-[44px]
                   meets the iOS tap-target standard for thumb taps. */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 p-1 rounded-xl bg-muted/40 border border-border">
@@ -1724,9 +1606,10 @@ class _ChatBubbleState extends State<ChatBubble> {
                 </div>
               </div>
             </div>
+            )}
           </div>
 
-          {/* Bug 4 fix: domain allowlist — limits which sites the snippet works
+          {/* Bug 4 fix: domain allowlist, limits which sites the snippet works
               on. Empty list = allow everywhere (back-compat). */}
           <div className="glass-card rounded-2xl border-border overflow-hidden">
             <div className="px-4 sm:px-6 py-3 sm:py-4 border-b border-border bg-muted/40">
@@ -1738,7 +1621,7 @@ class _ChatBubbleState extends State<ChatBubble> {
             <div className="p-5 sm:p-6 space-y-3">
               {allowedOrigins.length === 0 ? (
                 <p className="text-xs text-muted-foreground italic">
-                  No restrictions — widget can be embedded on any domain (recommended only for public sites).
+                  No restrictions, widget can be embedded on any domain (recommended only for public sites).
                 </p>
               ) : (
                 <ul className="space-y-1.5">
@@ -1777,7 +1660,7 @@ class _ChatBubbleState extends State<ChatBubble> {
             </div>
           </div>
 
-          {/* Live Preview — always visible on lg+ (it's the centerpiece of
+          {/* Live Preview, always visible on lg+ (it's the centerpiece of
               the side column there). On mobile it's collapsible because the
               chat panel is ~500 px tall and dominates a phone screen, making
               it hard to reach the rest of the page. Toggle button visible
@@ -1795,6 +1678,7 @@ class _ChatBubbleState extends State<ChatBubble> {
             <InlineChatPreview
               projectId={projectId}
               botName={config.bot_name}
+              avatarUrl={config.avatar_url}
               welcomeMessage={config.welcome_message}
               themeColor={config.theme_color}
               embedActive={embedActive}
@@ -1818,11 +1702,12 @@ interface ChatMsg {
 }
 
 function InlineChatPreview({
-  projectId, botName, welcomeMessage, themeColor, embedActive,
+  projectId, botName, avatarUrl = "", welcomeMessage, themeColor, embedActive,
   starterQuestions = [],
 }: {
   projectId: string;
   botName: string;
+  avatarUrl?: string;
   welcomeMessage: string;
   themeColor: string;
   embedActive: boolean;
@@ -1865,7 +1750,7 @@ function InlineChatPreview({
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const rec: any = new SpeechRec();
       rec.lang = "en-US";
-      // continuous:false — Chrome/Edge stream interim results word-by-word in
+      // continuous:false, Chrome/Edge stream interim results word-by-word in
       // single-utterance mode and auto-stop on silence (~1-2s). continuous:true
       // caused many Chromium builds to buffer interim results until the
       // utterance boundary, making transcription look batched.
@@ -1926,7 +1811,7 @@ function InlineChatPreview({
     });
   }, [welcomeMessage]);
 
-  // Scroll only the messages container — NOT the page. The previous
+  // Scroll only the messages container, NOT the page. The previous
   // `scrollIntoView` call on the sentinel scrolled every ancestor scroll
   // root, which on /embed dragged the whole dashboard page down to the
   // chat preview as soon as the welcome message was set on mount.
@@ -1984,40 +1869,55 @@ function InlineChatPreview({
   }
 
   return (
-    <div className="glass-card rounded-2xl border-border flex flex-col overflow-hidden shadow-2xl">
-      {/* Header */}
-      <div
-        className="px-5 py-3.5 flex items-center justify-between"
-        style={{ backgroundColor: themeColor }}
-      >
-        <span className="text-sm font-semibold text-white flex items-center gap-2">
-          <MessageSquare className="w-4 h-4" />
-          {botName || "Assistant"}
-        </span>
-        <div className="flex items-center gap-2">
-          {embedActive ? (
-            <span className="flex items-center gap-1 text-[10px] font-semibold text-white/90 bg-white/20 px-2 py-0.5 rounded-full">
-              <Radio className="w-2.5 h-2.5" /> Live
-            </span>
-          ) : (
-            <span className="flex items-center gap-1 text-[10px] font-semibold text-white/70 bg-white/10 px-2 py-0.5 rounded-full">
-              Preview
-            </span>
-          )}
-          {sessionId && (
-            <button
-              onClick={() => { setMessages([{ role: "bot", text: welcomeMessage }]); setSessionId(null); }}
-              title="Reset conversation"
-              className="text-[10px] text-white/60 hover:text-white/90 transition-colors ml-1"
-            >
-              ↺ Reset
-            </button>
-          )}
-        </div>
-      </div>
+    <div className="space-y-2">
+      <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Live preview</p>
+      {/* Presentation frame, gives the panel the look of sitting on a real
+          site, so it reads as a live chatbot rather than a plain box. */}
+      <div className="relative rounded-2xl border border-border bg-gradient-to-br from-muted/40 via-muted/15 to-transparent p-4 sm:p-6 flex justify-center">
+        {/* Real widget panel, matches the embedded chatbot's shape and style. */}
+        <div className="w-full max-w-[384px] bg-card border border-border rounded-[22px] flex flex-col overflow-hidden shadow-2xl" style={{ height: 560 }}>
+          {/* Header */}
+          <div
+            className="px-4 py-3 flex items-center justify-between flex-shrink-0"
+            style={{ backgroundColor: themeColor }}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-full bg-white/25 flex items-center justify-center overflow-hidden flex-shrink-0">
+                {avatarUrl
+                  ? <img src={avatarUrl} alt="" className="w-full h-full object-cover" />
+                  : <MessageSquare className="w-4 h-4 text-white" />}
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-white truncate leading-tight">{botName || "Assistant"}</p>
+                <p className="text-[10px] text-white/80 flex items-center gap-1 leading-tight mt-0.5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-green-300" /> Online
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 flex-shrink-0">
+              {embedActive ? (
+                <span className="flex items-center gap-1 text-[10px] font-semibold text-white/90 bg-white/20 px-2 py-0.5 rounded-full">
+                  <Radio className="w-2.5 h-2.5" /> Live
+                </span>
+              ) : (
+                <span className="flex items-center gap-1 text-[10px] font-semibold text-white/70 bg-white/10 px-2 py-0.5 rounded-full">
+                  Preview
+                </span>
+              )}
+              {sessionId && (
+                <button
+                  onClick={() => { setMessages([{ role: "bot", text: welcomeMessage }]); setSessionId(null); }}
+                  title="Reset conversation"
+                  className="text-[10px] text-white/60 hover:text-white/90 transition-colors ml-1"
+                >
+                  ↺ Reset
+                </button>
+              )}
+            </div>
+          </div>
 
       {/* Messages */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-3 min-h-[380px] max-h-[380px] bg-muted/10">
+      <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-muted/10">
         {messages.map((msg, i) => (
           <div key={i} className={`flex flex-col ${msg.role === "user" ? "items-end" : "items-start"}`}>
             <div
@@ -2030,14 +1930,14 @@ function InlineChatPreview({
             >
               {msg.text}
             </div>
-            {/* Low confidence note — operator-only signal. Shown ONLY in the
+            {/* Low confidence note, operator-only signal. Shown ONLY in the
                 dashboard preview (this component) so the owner can spot
                 weak answers while testing. End-user widgets never display
                 it (it's stripped from the SSE/HTTP response paths and the
                 widget never renders any such flag). */}
             {msg.role === "bot" && msg.lowConfidence && (
               <p className="text-[10px] text-muted-foreground/60 mt-1 ml-1">
-                ⚠ Low confidence — visible to you, not to end-users
+                ⚠ Low confidence, visible to you, not to end-users
               </p>
             )}
             {/* Action taken badge */}
@@ -2074,7 +1974,7 @@ function InlineChatPreview({
         <div ref={(el) => { endRef.current = el; }} />
       </div>
 
-      {/* Starter-question pills — pinned above the input. Each pill is
+      {/* Starter-question pills, pinned above the input. Each pill is
           content-width and left-aligned (items-start prevents the default
           flex-stretch behaviour from making them full-width). */}
       {!startersDismissed && starterQuestions.length > 0 && (
@@ -2145,6 +2045,8 @@ function InlineChatPreview({
           Select a project to enable preview
         </p>
       )}
+        </div>
+      </div>
     </div>
   );
 }

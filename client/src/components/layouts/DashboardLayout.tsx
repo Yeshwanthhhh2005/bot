@@ -32,7 +32,7 @@ import { isComingSoon, isComingSoonByHref } from "@/config/featureFlags";
 // "core" workflow; everything below stays in its prior relative position.
 // Train (File Upload) and Knowledge Gaps were previously in RAG_NAV_ITEMS
 // (rag_faq-only); they're now inlined here because agentic mode is gated
-// behind FEATURE_FLAGS.agenticBot anyway — no functional change.
+// behind FEATURE_FLAGS.agenticBot anyway, no functional change.
 const BASE_NAV_ITEMS = [
   { name: "Embedded Widget",   href: "/app/widget",           icon: Code },
   { name: "Customization",     href: "/app/customization",    icon: Palette },
@@ -60,7 +60,7 @@ const BASE_NAV_ITEMS = [
   { name: "Settings",          href: "/app/settings",         icon: SettingsIcon },
 ];
 
-// RAG_NAV_ITEMS is intentionally empty — Train and Knowledge Gaps now live
+// RAG_NAV_ITEMS is intentionally empty, Train and Knowledge Gaps now live
 // in BASE_NAV_ITEMS above. Kept around so the existing render code (which
 // concatenates type-specific items) stays untouched.
 const RAG_NAV_ITEMS: typeof BASE_NAV_ITEMS = [];
@@ -68,7 +68,7 @@ const RAG_NAV_ITEMS: typeof BASE_NAV_ITEMS = [];
 // Only for agentic projects
 const AGENTIC_NAV_ITEMS: typeof RAG_NAV_ITEMS = [];
 
-// Sidebar drawer bottom section — stays empty because Help / Feedback /
+// Sidebar drawer bottom section, stays empty because Help / Feedback /
 // Settings / Logout / Upgrade Plan all live inside the ProfileMenu
 // dropdown now (accessed via the profile icon in the top bar on both
 // desktop and mobile). Kept as an array so NavContent's existing .map()
@@ -86,7 +86,7 @@ function ProjectSwitcher({ token }: { token: string | null }) {
   const [newName, setNewName] = useState("");
   const [botType, setBotType] = useState<"rag_faq" | "agentic">("rag_faq");
   // canUseAgentic is the *plan-level* check (Pro+ unlocks agentic).
-  // agenticGated is the *temporary feature flag* — when true the picker
+  // agenticGated is the *temporary feature flag*, when true the picker
   // tile is shown but click-disabled regardless of plan, with a yellow
   // "Coming Soon" tag instead of the "Upgrade" tag. Flip
   // FEATURE_FLAGS.agenticBot in config/featureFlags.ts to release.
@@ -262,7 +262,7 @@ function ProjectSwitcher({ token }: { token: string | null }) {
                 ) : null}
               </div>
               <span className="text-[11px] text-muted-foreground leading-tight">
-                Takes actions on your APIs — book refunds, look up orders, automate workflows. Pro plan required.
+                Takes actions on your APIs, book refunds, look up orders, automate workflows. Pro plan required.
               </span>
             </button>
           </div>
@@ -286,7 +286,7 @@ function ProjectSwitcher({ token }: { token: string | null }) {
 }
 
 // Hoisted out of DashboardLayout so React preserves the same component
-// identity across route changes — otherwise the <nav> scroll container is
+// identity across route changes, otherwise the <nav> scroll container is
 // unmounted/remounted on every navigation and the scrollbar jumps to the top.
 type NavItem = { name: string; href: string; icon: typeof Code };
 
@@ -384,11 +384,11 @@ function NavContent({
   );
 }
 
-// Profile dropdown — shared between desktop top bar and mobile top bar.
+// Profile dropdown, shared between desktop top bar and mobile top bar.
 // Self-contained state (open / planName / outside-click ref) so two
 // instances on the page don't fight over a single shared ref. The two
 // instances live behind responsive `hidden` classes anyway, so only one
-// is interactive at a time — but giving each its own state keeps the
+// is interactive at a time, but giving each its own state keeps the
 // outside-click handler honest.
 function ProfileMenu({
   user, logout, token, variant,
@@ -424,7 +424,7 @@ function ProfileMenu({
 
   return (
     <div className="relative" ref={ref}>
-      {/* Trigger — desktop shows avatar + name; mobile is a 9×9 avatar-only
+      {/* Trigger, desktop shows avatar + name; mobile is a 9×9 avatar-only
           button so it sits in the icon row next to the bell / hamburger. */}
       {variant === "desktop" ? (
         <button
@@ -481,7 +481,7 @@ function ProfileMenu({
               </div>
             </Link>
           </div>
-          {/* Feedback + Help — moved out of the top bar / sidebar drawer
+          {/* Feedback + Help, moved out of the top bar / sidebar drawer
               into this dropdown so the chrome stays uncluttered. Visually
               grouped just above Log out because they're "secondary"
               actions that don't fit either the account or app sections. */}
@@ -566,7 +566,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         />
       </aside>
 
-      {/* Desktop Top Bar — bot-type toggle on the LEFT,
+      {/* Desktop Top Bar, bot-type toggle on the LEFT,
           notifications / theme / profile on the RIGHT.
           Feedback + Help moved INSIDE the ProfileMenu dropdown to keep
           the top bar uncluttered (and to match mobile, which has no room
@@ -585,19 +585,19 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         </div>
       </div>
 
-      {/* Mobile Header — packing everything onto a 360 px phone means
+      {/* Mobile Header, packing everything onto a 360 px phone means
           dropping the "BotPlexus" wordmark below sm (logo alone is enough
           for brand recognition) and using minimal padding / gaps.
-          Help + Feedback are NOT in this bar — they live at the bottom of
+          Help + Feedback are NOT in this bar, they live at the bottom of
           the slide-out drawer (MOBILE_BOTTOM_NAV_ITEMS). */}
       <div className="lg:hidden fixed top-0 left-0 right-0 h-14 border-b border-border bg-background/80 backdrop-blur-md z-30 flex items-center gap-1.5 px-2">
-        {/* Left cluster — logo + (optional) wordmark + agentic toggle */}
+        {/* Left cluster, logo + (optional) wordmark + agentic toggle */}
         <Link href="/app/widget">
           <div className="w-9 h-9 flex items-center justify-center rounded-lg flex-shrink-0 cursor-pointer">
             <img src="/favicon.svg" alt="BotPlexus logo" className="w-8 h-8 rounded-lg" />
           </div>
         </Link>
-        {/* Wordmark hidden on mobile — logo alone is recognizable enough
+        {/* Wordmark hidden on mobile, logo alone is recognizable enough
             and dropping the text leaves room for the AgenticToggle plus
             the 3-icon right cluster on a 320 px iPhone SE. */}
         <div className="flex-shrink min-w-0">
@@ -607,9 +607,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         {/* Spacer pushes the right cluster to the edge */}
         <div className="flex-1" />
 
-        {/* Right cluster — gap-0.5 keeps the 4 icons fitting on a 320 px
+        {/* Right cluster, gap-0.5 keeps the 4 icons fitting on a 320 px
             iPhone SE. Profile sits at the far right (per the spec: "top
-            right most, even before the 3 lines" — interpreted as "rightmost
+            right most, even before the 3 lines", interpreted as "rightmost
             position"); Help / Feedback / Settings / Logout all live inside
             its dropdown so the cluster only needs 4 round icons. */}
         <div className="flex items-center gap-0.5 flex-shrink-0">
@@ -640,7 +640,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           min-width:auto, which lets any wide child grow <main> past the
           viewport. When that happens the document gets a horizontal
           scrollbar but the sidebar/header (position:fixed) stay locked to
-          the viewport — so the visible page looks "zoomed in" and shifted.
+          the viewport, so the visible page looks "zoomed in" and shifted.
           Setting min-w-0 lets flex shrink <main> back to the available
           width; overflow-x-hidden on the inner wrapper makes any
           legitimately-wide content (wide tables, long unbreakable strings)
@@ -654,7 +654,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         </div>
       </main>
 
-      {/* Auto modal — opens when balance hits 0 */}
+      {/* Auto modal, opens when balance hits 0 */}
       <AutoQueriesExhausted />
     </div>
   );

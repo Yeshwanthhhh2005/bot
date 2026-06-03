@@ -223,7 +223,7 @@ function LivePreview({ appearance }: { appearance: WidgetAppearance }) {
             >
               {appearance.welcome_message.slice(0, 48) || "Hi! How can I help?"}
             </div>
-            {/* Timestamp + copy stub — uses the new ui_accent_color */}
+            {/* Timestamp + copy stub, uses the new ui_accent_color */}
             <div className="flex items-center gap-2 mt-0.5 ml-1 text-[8px]" style={{ color: uiAccent }}>
               <span>9:41 AM</span>
               <span className="opacity-50">·</span>
@@ -237,7 +237,7 @@ function LivePreview({ appearance }: { appearance: WidgetAppearance }) {
             Sure, thanks!
           </div>
         </div>
-        {/* Input bar — the input_bg_color tints ONLY the inner input field,
+        {/* Input bar, the input_bg_color tints ONLY the inner input field,
             not the surrounding form padding/buttons. The wrapper keeps the
             chat-panel background so the typing color is scoped exactly to
             "where you actually type", matching the embedded widget. */}
@@ -354,7 +354,7 @@ export default function Customization() {
     if (isThemeLocked(appearance.chat_theme)) {
       toast({
         title: "Theme requires a paid plan",
-        description: `'${appearance.chat_theme}' is not available on the Free plan. Pick Default, Dark, or Ocean — or upgrade.`,
+        description: `'${appearance.chat_theme}' is not available on the Free plan. Pick Default, Dark, or Ocean, or upgrade.`,
         variant: "destructive",
       });
       return;
@@ -387,7 +387,7 @@ export default function Customization() {
     }
   };
 
-  // Handle custom icon upload — resize to 64×64 data URL client-side
+  // Handle custom icon upload, resize to 64×64 data URL client-side
   const handleIconUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -433,7 +433,7 @@ export default function Customization() {
 
   return (
     <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="max-w-6xl space-y-6">
-      {/* Header — stacks vertically on mobile so the Save button doesn't
+      {/* Header, stacks vertically on mobile so the Save button doesn't
           collide with (or get pushed off) the title on small viewports. */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
@@ -652,7 +652,7 @@ export default function Customization() {
                         // into the new theme and produced an inconsistent look.
                         // Non-palette settings (bot name, welcome message,
                         // avatar, icon, button shape/size, custom CSS) stay
-                        // intact — they're content, not theme.
+                        // intact, they're content, not theme.
                         setAppearance((a) => ({
                           ...a,
                           chat_theme: theme.id,
@@ -744,7 +744,7 @@ export default function Customization() {
                   placeholder="https://example.com/avatar.png"
                 />
               </div>
-              {/* Bug 6 fix: welcome message editor — was rendered in the
+              {/* Bug 6 fix: welcome message editor, was rendered in the
                   preview but not editable on this page. */}
               <div className="sm:col-span-2">
                 <Label className="text-xs text-muted-foreground uppercase tracking-wide">Welcome message</Label>
@@ -766,7 +766,7 @@ export default function Customization() {
             </div>
           </div>
 
-          {/* Bug 2 fix: custom CSS textarea — backend always supported it,
+          {/* Bug 2 fix: custom CSS textarea, backend always supported it,
               but the page never exposed an editor. Plan-gated to Enterprise. */}
           <div className="glass-card rounded-2xl border-border overflow-hidden">
             <div className="px-6 py-4 border-b border-border bg-muted/40 flex items-center justify-between">

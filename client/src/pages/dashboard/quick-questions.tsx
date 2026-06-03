@@ -36,7 +36,7 @@ interface SpecificQuestion {
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
-// Quick Questions — with optional Answer field
+// Quick Questions, with optional Answer field
 // ──────────────────────────────────────────────────────────────────────────────
 
 function QuestionRow({
@@ -103,7 +103,7 @@ function QuestionRow({
           onChange={(e) =>
             onChange({ ...value, answer: e.target.value.length ? e.target.value : null })
           }
-          placeholder="Optional — if left empty, the bot will answer using AI"
+          placeholder="Optional. If left empty, the bot answers using AI"
           maxLength={MAX_ANSWER_LEN}
           rows={2}
           className="flex-1 bg-background border border-input rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/40 resize-y"
@@ -280,7 +280,7 @@ function QuickQuestionsSection() {
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
-// Specific Questions — exact Q&A pairs that bypass the LLM
+// Specific Questions, exact Q&A pairs that bypass the LLM
 // ──────────────────────────────────────────────────────────────────────────────
 
 interface SpecificQuestionDraft {
@@ -544,7 +544,7 @@ function NewSpecificQuestionForm({ onCreate }: { onCreate: (d: SpecificQuestionD
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<SpecificQuestionDraft>(emptyDraft);
   const [saving, setSaving] = useState(false);
-  // showErrors only flips true after the first Save attempt with empties —
+  // showErrors only flips true after the first Save attempt with empties,
   // prevents the form from screaming "required!" on initial open.
   const [showErrors, setShowErrors] = useState(false);
   const questionMissing = !draft.question.trim();
@@ -740,7 +740,7 @@ function SpecificQuestionsSection() {
         <p className="text-muted-foreground text-sm mt-1.5 leading-relaxed">
           Define exact questions and their precise answers. When an end user
           asks anything matching these questions, the bot will respond with
-          exactly the answer you've written here — without using AI. Use this
+          exactly the answer you've written here, without using AI. Use this
           for critical, sensitive, or brand-specific responses where exact
           wording matters.
         </p>
@@ -799,7 +799,7 @@ export default function QuickQuestions() {
     >
       <QuickQuestionsSection />
 
-      {/* Section divider — visually separates the two distinct features. */}
+      {/* Section divider, visually separates the two distinct features. */}
       <div className="relative">
         <div className="absolute inset-0 flex items-center" aria-hidden>
           <div className="w-full border-t border-border" />

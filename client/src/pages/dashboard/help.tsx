@@ -53,7 +53,7 @@ export default function Help() {
         <p className="text-muted-foreground mt-2">Everything you need to get the most out of BotPlexus.</p>
       </div>
 
-      {/* ── Help & Complaints (formal ticketing) — placed at the top so
+      {/* ── Help & Complaints (formal ticketing), placed at the top so
           users in distress reach it first; docs sit below for browsing. ── */}
       <Section icon={AlertCircle} title="Help & Complaints">
         <HelpAndComplaints />
@@ -144,9 +144,9 @@ export default function Help() {
               { label: "Avatar", desc: "Upload an image or use a default icon for your bot." },
               { label: "Theme Color", desc: "The primary accent color for the chat bubble and buttons." },
               { label: "Welcome Message", desc: "The first message users see when they open the chat." },
-              { label: "Personality", desc: "Friendly, Formal, Concise, or Supportive — controls the tone of answers." },
+              { label: "Personality", desc: "Friendly, Formal, Concise, or Supportive, controls the tone of answers." },
               { label: "Language", desc: "The language the bot will respond in (defaults to English)." },
-              { label: "Response Length", desc: "Short, Medium, or Long — how detailed the answers are." },
+              { label: "Response Length", desc: "Short, Medium, or Long, how detailed the answers are." },
               { label: "Strict Mode", desc: "When enabled, the bot only answers questions found in your documents." },
               { label: "Custom Instructions", desc: "Extra guidance for the bot, e.g. 'Always sign off with our company name'." },
             ].map(({ label, desc }) => (
@@ -171,7 +171,7 @@ export default function Help() {
             <ol className="list-decimal list-inside space-y-1 text-xs leading-relaxed">
               <li>Go to <strong className="text-foreground">API Keys</strong> in the sidebar.</li>
               <li>Click <strong className="text-foreground">Generate new key</strong> and give it a name.</li>
-              <li>Copy the key — it's shown only once. Store it securely.</li>
+              <li>Copy the key, it's shown only once. Store it securely.</li>
             </ol>
           </div>
           <div className="space-y-2">
@@ -286,15 +286,15 @@ asyncio.run(main())`}
           />
           <FaqItem
             q="Documents are stuck in processing"
-            a="Check that your file is in a supported format and under 50 MB. Scanned PDFs (images) are not supported — only text-based PDFs work. Use the Reprocess button on the File Upload page to retry. If the error persists, try re-uploading the file."
+            a="Check that your file is in a supported format and under 50 MB. Scanned PDFs (images) are not supported, only text-based PDFs work. Use the Reprocess button on the File Upload page to retry. If the error persists, try re-uploading the file."
           />
           <FaqItem
             q="The widget doesn't appear on my website"
-            a="Make sure you copied the full script tag from the Embedded Widget page, including the correct project ID. The script must be placed before the closing </body> tag. Also check your browser console for CORS errors — if you're self-hosting, add your domain to the CORS_ORIGINS environment variable."
+            a="Make sure you copied the full script tag from the Embedded Widget page, including the correct project ID. The script must be placed before the closing </body> tag. Also check your browser console for CORS errors, if you're self-hosting, add your domain to the CORS_ORIGINS environment variable."
           />
           <FaqItem
             q="Responses are too slow"
-            a="Try setting Response Length to 'Short' in Behavior settings — shorter responses take less time to generate. Performance also depends on document count; having too many small documents can slow retrieval. Consider merging related content into fewer, larger files."
+            a="Try setting Response Length to 'Short' in Behavior settings, shorter responses take less time to generate. Performance also depends on document count; having too many small documents can slow retrieval. Consider merging related content into fewer, larger files."
           />
           <FaqItem
             q="How do I update the bot's knowledge?"

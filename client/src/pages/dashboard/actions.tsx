@@ -359,7 +359,7 @@ function ActionModal({
                 value={form.description}
                 onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
               />
-              <p className="text-[10px] text-muted-foreground">Be specific — this determines when and how GPT uses this action.</p>
+              <p className="text-[10px] text-muted-foreground">Be specific, this determines when and how GPT uses this action.</p>
             </div>
           </div>
         )}
@@ -452,7 +452,7 @@ function ActionModal({
             </div>
 
             <div className="space-y-1.5">
-              <Label className="text-xs">Body Template <span className="text-muted-foreground font-normal">(optional — use {"{{param_name}}"} placeholders)</span></Label>
+              <Label className="text-xs">Body Template <span className="text-muted-foreground font-normal">(optional, use {"{{param_name}}"} placeholders)</span></Label>
               <textarea
                 className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs font-mono min-h-[80px] resize-none focus:outline-none focus:ring-1 focus:ring-ring"
                 placeholder={'{"subject": "{{subject}}", "email": "{{email}}"}'}

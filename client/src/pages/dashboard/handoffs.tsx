@@ -35,7 +35,7 @@ interface HandoffSettings {
 }
 
 const DEFAULT_FALLBACK_PLACEHOLDER =
-  "Let me connect you with our support team. No agents are available right now — please share your email and we'll get back to you shortly.";
+  "Let me connect you with our support team. No agents are available right now, please share your email and we'll get back to you shortly.";
 
 const TRIGGER_PRESETS = [
   "User asks for a refund",
@@ -156,7 +156,7 @@ function SettingsTab() {
         <div className="space-y-1.5 text-sm">
           <p className="font-medium text-foreground">What are handoffs?</p>
           <p className="text-muted-foreground leading-relaxed">
-            Handoffs let your chatbot smoothly transfer a conversation to a human when it can't help —
+            Handoffs let your chatbot smoothly transfer a conversation to a human when it can't help,
             for example when a user asks for a refund, gets frustrated, or has a question outside the
             bot's scope. The chatbot detects these moments automatically based on the trigger
             use-cases you define below. Leave handoffs off if your business doesn't have humans to
@@ -290,7 +290,7 @@ function SettingsTab() {
                   className="w-full mt-2 bg-background border border-input rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary/50 resize-y"
                 />
                 <p className="text-[10px] text-muted-foreground mt-1">
-                  {fallback.length}/500 — leave blank to use the default.
+                  {fallback.length}/500, leave blank to use the default.
                 </p>
               </div>
             </div>

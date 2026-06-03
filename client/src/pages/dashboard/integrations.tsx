@@ -648,7 +648,7 @@ function EmailCard({ token, projectId }: { token: string | null; projectId: stri
                 onChange={(e) => setForm((f) => ({ ...f, use_tls: e.target.checked }))}
                 className="rounded"
               />
-              <Label htmlFor="use-tls" className="text-xs cursor-pointer">Use STARTTLS (port 587) — uncheck for SSL (port 465)</Label>
+              <Label htmlFor="use-tls" className="text-xs cursor-pointer">Use STARTTLS (port 587), uncheck for SSL (port 465)</Label>
             </div>
           </div>
           <DialogFooter>
@@ -1220,7 +1220,7 @@ function IntegrationsInner() {
   const { toast } = useToast();
   const [slackRefreshKey, setSlackRefreshKey] = useState(0);
 
-  // Handle return from Slack OAuth — refetch status so the card updates immediately
+  // Handle return from Slack OAuth, refetch status so the card updates immediately
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const slack = params.get("slack");

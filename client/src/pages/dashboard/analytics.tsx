@@ -423,7 +423,7 @@ export default function Analytics() {
           <div>
             <h3 className="font-medium text-lg">Knowledge Gaps</h3>
             <p className="text-sm text-muted-foreground mt-0.5">
-              Questions your bot couldn't answer well — upload more documents covering these topics.
+              Questions your bot couldn't answer well, upload more documents covering these topics.
             </p>
           </div>
           {unanswered && unanswered.total > 0 && (

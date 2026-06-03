@@ -144,7 +144,7 @@ function ApiKeysInner() {
 
       {createdKey && (
         <div className="glass-card rounded-xl p-4 border border-green-500/20 bg-green-500/5 space-y-3">
-          <p className="text-sm font-medium text-green-400">Key created — copy it now. It won't be shown again.</p>
+          <p className="text-sm font-medium text-green-400">Key created, copy it now. It won't be shown again.</p>
           <div className="flex items-center gap-2">
             <code className="flex-1 bg-muted rounded-lg px-3 py-2 text-xs font-mono text-foreground break-all">
               {createdKey}
