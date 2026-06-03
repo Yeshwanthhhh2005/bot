@@ -31,6 +31,7 @@ import DashboardLayout from "@/components/layouts/DashboardLayout";
 
 // Dashboard pages — code-split so they only load when the user navigates there
 const EmbedWidget    = React.lazy(() => import("./pages/dashboard/embed"));
+const HelpEmbed      = React.lazy(() => import("./pages/dashboard/help-embed"));
 const FileUpload     = React.lazy(() => import("./pages/dashboard/upload"));
 const Analytics      = React.lazy(() => import("./pages/dashboard/analytics"));
 const Performance    = React.lazy(() => import("./pages/dashboard/performance"));
@@ -101,6 +102,7 @@ function Router() {
             <Suspense fallback={<PageSkeleton />}>
               <Switch>
                 <Route path="/app/widget"        component={EmbedWidget} />
+                <Route path="/app/help-embed"    component={HelpEmbed} />
                 <Route path="/app/upload"        component={FileUpload} />
                 <Route path="/app/analytics"     component={Analytics} />
                 <Route path="/app/conversations" component={Conversations} />

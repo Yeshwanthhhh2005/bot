@@ -981,11 +981,19 @@ class _ChatBubbleState extends State<ChatBubble> {
   return (
     <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="space-y-6 sm:space-y-8 max-w-6xl">
       {/* Header, text-2xl on mobile so it doesn't dwarf the page on a phone */}
-      <div>
-        <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight">Embed Widget</h1>
-        <p className="text-sm sm:text-base text-muted-foreground mt-2">
-          Set up your chatbot role, customize its appearance, then embed it on your website in seconds.
-        </p>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight">Embed Widget</h1>
+          <p className="text-sm sm:text-base text-muted-foreground mt-2">
+            Set up your chatbot role, customize its appearance, then embed it on your website in seconds.
+          </p>
+        </div>
+        <Link href="/app/help-embed">
+          <Button className="rounded-full gap-2 px-5 w-full sm:w-auto shrink-0">
+            <Wand2 className="w-4 h-4" />
+            Help Me Embed
+          </Button>
+        </Link>
       </div>
 
       {/* ── Widget Status ──
@@ -1451,49 +1459,9 @@ class _ChatBubbleState extends State<ChatBubble> {
 
             {embedTab === "app" && (
             <div className="p-5 sm:p-6 space-y-3">
-              {/* URL preview */}
-              <div className="rounded-xl border border-border bg-muted/20 px-3.5 py-2.5 flex items-center justify-between gap-2">
-                <code className="text-[11px] font-mono text-foreground/80 truncate">{embedUrl}</code>
-                <button
-                  type="button"
-                  onClick={copyEmbedUrl}
-                  className={`flex items-center gap-1 text-[10px] font-semibold px-2.5 py-1 rounded-md transition-all duration-200 flex-shrink-0 active:scale-95 ${
-                    urlCopied
-                      ? "bg-green-600 text-white border border-green-600 shadow-sm"
-                      : "bg-primary text-primary-foreground hover:bg-primary/90 border border-primary shadow-sm hover:shadow-md"
-                  }`}
-                >
-                  {urlCopied
-                    ? <><CheckCircle2 className="w-3 h-3" /> Copied!</>
-                    : <><Copy className="w-3 h-3" /> Copy URL</>
-                  }
-                </button>
-              </div>
-
-              {/* localhost-on-phone warning, the #1 reason "the WebView is blank" */}
-              {/localhost|127\.0\.0\.1|0\.0\.0\.0/i.test(embedUrl) && (
-                <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs">
-                  <p className="font-semibold text-amber-700 dark:text-amber-400">
-                    ⚠ This URL points to <code className="font-mono">localhost</code>, your phone can't reach it.
-                  </p>
-                  <p className="text-muted-foreground mt-1 leading-relaxed">
-                    On a real phone (or Expo Go), <code className="font-mono">localhost</code> is the phone itself, not your dev machine. To make this work:
-                  </p>
-                  <ol className="list-decimal pl-5 mt-2 space-y-1 text-muted-foreground leading-relaxed">
-                    <li>
-                      Open this dashboard from your machine's LAN IP instead, check the <code className="font-mono">Network</code> address shown by Vite when it started (e.g. <code className="font-mono">http://192.168.x.x:5173</code>).
-                    </li>
-                    <li>The URL above will auto-update once you do. Then re-copy the snippet.</li>
-                    <li>Make sure your phone is on the <em>same Wi-Fi network</em> as your dev machine.</li>
-                    <li>
-                      For Android emulator only, use <code className="font-mono">10.0.2.2:5055</code> in place of localhost.
-                    </li>
-                  </ol>
-                  <p className="text-muted-foreground/80 mt-2 text-[10px]">
-                    Production deployments should use an HTTPS URL, this warning only applies to local dev.
-                  </p>
-                </div>
-              )}
+              <p className="text-xs text-muted-foreground">
+                Pick your platform and embed style, then copy the code into your app. Your bot's address is already baked into the snippet.
+              </p>
 
               {/* Pattern toggle, let the user pick fullscreen page vs floating widget */}
               <div>
@@ -1592,72 +1560,8 @@ class _ChatBubbleState extends State<ChatBubble> {
                 }
               </button>
 
-              {/* Authenticated user note */}
-              <div className="rounded-xl border border-border bg-muted/30 px-4 py-3 text-xs flex gap-3">
-                <Users className="w-4 h-4 text-muted-foreground shrink-0 mt-0.5" />
-                <div>
-                  <p className="font-medium">Authenticated users</p>
-                  <p className="text-muted-foreground mt-0.5 leading-relaxed">
-                    To link the chat to a logged-in user, sign an HS256 JWT server-side with the project's <code className="font-mono">identity_secret</code>{" "}
-                    (rotate it on the Customers page), then append{" "}
-                    <code className="font-mono">#userIdentity=BASE64</code> to the embed URL. The token must include an{" "}
-                    <code className="font-mono">exp</code> claim.
-                  </p>
-                </div>
-              </div>
             </div>
             )}
-          </div>
-
-          {/* Bug 4 fix: domain allowlist, limits which sites the snippet works
-              on. Empty list = allow everywhere (back-compat). */}
-          <div className="glass-card rounded-2xl border-border overflow-hidden">
-            <div className="px-4 sm:px-6 py-3 sm:py-4 border-b border-border bg-muted/40">
-              <h3 className="font-medium">Allowed domains</h3>
-              <p className="text-xs text-muted-foreground mt-0.5">
-                Restrict which sites can use this widget. Leave empty to allow any domain.
-              </p>
-            </div>
-            <div className="p-5 sm:p-6 space-y-3">
-              {allowedOrigins.length === 0 ? (
-                <p className="text-xs text-muted-foreground italic">
-                  No restrictions, widget can be embedded on any domain (recommended only for public sites).
-                </p>
-              ) : (
-                <ul className="space-y-1.5">
-                  {allowedOrigins.map((o) => (
-                    <li key={o} className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-muted/40 border border-border">
-                      <code className="text-xs font-mono truncate">{o}</code>
-                      <button
-                        type="button"
-                        onClick={() => removeOrigin(o)}
-                        disabled={savingOrigins}
-                        className="text-xs text-muted-foreground hover:text-destructive transition-colors disabled:opacity-50"
-                      >
-                        Remove
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={newOrigin}
-                  onChange={(e) => setNewOrigin(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addOrigin(); } }}
-                  className="flex-1 bg-background border border-input rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-1 focus:ring-primary/50"
-                  placeholder="acme.com or app.acme.com:443"
-                  disabled={savingOrigins}
-                />
-                <Button onClick={addOrigin} disabled={savingOrigins || !newOrigin.trim()} size="sm">
-                  {savingOrigins ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : "Add"}
-                </Button>
-              </div>
-              <p className="text-[11px] text-muted-foreground/70">
-                Bare hosts match all subdomains too (e.g. <code className="font-mono">acme.com</code> allows <code className="font-mono">app.acme.com</code>).
-              </p>
-            </div>
           </div>
 
           {/* Live Preview, always visible on lg+ (it's the centerpiece of
