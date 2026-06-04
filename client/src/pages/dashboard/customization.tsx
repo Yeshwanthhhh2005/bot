@@ -6,6 +6,7 @@ import {
   Smile, Headphones, Shield, Rocket, Phone, Lightbulb, Brain,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { FormPageSkeleton } from "@/components/skeletons";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
@@ -421,12 +422,7 @@ export default function Customization() {
   };
 
   if (loading) {
-    return (
-      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="flex items-center gap-2 text-muted-foreground">
-        <Loader2 className="w-5 h-5 animate-spin" />
-        <span>Loading…</span>
-      </motion.div>
-    );
+    return <FormPageSkeleton sections={4} />;
   }
 
   const activeTheme = CHAT_THEMES.find((t) => t.id === appearance.chat_theme) ?? CHAT_THEMES[0];

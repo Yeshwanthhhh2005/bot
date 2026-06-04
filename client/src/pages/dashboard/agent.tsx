@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
+import { FormPageSkeleton } from "@/components/skeletons";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -117,7 +118,7 @@ function ActionPacksSection({ projectId, token }: { projectId: string | null; to
     queryClient.invalidateQueries({ queryKey: [`/api/projects/${projectId}/tools`] });
   };
 
-  if (isLoading) return null;
+  if (isLoading) return <FormPageSkeleton sections={2} />;
   if (packs.length === 0) return null;
 
   const pendingActions = selectedPack

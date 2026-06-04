@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAuth } from "@/hooks/useAuth";
+import { ListSkeleton } from "@/components/skeletons";
 import { useToast } from "@/hooks/use-toast";
 import { validate, webhookSchema } from "@/lib/validation";
 
@@ -251,9 +252,7 @@ function WebhooksInner() {
       </div>
 
       {loading ? (
-        <div className="flex justify-center py-16">
-          <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
-        </div>
+        <ListSkeleton rows={4} />
       ) : webhooks.length === 0 ? (
         <div className="glass-card rounded-2xl border-border p-12 text-center">
           <div className="w-14 h-14 rounded-2xl bg-primary/10 flex items-center justify-center mx-auto mb-4">

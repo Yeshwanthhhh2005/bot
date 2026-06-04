@@ -7,6 +7,7 @@ import {
   Inbox, Settings as SettingsIcon, Info, ToggleLeft, ToggleRight,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { FormPageSkeleton } from "@/components/skeletons";
 import { Label } from "@/components/ui/label";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
@@ -140,12 +141,7 @@ function SettingsTab() {
   }
 
   if (loading) {
-    return (
-      <div className="flex items-center gap-2 text-muted-foreground py-12 justify-center">
-        <Loader2 className="w-5 h-5 animate-spin" />
-        <span className="text-sm">Loading settings…</span>
-      </div>
-    );
+    return <FormPageSkeleton sections={2} />;
   }
 
   return (

@@ -5,6 +5,7 @@ import {
   Tag, Loader2, AlertCircle, ChevronLeft, ChevronRight,
 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
+import { ListSkeleton } from "@/components/skeletons";
 import { usePlan } from "@/hooks/usePlan";
 import { parseApiError } from "@/lib/api-error";
 import { Button } from "@/components/ui/button";
@@ -169,9 +170,7 @@ export default function Leads() {
         </div>
 
         {loading ? (
-          <div className="flex justify-center py-12">
-            <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
-          </div>
+          <ListSkeleton rows={6} />
         ) : leads.length === 0 ? (
           <div className="text-center py-14 text-muted-foreground">
             <Users className="w-10 h-10 mx-auto mb-3 opacity-30" />

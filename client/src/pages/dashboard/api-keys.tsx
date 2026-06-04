@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import { Key, Plus, Trash2, Copy, Check, Loader2, AlertCircle, Clock } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
+import { ListSkeleton } from "@/components/skeletons";
 import { usePlan } from "@/hooks/usePlan";
 import { PlanGate } from "@/components/PlanGate";
 import { parseApiError } from "@/lib/api-error";
@@ -199,9 +200,7 @@ function ApiKeysInner() {
       <div className="glass-card rounded-2xl border-border p-6 space-y-4">
         <h2 className="text-lg font-medium">Your Keys</h2>
         {loading ? (
-          <div className="flex justify-center py-6">
-            <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
-          </div>
+          <ListSkeleton rows={3} />
         ) : keys.length === 0 ? (
           <p className="text-sm text-muted-foreground">
             {!planLoading && usage?.api_keys?.limit === 0

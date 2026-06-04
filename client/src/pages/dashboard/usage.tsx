@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import { Link } from "wouter";
+import { StatCardsSkeleton, ChartSkeleton } from "@/components/skeletons";
 import {
   BarChart2, Zap, FileText, FolderOpen, Key,
   CheckCircle2, XCircle, ArrowUpRight, Loader2,
@@ -108,8 +109,9 @@ export default function Usage() {
       </div>
 
       {loading ? (
-        <div className="flex justify-center py-20">
-          <Loader2 className="w-8 h-8 animate-spin text-muted-foreground" />
+        <div className="space-y-6">
+          <StatCardsSkeleton count={3} />
+          <ChartSkeleton />
         </div>
       ) : !data ? (
         <p className="text-muted-foreground text-sm">Failed to load usage data.</p>

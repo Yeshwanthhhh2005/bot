@@ -9,6 +9,7 @@ import { Check, CreditCard, Loader2, Zap, Plus, Info } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/useAuth";
+import { StatCardsSkeleton } from "@/components/skeletons";
 import { useToast } from "@/hooks/use-toast";
 import { useQueryBalance } from "@/hooks/usePlan";
 import {
@@ -231,9 +232,7 @@ export default function DashboardPricing() {
       </div>
 
       {loading ? (
-        <div className="flex justify-center py-24">
-          <Loader2 className="w-8 h-8 animate-spin text-muted-foreground" />
-        </div>
+        <StatCardsSkeleton count={5} />
       ) : (
         <>
           {/* Plan grid */}

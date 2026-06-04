@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { Link } from "wouter";
+import { ListSkeleton } from "@/components/skeletons";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Bell, Check, Trash2, AlertCircle, CheckCircle2, AlertTriangle, Info,
@@ -182,7 +183,7 @@ export default function NotificationsPage() {
       {/* List */}
       <div className="border border-border rounded-xl bg-card overflow-hidden">
         {isLoading ? (
-          <div className="p-12 text-center text-sm text-muted-foreground">Loading…</div>
+          <div className="p-2"><ListSkeleton rows={5} /></div>
         ) : filtered.length === 0 ? (
           <div className="p-12 text-center">
             <Inbox className="w-10 h-10 text-muted-foreground/50 mx-auto mb-2" />

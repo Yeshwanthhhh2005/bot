@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import { Loader2, AlertCircle } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
+import { StatCardsSkeleton, ChartSkeleton } from "@/components/skeletons";
 
 interface PerformanceData {
   avg_response_time_ms: number | null;
@@ -64,9 +65,9 @@ export default function Performance() {
       </div>
 
       {loading && (
-        <div className="flex items-center gap-2 text-muted-foreground">
-          <Loader2 className="w-4 h-4 animate-spin" />
-          <span>Loading metrics…</span>
+        <div className="space-y-6">
+          <StatCardsSkeleton count={4} />
+          <ChartSkeleton />
         </div>
       )}
       {error && (
