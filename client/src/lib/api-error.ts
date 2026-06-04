@@ -64,7 +64,3 @@ export async function parseApiError(res: Response): Promise<string> {
     return res.statusText || "Request failed";
   }
 }
-
-export function is402(res: Response): boolean {
-  return res.status === 402;
-}

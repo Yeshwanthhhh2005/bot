@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from datetime import datetime
 from typing import Literal, Optional
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -12,7 +12,6 @@ from pydantic import BaseModel, Field
 from server.admin_auth import (
     AdminCaller,
     audit_log,
-    get_admin_caller,
     require_roles,
 )
 from server.database import get_pool

@@ -298,7 +298,6 @@ def _verify_discord_signature(public_key: str, body: bytes, timestamp: str, sign
         return False
     try:
         from nacl.signing import VerifyKey
-        from nacl.exceptions import BadSignatureError
         vk = VerifyKey(bytes.fromhex(public_key))
         vk.verify(f"{timestamp}".encode() + body, bytes.fromhex(signature))
         return True

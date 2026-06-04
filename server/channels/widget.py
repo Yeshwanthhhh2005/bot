@@ -1,6 +1,5 @@
 """Web widget channel adapter (existing functionality, wrapped in adapter pattern)."""
 
-from uuid import UUID
 from server.channels.base import ChannelAdapter, ChannelMessage, ChannelResponse
 
 

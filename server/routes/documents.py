@@ -147,7 +147,6 @@ async def _process_document_task(doc_id: UUID, _attempt: int = 0) -> None:
     F3: Retries up to 3 times with exponential backoff on failure.
     Top-level try/except guarantees the document never stays silently stuck.
     """
-    import asyncio
     MAX_RETRIES = 3
     logger.info("process_document start: doc_id=%s attempt=%s", doc_id, _attempt)
     try:
@@ -257,7 +256,6 @@ async def _process_document_inner(pool, doc_id: UUID, _attempt: int, MAX_RETRIES
 
 async def _embed_document_task(doc_id: UUID) -> None:
     """Phase 3: embed all chunks for a document, then set status done. Batches and retries."""
-    import asyncio
     import time
     t0 = time.monotonic()
     logger.info("embed_document start: doc_id=%s", doc_id)

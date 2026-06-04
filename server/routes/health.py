@@ -77,7 +77,6 @@ async def health_detailed() -> JSONResponse:
     Includes message when DATABASE_URL is not set (per PDF checklist).
     """
     import logging
-    import sys
     logger = logging.getLogger(__name__)
     logger.info("=== Health endpoint called ===")
 

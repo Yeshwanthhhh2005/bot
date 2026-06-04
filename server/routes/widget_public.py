@@ -36,7 +36,6 @@ from server.middleware.rate_limit import _ip_limiter
 from server.usage import (
     check_agentic_call_quota,
     check_feature_access,
-    check_query_limit,
     get_plan_for_user,
     get_rag_profile,
     get_rate_limit_for_user,

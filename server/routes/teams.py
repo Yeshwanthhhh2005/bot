@@ -26,7 +26,7 @@ from server.audit import log_audit
 from server.auth import TokenData, get_current_user
 from server.database import get_pool
 from server.email import render_team_invite, send_email
-from server.permissions import PLAN_TEAM_LIMITS, ROLE_PERMISSIONS, check_project_permission, check_team_member_limit
+from server.permissions import check_project_permission, check_team_member_limit
 
 logger = logging.getLogger(__name__)
 

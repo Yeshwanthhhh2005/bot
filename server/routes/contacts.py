@@ -116,7 +116,7 @@ async def list_contacts(
 
     if since:
         try:
-            from datetime import datetime, timezone
+            from datetime import datetime
             since_dt = datetime.fromisoformat(since.replace("Z", "+00:00"))
             params.append(since_dt)
             conditions.append(f"c.last_seen_at >= ${len(params)}")

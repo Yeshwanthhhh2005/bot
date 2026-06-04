@@ -125,7 +125,6 @@ async def init_db() -> asyncpg.Pool | None:
         logger.info("Database SSL enabled (Neon or sslmode=require)")
 
     # Retry schema setup (DNS can be flaky on Windows)
-    last_error = None
     for attempt in range(1, INIT_DB_RETRIES + 1):
         try:
             if attempt > 1:
@@ -143,7 +142,6 @@ async def init_db() -> asyncpg.Pool | None:
             finally:
                 await conn.close()
         except Exception as e:
-            last_error = e
             logger.error("Schema setup attempt %s failed: %s: %s", attempt, type(e).__name__, str(e))
     else:
         # All retries exhausted

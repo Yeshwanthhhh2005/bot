@@ -87,20 +87,6 @@ export interface QueryBalance {
 // instead — the result is shared across the session via sessionStorage so
 // the user sees the same currency from pricing page through checkout.
 
-export function formatQueryLimit(limit: number): string {
-  if (limit >= 999999999) return "Unlimited";
-  return limit.toLocaleString();
-}
-
-export function formatDocLimit(limit: number): string {
-  if (limit >= 999999) return "Unlimited";
-  return limit.toLocaleString();
-}
-
-export function formatProjectLimit(limit: number): string {
-  if (limit >= 9999) return "Unlimited";
-  return limit.toLocaleString();
-}
 
 export function supportLabel(level: string): string {
   const map: Record<string, string> = {

@@ -17,9 +17,6 @@ import base64
 import hashlib
 import hmac
 import logging
-from typing import Optional
-from urllib.parse import urlencode
-from uuid import UUID
 
 import httpx
 

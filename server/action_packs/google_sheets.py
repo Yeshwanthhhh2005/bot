@@ -21,8 +21,7 @@ async def _read_range(args: dict, ctx: ActionPackContext) -> dict:
 
 
 async def _find_row_by_column(args: dict, ctx: ActionPackContext) -> dict:
-    from server.integrations.google_sheets import read_range, _get_access_token, _parse_sa, _SHEETS_BASE, _TIMEOUT
-    import httpx
+    from server.integrations.google_sheets import read_range
     cfg = ctx.config
     search_value = str(args["value"]).lower()
     col_index = args.get("column_index", 0)  # 0-based column index to search

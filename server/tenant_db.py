@@ -36,7 +36,7 @@ from typing import AsyncGenerator
 from uuid import UUID
 
 import asyncpg
-from fastapi import Depends, HTTPException, Path
+from fastapi import HTTPException, Path
 
 from server.database import get_pool, project_context_conn
 

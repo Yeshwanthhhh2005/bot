@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Literal, Optional, Union
 from uuid import UUID
 
@@ -18,7 +18,6 @@ from pydantic import BaseModel, Field
 from server.admin_auth import (
     AdminCaller,
     audit_log,
-    get_admin_caller,
     require_roles,
 )
 from server.database import get_pool

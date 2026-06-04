@@ -11,7 +11,6 @@ from pydantic import BaseModel, Field
 from server.admin_auth import (
     AdminCaller,
     audit_log,
-    get_admin_caller,
     require_roles,
 )
 from server.database import get_pool

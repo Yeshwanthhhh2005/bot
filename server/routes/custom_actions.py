@@ -390,7 +390,6 @@ async def test_action(
     ))
 
     if row["action_type"] == "webhook":
-        import httpx
         url = (row["webhook_url"] or "").strip()
         if not url:
             raise HTTPException(400, detail="Webhook URL is not configured")
@@ -417,7 +416,7 @@ async def test_action(
             try:
                 rendered = _render_template(template, body.test_arguments)
                 payload = json.loads(rendered)
-            except Exception as e:
+            except Exception:
                 payload = body.test_arguments
         else:
             payload = body.test_arguments
