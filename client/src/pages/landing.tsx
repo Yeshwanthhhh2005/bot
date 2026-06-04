@@ -112,7 +112,7 @@ const PLANS = [
     price: "₹415",
     period: "/ month",
     highlight: false,
-    features: ["1,000 queries / month", "20 documents", "3 projects", "Streaming replies", "Email support"],
+    features: ["1,000 queries / month", "20 documents", "2 projects", "Streaming replies", "Email support"],
   },
   {
     id: "pro",
@@ -120,7 +120,7 @@ const PLANS = [
     price: "₹3,320",
     period: "/ month",
     highlight: true,
-    features: ["15,000 queries / month", "150 documents", "20 projects", "Agentic actions", "Remove branding"],
+    features: ["15,000 queries / month", "150 documents", "8 projects", "Agentic actions", "Remove branding"],
   },
   {
     id: "business",
@@ -128,7 +128,7 @@ const PLANS = [
     price: "₹6,640",
     period: "/ month",
     highlight: false,
-    features: ["40,000 queries / month", "500 documents", "50 projects", "Custom CSS", "Slack support"],
+    features: ["40,000 queries / month", "500 documents", "10 projects", "Custom CSS", "Slack support"],
   },
 ];
 

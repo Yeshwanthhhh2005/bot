@@ -536,11 +536,11 @@ INSERT INTO plans (
     is_addon, sort_order
 ) VALUES
 ('free',     'Free',     25,    3,   1,  1,   0,  0,    5,   FALSE, FALSE, FALSE, FALSE, FALSE, FALSE, 'basic',       'limited', 'none',           0,    0,      25,    TRUE,  FALSE, 0),
-('starter',  'Starter',  1000,  20,  3,  25,  1,  20,   20,  TRUE,  FALSE, FALSE, FALSE, FALSE, FALSE, 'basic',       'all',     'email',          500,  41500,  1000,  FALSE, FALSE, 1),
-('basic',    'Basic',    2500,  40,  5,  25,  2,  50,   30,  TRUE,  TRUE,  FALSE, FALSE, FALSE, TRUE,  'basic',       'all',     'email',          1000, 83000,  2500,  FALSE, FALSE, 2),
-('standard', 'Standard', 6000,  80,  10, 50,  4,  100,  40,  TRUE,  TRUE,  TRUE,  FALSE, FALSE, TRUE,  'full',        'all',     'email',          2000, 166000, 6000,  FALSE, FALSE, 3),
-('pro',      'Pro',      15000, 150, 20, 100, 10, 250,  60,  TRUE,  TRUE,  TRUE,  TRUE,  FALSE, TRUE,  'full_export', 'all',     'priority_email', 4000, 332000, 15000, FALSE, FALSE, 4),
-('business', 'Business', 40000, 500, 50, 250, 50, 1000, 120, TRUE,  TRUE,  TRUE,  TRUE,  TRUE,  TRUE,  'full_export', 'all',     'slack',          8000, 664000, 40000, FALSE, FALSE, 5),
+('starter',  'Starter',  1000,  20,  2,  25,  1,  20,   20,  TRUE,  FALSE, FALSE, FALSE, FALSE, FALSE, 'basic',       'all',     'email',          500,  41500,  1000,  FALSE, FALSE, 1),
+('basic',    'Basic',    2500,  40,  4,  25,  2,  50,   30,  TRUE,  TRUE,  FALSE, FALSE, FALSE, TRUE,  'basic',       'all',     'email',          1000, 83000,  2500,  FALSE, FALSE, 2),
+('standard', 'Standard', 6000,  80,  6,  50,  4,  100,  40,  TRUE,  TRUE,  TRUE,  FALSE, FALSE, TRUE,  'full',        'all',     'email',          2000, 166000, 6000,  FALSE, FALSE, 3),
+('pro',      'Pro',      15000, 150, 8,  100, 10, 250,  60,  TRUE,  TRUE,  TRUE,  TRUE,  FALSE, TRUE,  'full_export', 'all',     'priority_email', 4000, 332000, 15000, FALSE, FALSE, 4),
+('business', 'Business', 40000, 500, 10, 250, 50, 1000, 120, TRUE,  TRUE,  TRUE,  TRUE,  TRUE,  TRUE,  'full_export', 'all',     'slack',          8000, 664000, 40000, FALSE, FALSE, 5),
 ('topup',    'Top-up (100 queries)', 100, 0, 0, 0, 0, 0,  0,   FALSE, FALSE, FALSE, FALSE, FALSE, FALSE, 'basic',       'limited', 'none',           100,  8300,   100,   TRUE,  TRUE,  99)
 ON CONFLICT (id) DO UPDATE SET
     name=EXCLUDED.name, query_limit=EXCLUDED.query_limit, document_limit=EXCLUDED.document_limit,

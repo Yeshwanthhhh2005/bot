@@ -6,7 +6,7 @@ import {
   MessageSquare, Key, PhoneForwarded, ChevronDown, Plus, Check,
   HelpCircle, BarChart2, User, Users, Webhook, LayoutTemplate, Plug,
   Lightbulb, TrendingUp, BotIcon, UserCheck, MessageCircleQuestion,
-  MessageCircleHeart,
+  MessageCircleHeart, Pencil, Trash2,
 } from "lucide-react";
 import { useState, useEffect, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -85,6 +85,12 @@ function ProjectSwitcher({ token }: { token: string | null }) {
   const [createOpen, setCreateOpen] = useState(false);
   const [newName, setNewName] = useState("");
   const [botType, setBotType] = useState<"rag_faq" | "agentic">("rag_faq");
+  // Rename + delete dialogs (per-project actions).
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [renameTarget, setRenameTarget] = useState<Project | null>(null);
+  const [renameName, setRenameName] = useState("");
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<Project | null>(null);
   // canUseAgentic is the *plan-level* check (Pro+ unlocks agentic).
   // agenticGated is the *temporary feature flag*, when true the picker
   // tile is shown but click-disabled regardless of plan, with a yellow
@@ -140,6 +146,57 @@ function ProjectSwitcher({ token }: { token: string | null }) {
     },
   });
 
+  const renameMutation = useMutation({
+    mutationFn: async ({ id, name }: { id: string; name: string }) => {
+      const res = await fetch(`/api/projects/${id}`, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ name }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error((err as { detail?: string }).detail || "Failed to rename project");
+      }
+      return res.json() as Promise<Project>;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/projects"] });
+      setRenameOpen(false);
+      setRenameTarget(null);
+      setRenameName("");
+    },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: async (id: string) => {
+      const res = await fetch(`/api/projects/${id}`, {
+        method: "DELETE",
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!res.ok && res.status !== 204) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error((err as { detail?: string }).detail || "Failed to delete project");
+      }
+      return id;
+    },
+    onSuccess: (deletedId) => {
+      // If the active project was deleted, switch to a remaining one so the
+      // dashboard isn't left pointing at a dead project (setProjectId also
+      // clears the query cache + remounts pages). The backend blocks deleting
+      // the last project, so a remaining project always exists here.
+      if (deletedId === projectId) {
+        const next = projects.find((p) => p.id !== deletedId);
+        if (next) setProjectId(next.id);
+      }
+      queryClient.invalidateQueries({ queryKey: ["/api/projects"] });
+      setDeleteOpen(false);
+      setDeleteTarget(null);
+    },
+  });
+
   const current = projects.find((p) => p.id === projectId) ?? projects[0];
 
   const handleSelect = (proj: Project) => {
@@ -177,17 +234,39 @@ function ProjectSwitcher({ token }: { token: string | null }) {
           <div className="absolute left-3 right-3 top-full mt-1 z-50 bg-popover border border-border rounded-lg shadow-xl overflow-hidden">
             <div className="max-h-48 overflow-y-auto py-1">
               {projects.map((p) => (
-                <button
+                <div
                   key={p.id}
-                  onClick={() => handleSelect(p)}
-                  className="w-full flex items-center gap-2.5 px-3 py-2 text-sm hover:bg-muted transition-colors text-left"
+                  className="flex items-center gap-0.5 pr-1.5 hover:bg-muted transition-colors"
                 >
-                  <div className="w-5 h-5 rounded bg-primary/15 flex items-center justify-center shrink-0">
-                    <span className="text-[10px] font-bold text-primary">{p.name[0].toUpperCase()}</span>
-                  </div>
-                  <span className="flex-1 truncate">{p.name}</span>
-                  {p.id === projectId && <Check className="w-3.5 h-3.5 text-primary shrink-0" />}
-                </button>
+                  <button
+                    onClick={() => handleSelect(p)}
+                    className="flex-1 min-w-0 flex items-center gap-2.5 pl-3 py-2 text-sm text-left"
+                  >
+                    <div className="w-5 h-5 rounded bg-primary/15 flex items-center justify-center shrink-0">
+                      <span className="text-[10px] font-bold text-primary">{p.name[0].toUpperCase()}</span>
+                    </div>
+                    <span className="flex-1 truncate">{p.name}</span>
+                    {p.id === projectId && <Check className="w-3.5 h-3.5 text-primary shrink-0" />}
+                  </button>
+                  <button
+                    title="Rename"
+                    aria-label={`Rename ${p.name}`}
+                    onClick={(e) => { e.stopPropagation(); setOpen(false); setRenameTarget(p); setRenameName(p.name); setRenameOpen(true); }}
+                    className="p-1.5 rounded text-muted-foreground hover:text-foreground hover:bg-background transition-colors shrink-0"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                  </button>
+                  {projects.length > 1 && (
+                    <button
+                      title="Delete"
+                      aria-label={`Delete ${p.name}`}
+                      onClick={(e) => { e.stopPropagation(); setOpen(false); setDeleteTarget(p); setDeleteOpen(true); }}
+                      className="p-1.5 rounded text-muted-foreground hover:text-destructive hover:bg-background transition-colors shrink-0"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
               ))}
             </div>
             <div className="border-t border-border">
@@ -277,6 +356,66 @@ function ProjectSwitcher({ token }: { token: string | null }) {
               disabled={!newName.trim() || createMutation.isPending}
             >
               {createMutation.isPending ? "Creating…" : "Create"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Rename project */}
+      <Dialog open={renameOpen} onOpenChange={(v) => { setRenameOpen(v); if (!v) { setRenameTarget(null); setRenameName(""); } }}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Rename project</DialogTitle>
+          </DialogHeader>
+          <input
+            autoFocus
+            type="text"
+            placeholder="Project name"
+            value={renameName}
+            maxLength={100}
+            onChange={(e) => setRenameName(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter" && renameName.trim() && renameTarget) renameMutation.mutate({ id: renameTarget.id, name: renameName.trim() }); }}
+            className="w-full bg-background border border-input rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/40 transition"
+          />
+          {renameMutation.isError && (
+            <p className="text-xs text-destructive">{(renameMutation.error as Error).message}</p>
+          )}
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setRenameOpen(false)}>Cancel</Button>
+            <Button
+              onClick={() => renameTarget && renameName.trim() && renameMutation.mutate({ id: renameTarget.id, name: renameName.trim() })}
+              disabled={!renameName.trim() || renameMutation.isPending}
+            >
+              {renameMutation.isPending ? "Saving…" : "Save"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete project — permanent */}
+      <Dialog open={deleteOpen} onOpenChange={(v) => { setDeleteOpen(v); if (!v) setDeleteTarget(null); }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-destructive">
+              <Trash2 className="w-4 h-4" /> Delete this chatbot?
+            </DialogTitle>
+          </DialogHeader>
+          <p className="text-sm text-muted-foreground leading-relaxed">
+            The chatbot <span className="font-semibold text-foreground">&ldquo;{deleteTarget?.name}&rdquo;</span> will be
+            permanently deleted, along with all of its data: uploaded documents, conversations, leads, contacts,
+            analytics, and embed settings. This action cannot be undone.
+          </p>
+          {deleteMutation.isError && (
+            <p className="text-xs text-destructive">{(deleteMutation.error as Error).message}</p>
+          )}
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setDeleteOpen(false)}>Cancel</Button>
+            <Button
+              variant="destructive"
+              onClick={() => deleteTarget && deleteMutation.mutate(deleteTarget.id)}
+              disabled={deleteMutation.isPending}
+            >
+              {deleteMutation.isPending ? "Deleting…" : "Delete permanently"}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -648,7 +787,10 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       <main className="flex-1 min-w-0 lg:pl-64 pt-14">
         <LowQueryBanner />
         <div className="max-w-6xl mx-auto p-6 lg:p-10 min-h-[calc(100vh-3.5rem)] overflow-x-hidden">
-          <ErrorBoundary>
+          {/* key={projectId} remounts the active page whenever the user switches
+              projects, so every page re-initializes its data for the newly
+              selected chatbot (paired with queryClient.clear() in setProjectId). */}
+          <ErrorBoundary key={projectId ?? "none"}>
             {children}
           </ErrorBoundary>
         </div>

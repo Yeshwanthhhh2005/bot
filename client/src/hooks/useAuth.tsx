@@ -2,6 +2,7 @@ import { createContext, useContext, useState, useEffect, useRef, ReactNode } fro
 import { useLocation } from "wouter";
 import { supabase } from "@/lib/supabase";
 import type { Session } from "@supabase/supabase-js";
+import { queryClient } from "@/lib/queryClient";
 
 const TOKEN_KEY = "botgpt_token";
 const PROJECT_KEY = "botgpt_project_id";
@@ -50,8 +51,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const syncedTokenRef = useRef<string | null>(null);
 
   const setProjectId = (id: string) => {
+    if (id === projectId) return;
     setProjectIdState(id);
     localStorage.setItem(PROJECT_KEY, id);
+    // Switching the active project (chatbot): wipe all cached query data so every
+    // dashboard page reloads for the newly selected project instead of showing the
+    // previous project's cached analytics / config / conversations.
+    queryClient.clear();
   };
 
   async function syncWithBackend(session: Session) {
