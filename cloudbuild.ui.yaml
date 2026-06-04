@@ -1,0 +1,5 @@
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args: [build, --build-arg, VITE_SUPABASE_URL=https://jgpsfzteaknpjxgpmior.supabase.co, --build-arg, "VITE_SUPABASE_ANON_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImpncHNmenRlYWtucGp4Z3BtaW9yIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzM3MzU5NTMsImV4cCI6MjA4OTMxMTk1M30.DE9qy19eMUsxZfB4tMS_wVV2e0kx6vi9cKaeymbYiDY", --build-arg, "VITE_API_BASE_URL=", --build-arg, VITE_RELEASE=ui-v70, -t, asia-south1-docker.pkg.dev/botgpt-497613/botgpt/api:ui-v70, .]
+images: [asia-south1-docker.pkg.dev/botgpt-497613/botgpt/api:ui-v70]
+timeout: 1200s
