@@ -790,7 +790,10 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           {/* key={projectId} remounts the active page whenever the user switches
               projects, so every page re-initializes its data for the newly
               selected chatbot (paired with queryClient.clear() in setProjectId). */}
-          <ErrorBoundary key={projectId ?? "none"}>
+          {/* Keyed by project + route: a crash is isolated to the current page and
+              navigating to another page (or switching project) resets the boundary
+              so one broken page can't get the dashboard stuck on the error screen. */}
+          <ErrorBoundary key={(projectId ?? "none") + ":" + location}>
             {children}
           </ErrorBoundary>
         </div>

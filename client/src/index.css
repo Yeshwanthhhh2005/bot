@@ -83,12 +83,32 @@
 @layer base {
   html {
     scroll-behavior: smooth;
+    -webkit-text-size-adjust: 100%;
   }
   * {
     @apply border-border;
   }
   body {
     @apply font-sans antialiased bg-background text-foreground;
+    /* Baseline overflow protection: long unbroken strings (URLs, bot IDs,
+       tokens, emails) wrap instead of pushing the layout past the viewport. */
+    overflow-wrap: break-word;
+    /* Native momentum scrolling on iOS. */
+    -webkit-overflow-scrolling: touch;
+  }
+  /* Kill the 300ms tap delay and double-tap-zoom on interactive elements so
+     taps feel instant on touch devices (no effect on desktop). */
+  button,
+  a,
+  label,
+  summary,
+  input,
+  select,
+  textarea,
+  [role="button"],
+  [role="tab"],
+  [role="menuitem"] {
+    touch-action: manipulation;
   }
 }
 
