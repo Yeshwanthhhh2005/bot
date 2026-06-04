@@ -213,7 +213,7 @@ export default function HelpEmbed() {
   function aiPrompt(): string {
     if (isWeb) {
       if (webPattern === "widget") {
-        return `Add the BotGPT chat widget to this website.
+        return `Add the BotPlexus chat widget to this website.
 
 Use this exact embed snippet — it already contains my real bot id and URLs, so do not change them:
 
@@ -225,7 +225,7 @@ Expected result: a floating chat bubble appears in the bottom-right corner of ev
 
 Notes: this is a plain <script> tag, so no npm package or build step is needed. Keep the data-project-id and data-api-base attributes exactly as given. Tell me which file you changed and how to test it.`;
       }
-      return `Add the BotGPT chatbot as a full-screen panel to this website.
+      return `Add the BotPlexus chatbot as a full-screen panel to this website.
 
 Use this exact iframe snippet — it already contains my real bot id and URL, so do not change it:
 
@@ -289,7 +289,7 @@ Notes: this is plain HTML with no dependencies. Tell me which file you changed a
         : "Add webview_flutter to pubspec.yaml, as shown in the comments.",
     };
 
-    return `Add the BotGPT chatbot to my ${PLATFORM_LABEL[p]} app using ${modeWord}.
+    return `Add the BotPlexus chatbot to my ${PLATFORM_LABEL[p]} app using ${modeWord}.
 
 Use this exact ${lang} code — my real bot id and URL are already baked in, so do not change them:
 
@@ -440,6 +440,13 @@ Notes: ${notes[p]} Tell me which file(s) you changed and how to run it.`;
             </div>
           </div>
         </div>
+      </div>
+
+      {/* OR divider, two independent ways to get embedded */}
+      <div className="flex items-center gap-4 py-1" role="separator" aria-label="or">
+        <span className="h-px flex-1 bg-border" />
+        <span className="text-xs font-bold uppercase tracking-[0.2em] text-muted-foreground px-2 py-1 rounded-full border border-border bg-muted/40">OR</span>
+        <span className="h-px flex-1 bg-border" />
       </div>
 
       {/* Section 2: AI IDE prompt */}
