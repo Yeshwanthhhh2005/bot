@@ -230,15 +230,6 @@ export default function Landing() {
             transition={{ duration: 0.55, delay: 0.2 }}
             className="text-base sm:text-lg text-muted-foreground max-w-2xl leading-relaxed"
           >
-            Upload your docs, connect your tools, and deploy across every channel. BotPlexus turns your knowledge base into an AI bot that answers questions, books meetings, raises tickets, and keeps improving on its own.
-          </motion.p>
-
-          <motion.p
-            initial={{ opacity: 0, y: 22 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.55, delay: 0.25 }}
-            className="text-sm sm:text-base text-muted-foreground/90 max-w-2xl leading-relaxed"
-          >
             BotPlexus is a platform where you can train and customize your chatbot exactly the way you want and embed it on your
             websites/apps in just 2 minutes, no coding skills needed. It answers customer questions, books meetings, raises
             support tickets, captures leads, and many more.

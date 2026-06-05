@@ -5,8 +5,17 @@ import {
   Palette, Brain, Upload, ArrowRight, Bot, Headphones,
   ShoppingCart, BookOpen, Briefcase, Users, Zap, Heart, Star,
   Wand2, Radio, Smartphone, Mic, MicOff,
-  Monitor,
+  Monitor, MessageCircle, HelpCircle, Smile, Shield, Rocket, Phone, Lightbulb,
 } from "lucide-react";
+
+// Maps the customization "icon style" id to the icon shown in the preview
+// header, so the preview reflects the actual selected chatbot symbol (matching
+// the live widget). Custom uploads use the avatar image instead.
+const PREVIEW_ICONS: Record<string, React.ElementType> = {
+  message: MessageCircle, bot: Bot, sparkle: Sparkles, zap: Zap, heart: Heart,
+  star: Star, help: HelpCircle, square: MessageSquare, smile: Smile,
+  headphones: Headphones, shield: Shield, rocket: Rocket, phone: Phone, lightbulb: Lightbulb,
+};
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
@@ -1143,6 +1152,9 @@ function InlineChatPreview({
   // are explicit hex colors, so the preview is also immune to the dashboard's
   // light/dark mode (no CSS-variable bleed / flicker).
   const [palette, setPalette] = useState<ResolvedPalette>(() => resolveChatTheme(undefined, { theme_color: themeColor }));
+  // The selected chatbot symbol (preset icon style), fetched with the config so
+  // the preview header shows the same symbol as the live widget.
+  const [iconStyle, setIconStyle] = useState("");
   useEffect(() => {
     if (!projectId) return;
     let cancelled = false;
@@ -1158,6 +1170,7 @@ function InlineChatPreview({
           text_color: cfg.text_color,
           input_bg_color: cfg.input_bg_color,
         }));
+        setIconStyle(typeof cfg.icon_style === "string" ? cfg.icon_style : "");
       })
       .catch(() => { /* keep light default */ });
     return () => { cancelled = true; };
@@ -1311,6 +1324,7 @@ function InlineChatPreview({
   }
 
   const previewBorder = palette.dark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.08)";
+  const HeaderSym = PREVIEW_ICONS[iconStyle] || MessageSquare;
 
   return (
     <div className="space-y-2">
@@ -1331,7 +1345,7 @@ function InlineChatPreview({
               <div className="w-8 h-8 rounded-full bg-white/25 flex items-center justify-center overflow-hidden flex-shrink-0">
                 {avatarUrl
                   ? <img src={avatarUrl} alt="" className="w-full h-full object-cover" />
-                  : <MessageSquare className="w-4 h-4 text-white" />}
+                  : <HeaderSym className="w-4 h-4 text-white" />}
               </div>
               <div className="min-w-0">
                 <p className="text-sm font-semibold text-white truncate leading-tight">{botName || "Assistant"}</p>
