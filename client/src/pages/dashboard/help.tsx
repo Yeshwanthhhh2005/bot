@@ -2,6 +2,7 @@ import { motion } from "framer-motion";
 import {
   UploadCloud, Code, Brain, Key, HelpCircle, CheckCircle,
   FileText, ChevronDown, Terminal, AlertCircle,
+  MessageSquare, Zap, Sparkles, Globe, Palette, Users, BarChart3, Headphones,
 } from "lucide-react";
 import { useState } from "react";
 import { HelpAndComplaints } from "@/components/HelpAndComplaints";
@@ -53,8 +54,73 @@ export default function Help() {
         <p className="text-muted-foreground mt-2">Everything you need to get the most out of BotPlexus.</p>
       </div>
 
-      {/* ── Help & Complaints (formal ticketing), placed at the top so
-          users in distress reach it first; docs sit below for browsing. ── */}
+      {/* ── What is BotPlexus? (product overview) ── */}
+      <Section icon={Sparkles} title="What is BotPlexus?">
+        <p className="text-sm text-muted-foreground leading-relaxed">
+          BotPlexus lets you build your own AI chatbot — trained on your own content — and put it anywhere
+          (your website, your app, or your favourite channels) in just a few minutes. No coding required.
+          You choose one of two kinds of bot:
+        </p>
+
+        <div className="grid sm:grid-cols-2 gap-4 mt-4">
+          <div className="rounded-xl border border-border bg-muted/30 p-5">
+            <div className="flex items-center gap-2 mb-2">
+              <MessageSquare className="w-5 h-5 text-primary" />
+              <span className="font-semibold">FAQ Bot</span>
+            </div>
+            <p className="text-xs text-muted-foreground leading-relaxed">
+              Instantly answers questions using the documents and content you upload. Ideal for customer support,
+              help centres, product FAQs, onboarding, and internal knowledge. It only answers from what you give it,
+              so replies stay accurate and on-brand — and if it doesn&apos;t know something, it says so instead of
+              guessing.
+            </p>
+          </div>
+          <div className="rounded-xl border border-primary/30 bg-primary/5 p-5">
+            <div className="flex items-center gap-2 mb-2">
+              <Zap className="w-5 h-5 text-primary" />
+              <span className="font-semibold">Agentic Bot</span>
+              <span className="text-[9px] font-bold uppercase tracking-wider bg-primary/15 text-primary rounded px-1.5 py-0.5">Pro+</span>
+            </div>
+            <p className="text-xs text-muted-foreground leading-relaxed">
+              Does everything the FAQ bot does, and also <span className="text-foreground font-medium">takes action</span>.
+              Connect your tools and it can book meetings, raise support tickets, capture leads, look up orders, and run
+              multi-step tasks for the visitor — so it doesn&apos;t just answer, it gets things done.
+            </p>
+          </div>
+        </div>
+
+        <h3 className="text-foreground font-medium mt-6 mb-3">What you can do</h3>
+        <div className="grid sm:grid-cols-2 gap-x-6 gap-y-3">
+          {[
+            { Icon: UploadCloud, label: "Train it on your content", desc: "Upload PDFs, Word docs, spreadsheets, text, and more — or import directly from a website URL. The bot learns only from what you provide." },
+            { Icon: Palette, label: "Make it yours", desc: "Set the name, avatar/icon, welcome message, and colours. Pick from 60+ ready-made themes, and (on Pro and Business) add your own custom CSS." },
+            { Icon: Brain, label: "Shape how it talks", desc: "In Behavior, choose the tone, personality, language, and reply length, and add guardrails so it stays on-topic." },
+            { Icon: Code, label: "Embed it anywhere", desc: "Drop a one-line snippet on any website, add it as a floating bubble or a full-screen panel, or put it inside your iOS / Android app." },
+            { Icon: Globe, label: "Go multi-channel", desc: "Connect channels like WhatsApp, Slack, and Telegram so people can chat with your bot where they already are." },
+            { Icon: Users, label: "Capture leads & hand off", desc: "Collect visitor details as leads, and hand the conversation to a human agent whenever the visitor needs one." },
+            { Icon: Headphones, label: "Voice & quick replies", desc: "Visitors can talk to the bot using voice input, and tap starter questions to get going faster." },
+            { Icon: BarChart3, label: "See what's happening", desc: "Review conversations, analytics, satisfaction, and the questions your bot couldn't answer — then improve it." },
+          ].map(({ Icon, label, desc }) => (
+            <div key={label} className="flex gap-3">
+              <Icon className="w-4 h-4 text-primary shrink-0 mt-0.5" />
+              <div>
+                <p className="text-sm font-medium text-foreground">{label}</p>
+                <p className="text-xs text-muted-foreground leading-relaxed mt-0.5">{desc}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <p className="text-xs text-muted-foreground leading-relaxed mt-5">
+          On the Standard plan and above your bot also has <span className="text-foreground font-medium">chat memory</span>,
+          so it remembers earlier messages in the same conversation and handles follow-up questions naturally. Your plan
+          sets how many projects (separate chatbots), monthly questions, documents, and features you get — the whole plan
+          is shared across all of your chatbots.
+        </p>
+      </Section>
+
+      {/* ── Help & Complaints (formal ticketing), placed near the top so
+          users in distress reach it; docs sit below for browsing. ── */}
       <Section icon={AlertCircle} title="Help & Complaints">
         <HelpAndComplaints />
       </Section>
@@ -294,7 +360,7 @@ asyncio.run(main())`}
           />
           <FaqItem
             q="Responses are too slow"
-            a="Try setting Response Length to 'Short' in Behavior settings, shorter responses take less time to generate. Performance also depends on document count; having too many small documents can slow retrieval. Consider merging related content into fewer, larger files."
+            a="Try setting Response Length to 'Short' in Behavior settings, shorter responses take less time to generate. Performance also depends on document count; having too many tiny documents can slow the bot down. Consider merging related content into fewer, larger files."
           />
           <FaqItem
             q="How do I update the bot's knowledge?"

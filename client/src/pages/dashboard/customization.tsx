@@ -839,7 +839,7 @@ export default function Customization() {
               </div>
               {!allowCustomCss && (
                 <span className="text-[9px] font-bold uppercase tracking-wider bg-amber-500/90 text-white rounded px-1.5 py-0.5">
-                  Enterprise
+                  Pro
                 </span>
               )}
             </div>
@@ -854,7 +854,7 @@ export default function Customization() {
                 placeholder={
                   allowCustomCss
                     ? "/* Override widget styles */\n#botgpt-root .botgpt-msg.bot { font-family: 'Comic Sans MS', cursive; }"
-                    : "Available on the Enterprise plan."
+                    : "Available on the Pro and Business plans."
                 }
               />
               <p className="text-[10px] text-muted-foreground mt-1">

@@ -17,6 +17,7 @@ import {
   Terminal,
   BookOpen,
   Workflow,
+  Instagram,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -209,6 +210,20 @@ export default function Landing() {
             className="text-base sm:text-lg text-muted-foreground max-w-2xl leading-relaxed"
           >
             Upload your docs, connect your tools, and deploy across every channel. BotPlexus turns your knowledge base into an AI bot that answers questions, books meetings, raises tickets, and keeps improving on its own.
+          </motion.p>
+
+          <motion.p
+            initial={{ opacity: 0, y: 22 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.55, delay: 0.25 }}
+            className="text-sm sm:text-base text-muted-foreground/90 max-w-2xl leading-relaxed"
+          >
+            BotPlexus is a platform where anyone can create their own AI chatbot in minutes — no coding required. Build a{" "}
+            <span className="text-foreground font-medium">FAQ bot</span> that instantly answers customer questions straight from your
+            own documents, or an <span className="text-foreground font-medium">Agentic bot</span> that goes further and{" "}
+            <span className="text-foreground font-medium">takes action</span> — booking meetings, raising support tickets, capturing
+            leads, and connecting to your tools. Customize how it looks, embed it on your website or app in one line, and it keeps
+            getting smarter as you add more content.
           </motion.p>
 
           <motion.div
@@ -590,6 +605,15 @@ export default function Landing() {
             <a href="#bot-types" className="hover:text-foreground transition-colors">Product</a>
             <Link href="/login" className="hover:text-foreground transition-colors">Login</Link>
             <Link href="/signup" className="hover:text-foreground transition-colors">Sign Up</Link>
+            <a
+              href="https://instagram.com/botplexus"
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="BotPlexus on Instagram"
+              className="hover:text-foreground transition-colors"
+            >
+              <Instagram className="w-5 h-5" />
+            </a>
           </nav>
           <p className="text-xs">© {new Date().getFullYear()} BotPlexus. All rights reserved.</p>
         </div>
