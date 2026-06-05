@@ -131,7 +131,7 @@ function ActionPacksSection({ projectId, token }: { projectId: string | null; to
         <div className="flex items-center gap-2 mb-3">
           <PackageOpen className="w-4 h-4 text-primary" />
           <h2 className="text-sm font-semibold">Action Packs</h2>
-          <span className="text-xs text-muted-foreground">— install pre-built tool bundles for your integrations</span>
+          <span className="text-xs text-muted-foreground">Install pre-built tool bundles for your integrations</span>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
           {packs.map((pack) => (
@@ -2836,7 +2836,7 @@ Keep responses under 200 words unless explicitly asked for more.`}</pre>
               <div className="flex items-center gap-2">
                 <ShieldAlert className="w-4 h-4 text-muted-foreground" />
                 <span className="text-sm font-semibold">Compliance</span>
-                <span className="text-xs text-muted-foreground font-normal">— Egress Log</span>
+                <span className="text-xs text-muted-foreground font-normal">Egress Log</span>
               </div>
               {complianceExpanded
                 ? <ChevronUp className="w-4 h-4 text-muted-foreground" />

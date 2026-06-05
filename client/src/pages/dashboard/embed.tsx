@@ -658,7 +658,7 @@ export default function EmbedWidget() {
                 <div className="flex items-center justify-between mb-2">
                   <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
                     Role Description
-                    <span className="normal-case ml-1 text-muted-foreground/60">— tell the AI exactly how to behave</span>
+                    <span className="normal-case ml-1 text-muted-foreground/60">(tell the AI exactly how to behave)</span>
                   </label>
                   <button
                     type="button"

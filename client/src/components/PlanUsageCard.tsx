@@ -94,7 +94,7 @@ export function PlanUsageCard({ className = "" }: PlanUsageCardProps) {
     return (
       <div
         className={`rounded-xl border border-border bg-card p-3 ${className}`}
-        title="Usage data unavailable — try refreshing the page."
+        title="Usage data unavailable. Try refreshing the page."
       >
         <div className="flex items-center gap-2">
           <div className="w-6 h-6 rounded-md bg-amber-500/10 flex items-center justify-center shrink-0">
@@ -129,7 +129,7 @@ export function PlanUsageCard({ className = "" }: PlanUsageCardProps) {
   return (
     <Link
       href="/app/pricing"
-      title={`${displayPlanName} — ${_formatNumber(remaining)} queries remaining`}
+      title={`${displayPlanName}: ${_formatNumber(remaining)} queries remaining`}
       className={`block rounded-xl border border-border bg-card p-3 hover:bg-muted/40 transition-colors ${className}`}
       aria-label={`${displayPlanName}, ${Math.round(safePercent)} percent of quota used, ${_formatNumber(remaining)} queries remaining`}
     >

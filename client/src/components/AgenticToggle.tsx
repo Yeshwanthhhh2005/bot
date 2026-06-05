@@ -114,7 +114,7 @@ export function AgenticToggle({ token, projectId }: Props) {
     if (isComingSoon("agenticBot")) {
       toast({
         title: "Coming Soon",
-        description: "Agentic mode is launching very soon — stay tuned!",
+        description: "Agentic mode is launching very soon. Stay tuned!",
       });
       return;
     }
@@ -265,7 +265,7 @@ export function AgenticToggle({ token, projectId }: Props) {
               </div>
               <div>
                 <p className="text-sm font-semibold leading-tight">Agentic Bot</p>
-                <p className="text-[11px] text-muted-foreground">{isActive ? "Active — calls APIs & tools" : "Inactive — FAQ / RAG mode"}</p>
+                <p className="text-[11px] text-muted-foreground">{isActive ? "Active, answers and takes actions" : "Inactive, FAQ mode"}</p>
               </div>
             </div>
             <div className="flex items-center gap-2">

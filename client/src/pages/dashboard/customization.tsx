@@ -700,7 +700,7 @@ export default function Customization() {
                 </DialogTitle>
               </DialogHeader>
               <p className="text-xs text-muted-foreground -mt-1">
-                Tap a theme to apply it instantly — the live preview updates right away. Selecting a theme resets your Message Color overrides.
+                Tap a theme to apply it instantly. The live preview updates right away, and selecting a theme resets your Message Color overrides.
               </p>
               <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-5 gap-3 mt-2">
                 {MORE_THEMES.map((theme) => {

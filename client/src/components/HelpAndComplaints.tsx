@@ -247,7 +247,7 @@ function ComplaintForm({
           disabled={submit.isPending}
           rows={5}
           maxLength={8000}
-          placeholder="Please describe your issue in detail — what happened, when it occurred, and any steps to reproduce it..."
+          placeholder="Please describe your issue in detail: what happened, when it occurred, and any steps to reproduce it..."
           className="w-full bg-background border border-input rounded-lg px-3 py-2.5 text-sm leading-relaxed focus:outline-none focus:ring-2 focus:ring-primary/40 resize-y"
         />
         <p className="text-[11px] text-muted-foreground text-right">

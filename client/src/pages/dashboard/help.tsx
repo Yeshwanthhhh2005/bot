@@ -57,7 +57,7 @@ export default function Help() {
       {/* ── What is BotPlexus? (product overview) ── */}
       <Section icon={Sparkles} title="What is BotPlexus?">
         <p className="text-sm text-muted-foreground leading-relaxed">
-          BotPlexus lets you build your own AI chatbot — trained on your own content — and put it anywhere
+          BotPlexus lets you build your own AI chatbot, trained on your own content, and put it anywhere
           (your website, your app, or your favourite channels) in just a few minutes. No coding required.
           You choose one of two kinds of bot:
         </p>
@@ -71,7 +71,7 @@ export default function Help() {
             <p className="text-xs text-muted-foreground leading-relaxed">
               Instantly answers questions using the documents and content you upload. Ideal for customer support,
               help centres, product FAQs, onboarding, and internal knowledge. It only answers from what you give it,
-              so replies stay accurate and on-brand — and if it doesn&apos;t know something, it says so instead of
+              so replies stay accurate and on-brand, and if it doesn&apos;t know something, it says so instead of
               guessing.
             </p>
           </div>
@@ -84,7 +84,7 @@ export default function Help() {
             <p className="text-xs text-muted-foreground leading-relaxed">
               Does everything the FAQ bot does, and also <span className="text-foreground font-medium">takes action</span>.
               Connect your tools and it can book meetings, raise support tickets, capture leads, look up orders, and run
-              multi-step tasks for the visitor — so it doesn&apos;t just answer, it gets things done.
+              multi-step tasks for the visitor, so it doesn&apos;t just answer, it gets things done.
             </p>
           </div>
         </div>
@@ -92,14 +92,14 @@ export default function Help() {
         <h3 className="text-foreground font-medium mt-6 mb-3">What you can do</h3>
         <div className="grid sm:grid-cols-2 gap-x-6 gap-y-3">
           {[
-            { Icon: UploadCloud, label: "Train it on your content", desc: "Upload PDFs, Word docs, spreadsheets, text, and more — or import directly from a website URL. The bot learns only from what you provide." },
+            { Icon: UploadCloud, label: "Train it on your content", desc: "Upload PDFs, Word docs, spreadsheets, text, and more, or import directly from a website URL. The bot learns only from what you provide." },
             { Icon: Palette, label: "Make it yours", desc: "Set the name, avatar/icon, welcome message, and colours. Pick from 60+ ready-made themes, and (on Pro and Business) add your own custom CSS." },
             { Icon: Brain, label: "Shape how it talks", desc: "In Behavior, choose the tone, personality, language, and reply length, and add guardrails so it stays on-topic." },
             { Icon: Code, label: "Embed it anywhere", desc: "Drop a one-line snippet on any website, add it as a floating bubble or a full-screen panel, or put it inside your iOS / Android app." },
             { Icon: Globe, label: "Go multi-channel", desc: "Connect channels like WhatsApp, Slack, and Telegram so people can chat with your bot where they already are." },
             { Icon: Users, label: "Capture leads & hand off", desc: "Collect visitor details as leads, and hand the conversation to a human agent whenever the visitor needs one." },
             { Icon: Headphones, label: "Voice & quick replies", desc: "Visitors can talk to the bot using voice input, and tap starter questions to get going faster." },
-            { Icon: BarChart3, label: "See what's happening", desc: "Review conversations, analytics, satisfaction, and the questions your bot couldn't answer — then improve it." },
+            { Icon: BarChart3, label: "See what's happening", desc: "Review conversations, analytics, satisfaction, and the questions your bot couldn't answer, then improve it." },
           ].map(({ Icon, label, desc }) => (
             <div key={label} className="flex gap-3">
               <Icon className="w-4 h-4 text-primary shrink-0 mt-0.5" />
@@ -114,7 +114,7 @@ export default function Help() {
         <p className="text-xs text-muted-foreground leading-relaxed mt-5">
           On the Standard plan and above your bot also has <span className="text-foreground font-medium">chat memory</span>,
           so it remembers earlier messages in the same conversation and handles follow-up questions naturally. Your plan
-          sets how many projects (separate chatbots), monthly questions, documents, and features you get — the whole plan
+          sets how many projects (separate chatbots), monthly questions, documents, and features you get. The whole plan
           is shared across all of your chatbots.
         </p>
       </Section>

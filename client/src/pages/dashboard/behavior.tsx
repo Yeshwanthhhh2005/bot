@@ -237,7 +237,7 @@ function LanguageModal({
           <div className="flex items-center gap-2">
             <Globe className="w-4 h-4 text-primary" />
             <h3 className="font-semibold text-sm">Select Language</h3>
-            <span className="text-xs text-muted-foreground ml-1">— Browse by region</span>
+            <span className="text-xs text-muted-foreground ml-1">Browse by region</span>
           </div>
           <button
             onClick={onClose}

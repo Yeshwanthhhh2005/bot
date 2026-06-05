@@ -61,7 +61,7 @@ function webSteps(pattern: WebPattern): string[] {
     "Open the page where you want a full chat panel (for example a Help or Ask AI page).",
     "Paste the iframe inside any container (a <div>) on that page.",
     "Adjust the width / height in the inline style so it fits your layout.",
-    "Save and publish — the chatbot renders as a full panel inside that page.",
+    "Save and publish. The chatbot renders as a full panel inside that page.",
   ];
 }
 
@@ -215,7 +215,7 @@ export default function HelpEmbed() {
       if (webPattern === "widget") {
         return `Add the BotPlexus chat widget to this website.
 
-Use this exact embed snippet — it already contains my real bot id and URLs, so do not change them:
+Use this exact embed snippet, it already contains my real bot id and URLs, so do not change them:
 
 ${codeForPlatform}
 
@@ -227,7 +227,7 @@ Notes: this is a plain <script> tag, so no npm package or build step is needed. 
       }
       return `Add the BotPlexus chatbot as a full-screen panel to this website.
 
-Use this exact iframe snippet — it already contains my real bot id and URL, so do not change it:
+Use this exact iframe snippet, it already contains my real bot id and URL, so do not change it:
 
 ${codeForPlatform}
 
@@ -291,7 +291,7 @@ Notes: this is plain HTML with no dependencies. Tell me which file you changed a
 
     return `Add the BotPlexus chatbot to my ${PLATFORM_LABEL[p]} app using ${modeWord}.
 
-Use this exact ${lang} code — my real bot id and URL are already baked in, so do not change them:
+Use this exact ${lang} code: my real bot id and URL are already baked in, so do not change them:
 
 ${codeForPlatform}
 

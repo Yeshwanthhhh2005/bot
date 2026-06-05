@@ -172,7 +172,7 @@ export default function Pricing() {
             </h1>
             <p className="text-muted-foreground text-sm sm:text-base max-w-xl mx-auto mb-5">
               Start free with 25 queries. Upgrade to a monthly plan that refreshes
-              your quota every month — and top up anytime you need more.
+              your quota every month, and top up anytime you need more.
             </p>
 
             <p className="text-xs text-muted-foreground mt-1">
