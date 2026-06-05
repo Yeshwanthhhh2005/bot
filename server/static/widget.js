@@ -239,7 +239,7 @@
     var style = document.createElement("style");
     style.id = "botgpt-base-styles";
     style.textContent =
-      "#botgpt-root{font-family:-apple-system,BlinkMacSystemFont,'Inter','Segoe UI',system-ui,sans-serif;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}" +
+      "#botgpt-root{color-scheme:light;font-family:-apple-system,BlinkMacSystemFont,'Inter','Segoe UI',system-ui,sans-serif;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}" +
       "#botgpt-root *,#botgpt-root *::before,#botgpt-root *::after{box-sizing:border-box}" +
 
       /* ── LAUNCHER BUTTON ── */
@@ -370,7 +370,7 @@
       /* ── INPUT BAR ── */
       "#botgpt-root .botgpt-form{padding:10px 12px 14px;flex-shrink:0;display:flex;align-items:flex-end;gap:8px;border-top:1px solid rgba(0,0,0,.08);margin:0}" +
       "#botgpt-root .botgpt-input{flex:1;min-height:44px;max-height:120px;padding:11px 18px;border:1.5px solid rgba(0,0,0,.1);border-radius:22px;font-size:14px;outline:none;transition:border-color .18s,box-shadow .18s;font-family:inherit;min-width:0;margin:0;resize:none;overflow-y:auto;line-height:1.45}" +
-      "#botgpt-root .botgpt-input::placeholder{opacity:.45}" +
+      "#botgpt-root .botgpt-input::placeholder{opacity:.62}" +
       "#botgpt-root .botgpt-input:focus{border-color:rgba(99,102,241,.5);box-shadow:0 0 0 3px rgba(99,102,241,.1)}" +
       "#botgpt-root .botgpt-input:disabled{opacity:.5;cursor:not-allowed}" +
       "#botgpt-root .botgpt-send{width:40px;height:40px;border:none;border-radius:50%;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0;color:#fff;transition:transform .15s,box-shadow .15s,opacity .15s;padding:0;margin:0}" +
@@ -387,8 +387,7 @@
 
       /* ── FOOTER ── */
       "#botgpt-root .botgpt-footer{text-align:center;font-size:11px;padding:6px 0 12px;flex-shrink:0;letter-spacing:.3px;user-select:none;margin:0}" +
-      "#botgpt-root .botgpt-footer a{text-decoration:none;color:inherit;opacity:.55;transition:opacity .15s}" +
-      "#botgpt-root .botgpt-footer a:hover{opacity:1}" +
+      "#botgpt-root .botgpt-footer a,#botgpt-root .botgpt-footer span{text-decoration:none;color:inherit;opacity:.72;cursor:default}" +
 
       /* ── FEEDBACK ── */
       "#botgpt-root .botgpt-feedback{display:flex;gap:5px;margin-top:4px;padding:0}" +
@@ -1197,11 +1196,17 @@
 
     rec.addEventListener("end", function () {
       _vlog("end (userStopped=" + userStopped + ")");
-      // Single-utterance mode: `end` fires when the browser detects silence
-      // (or when the user clicked the button). Either way the transcript is
-      // final — auto-stop instead of auto-restart, matching the documented
-      // "mic turns off when you pause" UX.
-      stop();
+      // If the user tapped the mic to stop, finalize. Otherwise the browser
+      // ended the session because of a brief pause — relaunch it so the mic
+      // keeps listening continuously until the user actually stops. Fixes the
+      // mic cutting off mid-sentence every time the speaker pauses.
+      if (userStopped) { stop(); return; }
+      try {
+        rec.start();
+        _vlog("auto-restarted after silence");
+      } catch (_) {
+        stop();
+      }
     });
 
     function start() {
@@ -1387,10 +1392,9 @@
     if (config.show_powered_by) {
       var footer = document.createElement("div");
       footer.className = "botgpt-footer";
-      var footerLink = document.createElement("a");
-      footerLink.href = "https://botgpt.ai";
-      footerLink.target = "_blank";
-      footerLink.rel = "noopener noreferrer";
+      // Branding is plain text — NOT a link. It must never be clickable or
+      // redirect anywhere (no href / target / anchor).
+      var footerLink = document.createElement("span");
       footerLink.textContent = t("powered");
       footer.appendChild(footerLink);
       wrap.appendChild(footer);

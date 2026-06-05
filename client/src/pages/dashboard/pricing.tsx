@@ -245,8 +245,8 @@ export default function DashboardPricing() {
               const highlights = [
                 `${(plan.queries_included ?? plan.query_limit ?? 0).toLocaleString()} queries / month`,
                 hasMemory
-                  ? "✓ Conversation memory (last 5 messages)"
-                  : "✗ No conversation memory (each message independent)",
+                  ? "✓ Chat memory"
+                  : "✗ No chat memory",
                 `${plan.document_limit.toLocaleString()} docs`,
                 `${plan.max_file_size_mb} MB uploads`,
               ];

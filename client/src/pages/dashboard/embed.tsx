@@ -10,6 +10,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
+import { resolveChatTheme, type ResolvedPalette } from "@/lib/chat-themes";
 import { Link } from "wouter";
 import {
   resolveEmbed, webSnippet, buildMobileSnippets,
@@ -921,11 +922,22 @@ export default function EmbedWidget() {
 
               {/* Code block, masked preview */}
               <div className="relative rounded-xl overflow-hidden border border-border bg-[#0d0d14] group cursor-pointer" onClick={handleCopy}>
-                {/* Traffic lights only, no label */}
-                <div className="flex items-center gap-1.5 px-3.5 py-2.5 border-b border-white/[0.06] bg-white/[0.015]">
-                  <span className="w-2.5 h-2.5 rounded-full bg-red-500/60" />
-                  <span className="w-2.5 h-2.5 rounded-full bg-yellow-500/60" />
-                  <span className="w-2.5 h-2.5 rounded-full bg-green-500/60" />
+                {/* Traffic lights + an always-visible copy button (high contrast on
+                    the dark code box, so it reads clearly in both light and dark mode). */}
+                <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-white/[0.06] bg-white/[0.015]">
+                  <div className="flex items-center gap-1.5">
+                    <span className="w-2.5 h-2.5 rounded-full bg-red-500/60" />
+                    <span className="w-2.5 h-2.5 rounded-full bg-yellow-500/60" />
+                    <span className="w-2.5 h-2.5 rounded-full bg-green-500/60" />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => { e.stopPropagation(); handleCopy(); }}
+                    aria-label="Copy snippet"
+                    className="flex items-center gap-1 text-[11px] font-medium text-white/80 hover:text-white bg-white/10 hover:bg-white/20 border border-white/15 px-2 py-1 rounded-md transition-colors"
+                  >
+                    {copied ? <><CheckCircle2 className="w-3 h-3" /> Copied</> : <><Copy className="w-3 h-3" /> Copy</>}
+                  </button>
                 </div>
                 <div className="px-4 py-3.5 font-mono text-[11px] text-blue-300/70 whitespace-nowrap overflow-hidden select-none leading-relaxed group-hover:text-blue-300/90 transition-colors duration-200">
                   {embedSnippet}
@@ -1126,6 +1138,31 @@ function InlineChatPreview({
   const [listening, setListening] = useState(false);
   const endRef = { current: null as HTMLDivElement | null };
 
+  // Resolve the bot's ACTUAL theme palette (same source/precedence the live
+  // widget uses) so the preview looks exactly like the selected theme. These
+  // are explicit hex colors, so the preview is also immune to the dashboard's
+  // light/dark mode (no CSS-variable bleed / flicker).
+  const [palette, setPalette] = useState<ResolvedPalette>(() => resolveChatTheme(undefined, { theme_color: themeColor }));
+  useEffect(() => {
+    if (!projectId) return;
+    let cancelled = false;
+    fetch(`/api/widget/config?project_id=${projectId}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((cfg) => {
+        if (cancelled || !cfg) return;
+        setPalette(resolveChatTheme(cfg.chat_theme, {
+          theme_color: themeColor || cfg.theme_color,
+          bg_color: cfg.bg_color,
+          bot_msg_color: cfg.bot_msg_color,
+          user_msg_color: cfg.user_msg_color,
+          text_color: cfg.text_color,
+          input_bg_color: cfg.input_bg_color,
+        }));
+      })
+      .catch(() => { /* keep light default */ });
+    return () => { cancelled = true; };
+  }, [projectId, themeColor]);
+
   // ── Voice input (Web Speech API) ────────────────────────────────────────
   // Browser exposes either SpeechRecognition (Edge/Safari) or webkitSpeechRecognition (Chrome).
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1186,10 +1223,11 @@ function InlineChatPreview({
         }
       };
       rec.onend = () => {
-        // Single-utterance mode: `end` fires when the browser detects silence
-        // (or when the user toggled the button). Auto-stop on silence instead
-        // of auto-restarting so the final transcript stays in the input.
-        setListening(false);
+        // User tapped stop → finalize. Otherwise the session ended on a brief
+        // pause, so relaunch it to keep listening continuously until the user
+        // actually stops (fixes the mic cutting off mid-sentence).
+        if (userStoppedRef.current) { setListening(false); return; }
+        try { rec.start(); } catch { setListening(false); }
       };
       rec.start();
       recRef.current = rec;
@@ -1272,14 +1310,18 @@ function InlineChatPreview({
     }
   }
 
+  const previewBorder = palette.dark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.08)";
+
   return (
     <div className="space-y-2">
       <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Live preview</p>
       {/* Presentation frame, gives the panel the look of sitting on a real
           site, so it reads as a live chatbot rather than a plain box. */}
       <div className="relative rounded-2xl border border-border bg-gradient-to-br from-muted/40 via-muted/15 to-transparent p-4 sm:p-6 flex justify-center">
-        {/* Real widget panel, matches the embedded chatbot's shape and style. */}
-        <div className="w-full max-w-[384px] bg-card border border-border rounded-[22px] flex flex-col overflow-hidden shadow-2xl" style={{ height: 560 }}>
+        {/* Real widget panel — fixed LIGHT colors + colorScheme:light so it always
+            matches the embedded widget's default appearance and never flips/flickers
+            with the dashboard's light/dark mode (Bug 1/4). */}
+        <div className="w-full max-w-[384px] border rounded-[22px] flex flex-col overflow-hidden shadow-2xl" style={{ height: 560, colorScheme: palette.dark ? "dark" : "light", background: palette.panelBg, borderColor: previewBorder }}>
           {/* Header */}
           <div
             className="px-4 py-3 flex items-center justify-between flex-shrink-0"
@@ -1321,16 +1363,16 @@ function InlineChatPreview({
           </div>
 
       {/* Messages */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-muted/10">
+      <div className="flex-1 overflow-y-auto p-4 space-y-3" style={{ background: palette.panelBg }}>
         {messages.map((msg, i) => (
           <div key={i} className={`flex flex-col ${msg.role === "user" ? "items-end" : "items-start"}`}>
             <div
               className={`max-w-[82%] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed whitespace-pre-wrap ${
                 msg.role === "user"
                   ? "text-white rounded-br-sm"
-                  : "bg-card border border-border text-foreground rounded-bl-sm"
+                  : "rounded-bl-sm"
               }`}
-              style={msg.role === "user" ? { backgroundColor: themeColor } : {}}
+              style={msg.role === "user" ? { backgroundColor: themeColor } : { backgroundColor: palette.botMsgBg, color: palette.textColor }}
             >
               {msg.text}
             </div>
@@ -1357,7 +1399,7 @@ function InlineChatPreview({
                   <button
                     key={ti}
                     onClick={() => { setInput(t); }}
-                    className="text-[11px] px-2.5 py-1 rounded-full border border-border bg-card hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
+                    className="text-[11px] px-2.5 py-1 rounded-full border border-slate-200 bg-white hover:bg-slate-50 text-slate-500 hover:text-slate-800 transition-colors"
                   >
                     {t}
                   </button>
@@ -1368,10 +1410,10 @@ function InlineChatPreview({
         ))}
         {sending && (
           <div className="flex justify-start">
-            <div className="bg-card border border-border rounded-2xl rounded-bl-sm px-3.5 py-2.5 flex items-center gap-1.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-muted-foreground/60 animate-bounce" style={{ animationDelay: "0ms" }} />
-              <span className="w-1.5 h-1.5 rounded-full bg-muted-foreground/60 animate-bounce" style={{ animationDelay: "150ms" }} />
-              <span className="w-1.5 h-1.5 rounded-full bg-muted-foreground/60 animate-bounce" style={{ animationDelay: "300ms" }} />
+            <div className="rounded-2xl rounded-bl-sm px-3.5 py-2.5 flex items-center gap-1.5" style={{ background: palette.botMsgBg }}>
+              <span className="w-1.5 h-1.5 rounded-full animate-bounce" style={{ background: palette.textColor, opacity: 0.5, animationDelay: "0ms" }} />
+              <span className="w-1.5 h-1.5 rounded-full animate-bounce" style={{ background: palette.textColor, opacity: 0.5, animationDelay: "150ms" }} />
+              <span className="w-1.5 h-1.5 rounded-full animate-bounce" style={{ background: palette.textColor, opacity: 0.5, animationDelay: "300ms" }} />
             </div>
           </div>
         )}
@@ -1383,8 +1425,8 @@ function InlineChatPreview({
           flex-stretch behaviour from making them full-width). */}
       {!startersDismissed && starterQuestions.length > 0 && (
         <div
-          className="px-4 pt-3 pb-1 flex flex-col items-start gap-1.5 border-t border-border bg-card"
-          style={{ maxHeight: "40vh", overflowY: "auto" }}
+          className="px-4 pt-3 pb-1 flex flex-col items-start gap-1.5 border-t"
+          style={{ maxHeight: "40vh", overflowY: "auto", background: palette.panelBg, borderColor: previewBorder }}
         >
           {starterQuestions.slice(0, 4).map((q) => (
             <button
@@ -1410,9 +1452,10 @@ function InlineChatPreview({
       )}
 
       {/* Input */}
-      <div className="px-4 py-3 border-t border-border bg-card flex items-center gap-2">
+      <div className="px-4 py-3 border-t flex items-center gap-2" style={{ background: palette.panelBg, borderColor: previewBorder }}>
         <input
-          className="flex-1 bg-muted/50 rounded-xl px-3.5 py-2 text-sm outline-none focus:ring-2 focus:ring-ring placeholder:text-muted-foreground/50"
+          className="flex-1 rounded-xl px-3.5 py-2 text-sm outline-none focus:ring-2 placeholder:opacity-50"
+          style={{ background: palette.inputBg, color: palette.textColor }}
           placeholder={listening ? "Listening…" : "Type a message…"}
           value={input}
           onChange={(e) => setInput(e.target.value)}
@@ -1426,10 +1469,10 @@ function InlineChatPreview({
             disabled={sending || !projectId}
             aria-label={listening ? "Stop voice input" : "Start voice input"}
             title={listening ? "Stop voice input" : "Start voice input"}
-            className={`w-9 h-9 rounded-xl flex items-center justify-center border transition-all disabled:opacity-40 ${listening ? "text-white animate-pulse" : "border-input text-muted-foreground hover:text-foreground"}`}
+            className={`w-9 h-9 rounded-xl flex items-center justify-center border transition-all disabled:opacity-40 ${listening ? "text-white animate-pulse" : ""}`}
             style={listening
               ? { backgroundColor: themeColor, borderColor: themeColor }
-              : undefined}
+              : { borderColor: previewBorder, color: palette.textColor }}
           >
             {listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
           </button>
@@ -1445,10 +1488,15 @@ function InlineChatPreview({
       </div>
 
       {!projectId && (
-        <p className="text-center text-xs text-muted-foreground py-2 border-t border-border">
+        <p className="text-center text-xs py-2 border-t" style={{ color: palette.textColor, opacity: 0.55, borderColor: previewBorder }}>
           Select a project to enable preview
         </p>
       )}
+
+      {/* Branding — shown exactly like the real widget (plain text, not a link). */}
+      <div className="text-center text-[11px] py-2 border-t select-none" style={{ color: palette.textColor, opacity: 0.6, borderColor: previewBorder }}>
+        Powered by BotPlexus
+      </div>
         </div>
       </div>
     </div>

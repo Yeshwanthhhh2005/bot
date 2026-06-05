@@ -6,6 +6,7 @@ import {
   Smile, Headphones, Shield, Rocket, Phone, Lightbulb, Brain,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { CHAT_THEMES } from "@/lib/chat-themes";
 import { FormPageSkeleton } from "@/components/skeletons";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
@@ -124,22 +125,8 @@ function getShapeClip(id: string, sizePx: number): string {
 }
 
 // ── Chat themes ────────────────────────────────────────────────────────────────
-const CHAT_THEMES = [
-  { id: "default",  name: "Default",  header: "#6366f1", bg: "#ffffff", botMsg: "#f3f4f6", userMsg: "#6366f1", text: "#1f2937" },
-  { id: "dark",     name: "Dark",     header: "#1e1e2e", bg: "#11111b", botMsg: "#2a2a3e", userMsg: "#6366f1", text: "#e2e8f0" },
-  { id: "ocean",    name: "Ocean",    header: "#0ea5e9", bg: "#f0f9ff", botMsg: "#e0f2fe", userMsg: "#0ea5e9", text: "#0c4a6e" },
-  { id: "sunset",   name: "Sunset",   header: "#f97316", bg: "#fff7ed", botMsg: "#ffedd5", userMsg: "#f97316", text: "#9a3412" },
-  { id: "forest",   name: "Forest",   header: "#22c55e", bg: "#f0fdf4", botMsg: "#dcfce7", userMsg: "#22c55e", text: "#14532d" },
-  { id: "rose",     name: "Rose",     header: "#f43f5e", bg: "#fff1f2", botMsg: "#ffe4e6", userMsg: "#f43f5e", text: "#881337" },
-  { id: "midnight", name: "Midnight", header: "#4f46e5", bg: "#1e1b4b", botMsg: "#312e81", userMsg: "#6366f1", text: "#e0e7ff" },
-  { id: "purple",   name: "Purple",   header: "#9333ea", bg: "#faf5ff", botMsg: "#f3e8ff", userMsg: "#9333ea", text: "#581c87" },
-  { id: "teal",     name: "Teal",     header: "#0d9488", bg: "#f0fdfa", botMsg: "#ccfbf1", userMsg: "#0d9488", text: "#134e4a" },
-  { id: "amber",    name: "Amber",    header: "#d97706", bg: "#fffbeb", botMsg: "#fef3c7", userMsg: "#d97706", text: "#78350f" },
-  { id: "slate",    name: "Slate",    header: "#475569", bg: "#f8fafc", botMsg: "#e2e8f0", userMsg: "#475569", text: "#1e293b" },
-  { id: "neon",     name: "Neon",     header: "#06b6d4", bg: "#0a0a1a", botMsg: "#1a1a3e", userMsg: "#06b6d4", text: "#e0f9ff" },
-  { id: "sakura",   name: "Sakura",   header: "#ec4899", bg: "#fdf2f8", botMsg: "#fce7f3", userMsg: "#ec4899", text: "#831843" },
-  { id: "coffee",   name: "Coffee",   header: "#7c3f00", bg: "#fdf6ee", botMsg: "#f5e0c0", userMsg: "#7c3f00", text: "#3b1f0a" },
-];
+// CHAT_THEMES now lives in @/lib/chat-themes (shared with the Embed preview so
+// both render the exact same theme colors). Imported at the top of this file.
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 function hexToRgba(hex: string, alpha: number): string {

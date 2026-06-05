@@ -38,7 +38,7 @@ function PlanCard({
   // Conversation memory is a Standard-and-above differentiator (positive bullet
   // only here; the dashboard Plans & Billing page shows the explicit yes/no).
   if (["standard", "pro", "business"].includes(plan.id)) {
-    features.push("Conversation memory — remembers the last 5 messages");
+    features.push("Chat memory");
   }
   features.push(`${plan.document_limit.toLocaleString()} documents`);
   features.push(`${plan.project_limit.toLocaleString()} projects`);
