@@ -1,5 +1,6 @@
 import { motion } from "framer-motion";
 import { Link } from "wouter";
+import { useState, useEffect } from "react";
 import {
   Sparkles,
   UploadCloud,
@@ -133,7 +134,27 @@ const PLANS = [
   },
 ];
 
+interface ApiPlan {
+  id: string;
+  price_display?: string;
+  queries_included: number;
+  document_limit: number;
+  project_limit: number;
+}
+
 export default function Landing() {
+  // Pull the REAL limits + prices from the live billing plans so the pricing
+  // cards always match what's actually enforced (never drifts from the DB).
+  const [apiPlans, setApiPlans] = useState<ApiPlan[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/billing/plans")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (!cancelled && d && Array.isArray(d.plans)) setApiPlans(d.plans); })
+      .catch(() => { /* keep static fallback */ });
+    return () => { cancelled = true; };
+  }, []);
+
   return (
     <div className="min-h-screen bg-background text-foreground overflow-x-hidden selection:bg-primary/20">
 
@@ -218,8 +239,9 @@ export default function Landing() {
             transition={{ duration: 0.55, delay: 0.25 }}
             className="text-sm sm:text-base text-muted-foreground/90 max-w-2xl leading-relaxed"
           >
-            Train it on your own content, customize it exactly the way you want, and go live in minutes with no code. One AI bot
-            that answers questions, books meetings, raises tickets, and captures leads, all on its own.
+            BotPlexus is a platform where you can train and customize your chatbot exactly the way you want and embed it on your
+            websites/apps in just 2 minutes, no coding skills needed. It answers customer questions, books meetings, raises
+            support tickets, captures leads, and many more.
           </motion.p>
 
           <motion.div
@@ -235,7 +257,7 @@ export default function Landing() {
               </Button>
             </Link>
             <Button size="lg" variant="outline" asChild className="rounded-full px-8 h-12 text-base w-full sm:w-auto bg-transparent border-white/10 hover:bg-white/5 hover:border-white/20 transition-colors">
-              <a href="#bot-types" className="flex items-center gap-2">
+              <a href="#how-it-works" className="flex items-center gap-2">
                 See How It Works
                 <ChevronDown className="w-4 h-4" />
               </a>
@@ -461,7 +483,18 @@ export default function Landing() {
           </motion.div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-            {PLANS.map((plan, i) => (
+            {PLANS.map((plan, i) => {
+              const real = apiPlans.find((p) => p.id === plan.id);
+              const price = real?.price_display ?? plan.price;
+              const features = real
+                ? [
+                    `${real.queries_included.toLocaleString()} queries${plan.id === "free" ? " to get going" : " / month"}`,
+                    `${real.document_limit.toLocaleString()} documents`,
+                    `${real.project_limit.toLocaleString()} project${real.project_limit === 1 ? "" : "s"}`,
+                    ...plan.features.slice(3),
+                  ]
+                : plan.features;
+              return (
               <motion.div
                 key={plan.id}
                 initial={{ opacity: 0, y: 16 }}
@@ -482,12 +515,12 @@ export default function Landing() {
                 <div>
                   <h3 className="text-lg font-semibold mb-1">{plan.name}</h3>
                   <p className="text-3xl font-bold">
-                    {plan.price}
+                    {price}
                     <span className="text-sm font-normal text-muted-foreground ml-1">{plan.period}</span>
                   </p>
                 </div>
                 <ul className="space-y-2 flex-1">
-                  {plan.features.map((f, j) => (
+                  {features.map((f, j) => (
                     <li key={j} className="flex items-center gap-2 text-sm text-muted-foreground">
                       <CheckCircle2 className="w-4 h-4 text-primary shrink-0" />
                       {f}
@@ -511,7 +544,8 @@ export default function Landing() {
                   </Link>
                 )}
               </motion.div>
-            ))}
+              );
+            })}
           </div>
 
           <p className="text-center text-sm text-muted-foreground mt-8">
