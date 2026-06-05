@@ -218,31 +218,9 @@ export default function Landing() {
             transition={{ duration: 0.55, delay: 0.25 }}
             className="text-sm sm:text-base text-muted-foreground/90 max-w-2xl leading-relaxed"
           >
-            Think of BotPlexus as your own AI chatbot studio, no code needed. In minutes you can launch a{" "}
-            <span className="text-foreground font-medium">FAQ bot</span> that answers customers instantly from your own documents,
-            or go further with an <span className="text-foreground font-medium">Agentic bot</span> that actually{" "}
-            <span className="text-foreground font-medium">gets things done</span> for them: booking meetings, raising tickets,
-            capturing leads, and working with your favourite tools. Give it your branding, drop it onto any website or app with a
-            single line, and it only gets smarter the more content you add.
+            Train it on your own content, customize it exactly the way you want, and go live in minutes with no code. One AI bot
+            that answers questions, books meetings, raises tickets, and captures leads, all on its own.
           </motion.p>
-
-          {/* Quick "what you can build" chips, makes the two bot types pop. */}
-          <motion.div
-            initial={{ opacity: 0, y: 22 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.55, delay: 0.32 }}
-            className="flex flex-wrap items-center gap-2"
-          >
-            <span className="inline-flex items-center gap-1.5 text-xs font-medium rounded-full border border-white/10 bg-white/5 px-3 py-1.5">
-              <MessageSquare className="w-3.5 h-3.5 text-primary" /> FAQ Bot · answers
-            </span>
-            <span className="inline-flex items-center gap-1.5 text-xs font-medium rounded-full border border-primary/30 bg-primary/10 px-3 py-1.5">
-              <Zap className="w-3.5 h-3.5 text-primary" /> Agentic Bot · answers + acts
-            </span>
-            <span className="inline-flex items-center gap-1.5 text-xs font-medium rounded-full border border-white/10 bg-white/5 px-3 py-1.5">
-              <Code className="w-3.5 h-3.5 text-primary" /> Live in minutes, no code
-            </span>
-          </motion.div>
 
           <motion.div
             initial={{ opacity: 0, y: 22 }}
