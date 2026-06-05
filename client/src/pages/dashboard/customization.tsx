@@ -6,7 +6,8 @@ import {
   Smile, Headphones, Shield, Rocket, Phone, Lightbulb, Brain,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { CHAT_THEMES } from "@/lib/chat-themes";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { CHAT_THEMES, MORE_THEMES, getChatTheme } from "@/lib/chat-themes";
 import { FormPageSkeleton } from "@/components/skeletons";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
@@ -138,7 +139,7 @@ function hexToRgba(hex: string, alpha: number): string {
 
 // ── Live preview ───────────────────────────────────────────────────────────────
 function LivePreview({ appearance }: { appearance: WidgetAppearance }) {
-  const theme = CHAT_THEMES.find((t) => t.id === appearance.chat_theme) ?? CHAT_THEMES[0];
+  const theme = getChatTheme(appearance.chat_theme);
   const headerBg = appearance.theme_color || theme.header;
   const iconOpt = ICON_OPTIONS.find((i) => i.id === appearance.icon_style);
   const IconComp = iconOpt?.Icon ?? MessageCircle;
@@ -291,6 +292,7 @@ function ColorRow({
 // ── Main component ─────────────────────────────────────────────────────────────
 export default function Customization() {
   const [appearance, setAppearance] = useState<WidgetAppearance>(defaultAppearance);
+  const [moreThemesOpen, setMoreThemesOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const { toast } = useToast();
@@ -412,7 +414,7 @@ export default function Customization() {
     return <FormPageSkeleton sections={4} />;
   }
 
-  const activeTheme = CHAT_THEMES.find((t) => t.id === appearance.chat_theme) ?? CHAT_THEMES[0];
+  const activeTheme = getChatTheme(appearance.chat_theme);
 
   return (
     <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="max-w-6xl space-y-6">
@@ -675,11 +677,87 @@ export default function Customization() {
                   );
                 })}
               </div>
+              <button
+                type="button"
+                onClick={() => setMoreThemesOpen(true)}
+                className="mt-4 w-full flex items-center justify-center gap-2 rounded-xl border border-dashed border-primary/40 bg-primary/5 hover:bg-primary/10 text-primary text-sm font-medium py-2.5 transition-colors"
+              >
+                <Sparkles className="w-4 h-4" /> More Themes
+                <span className="text-[10px] font-semibold bg-primary/15 rounded-full px-1.5 py-0.5">{MORE_THEMES.length}</span>
+              </button>
               <p className="text-xs text-muted-foreground mt-4 px-1">
                 <span className="font-medium text-foreground/80">Tip:</span> Selecting a theme resets every Message Color override below. Tweak the colors after picking your theme to fine-tune.
               </p>
             </div>
           </div>
+
+          {/* More Themes — 50 premium palettes in a modal, each a live mini-preview. */}
+          <Dialog open={moreThemesOpen} onOpenChange={setMoreThemesOpen}>
+            <DialogContent className="sm:max-w-3xl max-h-[85vh] overflow-y-auto">
+              <DialogHeader>
+                <DialogTitle className="flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-primary" /> More Themes
+                </DialogTitle>
+              </DialogHeader>
+              <p className="text-xs text-muted-foreground -mt-1">
+                Tap a theme to apply it instantly — the live preview updates right away. Selecting a theme resets your Message Color overrides.
+              </p>
+              <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-5 gap-3 mt-2">
+                {MORE_THEMES.map((theme) => {
+                  const isSelected = appearance.chat_theme === theme.id;
+                  const locked = isThemeLocked(theme.id);
+                  return (
+                    <button
+                      key={theme.id}
+                      type="button"
+                      onClick={() => {
+                        if (locked) {
+                          toast({ title: "Paid theme", description: `'${theme.name}' requires a paid plan. Upgrade to unlock all themes.` });
+                          return;
+                        }
+                        setAppearance((a) => ({
+                          ...a,
+                          chat_theme: theme.id,
+                          theme_color: theme.header,
+                          user_msg_color: "",
+                          bot_msg_color: "",
+                          bg_color: "",
+                          text_color: "",
+                          input_bg_color: "",
+                          ui_accent_color: "",
+                        }));
+                        setMoreThemesOpen(false);
+                      }}
+                      title={locked ? "Requires a paid plan" : theme.name}
+                      className={`relative flex flex-col rounded-xl overflow-hidden border transition-all duration-150 ${
+                        isSelected ? "border-primary ring-2 ring-primary/30" : "border-border hover:border-primary/50"
+                      } ${locked ? "opacity-60 hover:opacity-80" : ""}`}
+                    >
+                      {locked && (
+                        <span className="absolute top-1 right-1 z-10 text-[8px] font-bold uppercase tracking-wider bg-amber-500/90 text-white rounded px-1 py-0.5 leading-none">
+                          Pro
+                        </span>
+                      )}
+                      {/* Mini preview: header bar, a bot + user bubble, name in the theme text color. */}
+                      <div className="h-8" style={{ background: theme.header }} />
+                      <div className="h-5 flex gap-1 px-1.5 items-center" style={{ background: theme.bg }}>
+                        <div className="flex-1 h-2 rounded-sm" style={{ background: theme.botMsg }} />
+                        <div className="w-3 h-2 rounded-sm" style={{ background: theme.userMsg }} />
+                      </div>
+                      <div className="py-1.5 px-2 text-center" style={{ background: theme.bg }}>
+                        <span className="text-[10px] font-medium truncate block" style={{ color: theme.text }}>{theme.name}</span>
+                      </div>
+                      {isSelected && (
+                        <span className="absolute top-1 left-1 w-4 h-4 bg-primary rounded-full flex items-center justify-center">
+                          <Check size={9} className="text-white" />
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </DialogContent>
+          </Dialog>
 
           {/* Bot Identity */}
           <div className="glass-card rounded-2xl border-border overflow-hidden">
