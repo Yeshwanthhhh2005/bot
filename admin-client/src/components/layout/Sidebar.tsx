@@ -13,6 +13,7 @@ import {
   ScrollText,
   ShieldCheck,
   Database,
+  Mail,
   X,
 } from "lucide-react";
 import { useEffect } from "react";
@@ -37,6 +38,7 @@ const NAV: NavItem[] = [
   { href: "/custom-plans", label: "Custom Plans", icon: Sparkles, roles: ["super_admin", "finance_admin", "support_admin"] },
   { href: "/llm-usage", label: "LLM Cost & Usage", icon: DollarSign, roles: ["super_admin", "finance_admin", "analytics_admin"] },
   { href: "/database", label: "Database Health", icon: Database, roles: ["super_admin", "finance_admin", "analytics_admin"] },
+  { href: "/marketing", label: "Email Marketing", icon: Mail, roles: ["super_admin"] },
   { href: "/notifications", label: "Notifications", icon: Bell, roles: ["super_admin", "support_admin"] },
   { href: "/settings", label: "Platform Settings", icon: SettingsIcon, roles: ["super_admin"] },
   { href: "/audit", label: "Audit Logs", icon: ScrollText, roles: ["super_admin"] },

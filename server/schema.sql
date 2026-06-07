@@ -1440,3 +1440,47 @@ DO $$ BEGIN
     ALTER TABLE projects ADD COLUMN handoff_fallback_message TEXT;
 EXCEPTION WHEN duplicate_column THEN NULL;
 END $$;
+
+-- ── Email marketing / outreach campaigns (admin console) ────────────────────
+-- A campaign is a subject + HTML body sent to an imported recipient list.
+-- Sending is drip/rate-limited with a per-day cap; every send checks the global
+-- suppression list and every email carries an unsubscribe link.
+CREATE TABLE IF NOT EXISTS email_campaigns (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name        TEXT NOT NULL,
+    subject     TEXT NOT NULL,
+    body_html   TEXT NOT NULL DEFAULT '',
+    from_name   TEXT NOT NULL DEFAULT 'BotPlexus',
+    status      TEXT NOT NULL DEFAULT 'draft',   -- draft | sending | paused | done
+    daily_cap   INT  NOT NULL DEFAULT 200,
+    sent_today  INT  NOT NULL DEFAULT 0,
+    sent_day    DATE,
+    created_by  TEXT,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS email_recipients (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    campaign_id UUID NOT NULL REFERENCES email_campaigns(id) ON DELETE CASCADE,
+    email       TEXT NOT NULL,
+    name        TEXT NOT NULL DEFAULT '',
+    status      TEXT NOT NULL DEFAULT 'pending',  -- pending | sent | failed | unsubscribed | skipped
+    error       TEXT,
+    unsub_token TEXT NOT NULL DEFAULT '',
+    sent_at     TIMESTAMPTZ,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (campaign_id, email)
+);
+CREATE INDEX IF NOT EXISTS idx_email_recipients_campaign_status
+    ON email_recipients(campaign_id, status);
+CREATE INDEX IF NOT EXISTS idx_email_recipients_unsub
+    ON email_recipients(unsub_token);
+
+-- Global opt-out / bounce list. An address here is never emailed again by any
+-- campaign. Honoured at import time AND at send time.
+CREATE TABLE IF NOT EXISTS email_suppression (
+    email      TEXT PRIMARY KEY,
+    reason     TEXT NOT NULL DEFAULT 'unsubscribed',  -- unsubscribed | bounced | manual | complaint
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

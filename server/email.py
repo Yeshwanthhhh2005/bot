@@ -70,6 +70,46 @@ async def send_email(to: str, subject: str, html_body: str) -> None:
         logger.error("email send error: to=%s subject=%r error=%s", to, subject, exc)
 
 
+async def send_email_tracked(
+    to: str, subject: str, html_body: str, from_name: str | None = None
+) -> tuple[bool, str]:
+    """Send one email via Resend and report the outcome.
+
+    Returns ``(ok, detail)`` where ``detail`` is the Resend message id on success
+    or a short error string on failure. Returns ``(False, "email_disabled")`` when
+    no API key is configured, so campaign senders can mark the recipient skipped
+    instead of sent. Unlike ``send_email`` this never logs at error level for a
+    single failure — the caller persists per-recipient status itself.
+    """
+    import re
+    from server.config import get_settings
+
+    s = get_settings()
+    api_key = (s.resend_api_key or "").strip()
+    default_from = (s.from_email or "BotPlexus <noreply@botgpt.ai>").strip()
+    if not api_key:
+        return (False, "email_disabled")
+
+    from_addr = default_from
+    if from_name:
+        m = re.search(r"<([^>]+)>", default_from)
+        addr = m.group(1) if m else default_from
+        from_addr = f"{from_name} <{addr}>"
+
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.post(
+                _RESEND_API,
+                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                json={"from": from_addr, "to": [to], "subject": subject, "html": html_body},
+            )
+        if resp.status_code not in (200, 201):
+            return (False, f"http_{resp.status_code}: {resp.text[:160]}")
+        return (True, str(resp.json().get("id", "")))
+    except Exception as exc:  # noqa: BLE001
+        return (False, str(exc)[:160])
+
+
 # ── HTML helpers ───────────────────────────────────────────────────────────────
 
 _BTN = (
@@ -130,6 +170,20 @@ def _wrap(inner: str) -> str:
   </table>
 </body>
 </html>"""
+
+
+def render_marketing_email(body_html: str, unsubscribe_url: str) -> str:
+    """Wrap an admin-authored campaign body in the BotPlexus shell plus a
+    compliant footer with a working unsubscribe link. ``body_html`` should already
+    have merge fields ({{name}}, {{email}}) substituted in."""
+    footer = (
+        f'<p style="{_MUTED}margin:28px 0 0;border-top:1px solid #f3f4f6;padding-top:16px;">'
+        f'You are receiving this email from BotPlexus. '
+        f'<a href="{unsubscribe_url}" style="color:#6b7280;text-decoration:underline;">'
+        f'Unsubscribe</a> to stop receiving these.'
+        f'</p>'
+    )
+    return _wrap(body_html + footer)
 
 
 # ── Templates ──────────────────────────────────────────────────────────────────

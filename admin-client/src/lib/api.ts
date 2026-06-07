@@ -441,6 +441,77 @@ export function getDatabaseHealth(): Promise<DatabaseHealth> {
   return request<DatabaseHealth>("GET", "/api/admin/database");
 }
 
+// ── Email marketing ──────────────────────────────────────────────────────────
+export interface Campaign {
+  id: string;
+  name: string;
+  subject: string;
+  from_name: string;
+  status: "draft" | "sending" | "paused" | "done";
+  daily_cap: number;
+  sent_today: number;
+  created_at: string;
+  total: number;
+  sent: number;
+  pending: number;
+  failed: number;
+}
+export interface CampaignDetail {
+  campaign: {
+    id: string; name: string; subject: string; body_html: string; from_name: string;
+    status: Campaign["status"]; daily_cap: number; sent_today: number; created_at: string;
+  };
+  counts: { total: number; pending: number; sent: number; failed: number; skipped: number; unsubscribed: number };
+  recipients_sample: { email: string; name: string; status: string; error: string | null; sent_at: string | null }[];
+  email_enabled: boolean;
+}
+export interface BatchResult {
+  sent: number; failed: number; skipped: number; remaining: number;
+  sent_today: number; daily_cap: number; capped: boolean; status: string; email_enabled: boolean;
+}
+export interface ImportResult { added: number; duplicates: number; invalid: number; suppressed: number; total_now: number; }
+export interface CampaignInput { name: string; subject: string; body_html: string; from_name: string; daily_cap: number; }
+
+export function getMarketingStatus() {
+  return request<{ email_enabled: boolean; from_email: string; base_url: string }>("GET", "/api/admin/marketing/status");
+}
+export function listCampaigns() {
+  return request<{ campaigns: Campaign[]; email_enabled: boolean }>("GET", "/api/admin/marketing/campaigns");
+}
+export function createCampaign(body: CampaignInput) {
+  return request<{ id: string }>("POST", "/api/admin/marketing/campaigns", body);
+}
+export function getCampaign(id: string) {
+  return request<CampaignDetail>("GET", `/api/admin/marketing/campaigns/${id}`);
+}
+export function updateCampaign(id: string, body: CampaignInput) {
+  return request("PATCH", `/api/admin/marketing/campaigns/${id}`, body);
+}
+export function deleteCampaign(id: string) {
+  return request("DELETE", `/api/admin/marketing/campaigns/${id}`);
+}
+export function importRecipients(id: string, raw: string) {
+  return request<ImportResult>("POST", `/api/admin/marketing/campaigns/${id}/recipients`, { raw });
+}
+export function startCampaign(id: string) {
+  return request<{ ok: boolean; status: string }>("POST", `/api/admin/marketing/campaigns/${id}/start`);
+}
+export function pauseCampaign(id: string) {
+  return request<{ ok: boolean; status: string }>("POST", `/api/admin/marketing/campaigns/${id}/pause`);
+}
+export function sendBatch(id: string) {
+  return request<BatchResult>("POST", `/api/admin/marketing/campaigns/${id}/send-batch`);
+}
+export function testCampaign(id: string, email: string) {
+  return request("POST", `/api/admin/marketing/campaigns/${id}/test`, { email });
+}
+export function listSuppression() {
+  return request<{ suppression: { email: string; reason: string; created_at: string }[]; total: number }>("GET", "/api/admin/marketing/suppression");
+}
+export function addSuppression(email: string) {
+  return request("POST", "/api/admin/marketing/suppression", { email });
+}
+
 // ── legacy no-ops kept for API parity with the old mock layer ────────────────
 export function resetDatabase() {
   /* no-op in real-data mode */
