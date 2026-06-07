@@ -12,6 +12,7 @@ import Complaints from "@/pages/Complaints";
 import ComplaintDetail from "@/pages/ComplaintDetail";
 import CustomPlans from "@/pages/CustomPlans";
 import LlmUsage from "@/pages/LlmUsage";
+import Database from "@/pages/Database";
 import Notifications from "@/pages/Notifications";
 import Settings from "@/pages/Settings";
 import AuditLogs from "@/pages/AuditLogs";
@@ -62,6 +63,7 @@ export default function App() {
         <Route path="/complaints/:id" component={ComplaintDetail} />
         <Route path="/custom-plans" component={CustomPlans} />
         <Route path="/llm-usage" component={LlmUsage} />
+        <Route path="/database" component={Database} />
         <Route path="/notifications" component={Notifications} />
         <Route path="/settings" component={Settings} />
         <Route path="/audit" component={AuditLogs} />

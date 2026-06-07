@@ -406,6 +406,41 @@ export function getLlmUsage(): Promise<LlmUsage> {
   return request<LlmUsage>("GET", "/api/admin/llm-usage");
 }
 
+export interface NeonHealth {
+  status: "online" | "offline";
+  label: string;
+  console_url: string;
+  host: string | null;
+  region: string | null;
+  version: string | null;
+  db_size_bytes: number | null;
+  db_size_pretty: string | null;
+  active_connections: number | null;
+  max_connections: number | null;
+  tables: { name: string; size_bytes: number; size_pretty: string; rows: number }[];
+  latency_ms: number | null;
+  error: string | null;
+}
+export interface SupabaseHealth {
+  status: "online" | "offline";
+  label: string;
+  url: string | null;
+  project_ref: string | null;
+  dashboard_url: string;
+  gotrue_version: string | null;
+  auth_users: number | null;
+  latency_ms: number | null;
+  error: string | null;
+}
+export interface DatabaseHealth {
+  neon: NeonHealth;
+  supabase: SupabaseHealth;
+  checked_at: string;
+}
+export function getDatabaseHealth(): Promise<DatabaseHealth> {
+  return request<DatabaseHealth>("GET", "/api/admin/database");
+}
+
 // ── legacy no-ops kept for API parity with the old mock layer ────────────────
 export function resetDatabase() {
   /* no-op in real-data mode */
