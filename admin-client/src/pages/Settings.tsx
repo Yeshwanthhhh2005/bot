@@ -106,7 +106,7 @@ function PlansTab() {
 
   const mut = useMutation({
     mutationFn: ({ id, price, queries }: { id: PlanTier; price: number; queries: number }) =>
-      updatePlan(id, { price_usd: price, queries_included: queries }),
+      updatePlan(id, { price_inr: price, queries_included: queries }),
     onSuccess: () => {
       toast.success("Plan saved");
       qc.invalidateQueries({ queryKey: ["plans"] });
@@ -141,7 +141,7 @@ function PlansTab() {
                     type="number"
                     step="0.01"
                     className="w-24"
-                    value={e?.price ?? String(p.price_usd)}
+                    value={e?.price ?? String(p.price_inr)}
                     onChange={(ev) => setEdited({ ...edited, [p.id]: { price: ev.target.value, queries: e?.queries ?? String(p.queries_included) } })}
                   />
                 </TableCell>
@@ -150,10 +150,10 @@ function PlansTab() {
                     type="number"
                     className="w-28"
                     value={e?.queries ?? String(p.queries_included)}
-                    onChange={(ev) => setEdited({ ...edited, [p.id]: { price: e?.price ?? String(p.price_usd), queries: ev.target.value } })}
+                    onChange={(ev) => setEdited({ ...edited, [p.id]: { price: e?.price ?? String(p.price_inr), queries: ev.target.value } })}
                   />
                 </TableCell>
-                <TableCell className="text-xs text-muted-foreground">{p.features.join(", ")}</TableCell>
+                <TableCell className="text-xs text-muted-foreground">{(p.features ?? []).join(", ") || "—"}</TableCell>
                 <TableCell>
                   <Switch
                     checked={p.is_active}
@@ -166,7 +166,7 @@ function PlansTab() {
                     onClick={() =>
                       mut.mutate({
                         id: p.id,
-                        price: parseFloat(e?.price ?? String(p.price_usd)),
+                        price: parseFloat(e?.price ?? String(p.price_inr)),
                         queries: parseInt(e?.queries ?? String(p.queries_included)),
                       })
                     }
