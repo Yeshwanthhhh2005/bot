@@ -19,6 +19,7 @@ import {
   BookOpen,
   Workflow,
   Instagram,
+  BadgePercent,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -215,6 +216,18 @@ export default function Landing() {
           >
             <Sparkles className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-primary shrink-0" />
             <span className="text-xs sm:text-sm font-medium">FAQ and agentic AI bots, ready in minutes</span>
+          </motion.div>
+
+          <motion.div
+            initial={{ opacity: 0, scale: 0.92 }}
+            animate={{ opacity: 1, scale: 1 }}
+            transition={{ duration: 0.5, delay: 0.15 }}
+            className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-emerald-400/30 bg-gradient-to-r from-emerald-500/20 to-emerald-400/10 w-fit shadow-[0_0_24px_-6px_rgba(16,185,129,0.5)]"
+          >
+            <BadgePercent className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span className="text-xs sm:text-sm font-semibold text-emerald-300">
+              Launch offer · 50% OFF all plans until June 30
+            </span>
           </motion.div>
 
           <motion.h1
