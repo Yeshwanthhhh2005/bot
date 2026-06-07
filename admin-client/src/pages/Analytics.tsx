@@ -33,7 +33,7 @@ export default function Analytics() {
         />
         <MetricCard
           label="Bot satisfaction"
-          value={data ? `${data.bot_satisfaction_pct}%` : "—"}
+          value={data && data.bot_satisfaction_pct != null ? `${data.bot_satisfaction_pct}%` : "—"}
         />
         <MetricCard
           label="Handoff rate"
@@ -134,8 +134,8 @@ export default function Analytics() {
             <CardTitle>Bot satisfaction</CardTitle>
           </CardHeader>
           <CardContent>
-            <p className="text-3xl font-bold tabular-nums">{data ? `${data.bot_satisfaction_pct}%` : "—"}</p>
-            <p className="text-xs text-muted-foreground mt-1">From post-chat 👍/👎 ratings</p>
+            <p className="text-3xl font-bold tabular-nums">{data && data.bot_satisfaction_pct != null ? `${data.bot_satisfaction_pct}%` : "—"}</p>
+            <p className="text-xs text-muted-foreground mt-1">{data && data.bot_satisfaction_pct != null ? "From post-chat 👍/👎 ratings" : "Not tracked yet"}</p>
           </CardContent>
         </Card>
         <Card>
@@ -187,20 +187,24 @@ export default function Analytics() {
             <CardDescription>Users by country</CardDescription>
           </CardHeader>
           <CardContent>
-            <ul className="space-y-2 max-h-[260px] overflow-y-auto pr-2">
-              {data?.geo_breakdown.map((g) => {
-                const max = data.geo_breakdown[0]?.users ?? 1;
-                return (
-                  <li key={g.country} className="grid grid-cols-[1fr_auto_120px] items-center gap-3 text-sm">
-                    <span className="truncate">{g.country}</span>
-                    <span className="tabular-nums text-muted-foreground">{g.users}</span>
-                    <div className="h-1.5 rounded-full bg-muted overflow-hidden">
-                      <div className="h-full bg-primary" style={{ width: `${(g.users / max) * 100}%` }} />
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
+            {data && data.geo_breakdown.length > 0 ? (
+              <ul className="space-y-2 max-h-[260px] overflow-y-auto pr-2">
+                {data.geo_breakdown.map((g) => {
+                  const max = data.geo_breakdown[0]?.users ?? 1;
+                  return (
+                    <li key={g.country} className="grid grid-cols-[1fr_auto_120px] items-center gap-3 text-sm">
+                      <span className="truncate">{g.country}</span>
+                      <span className="tabular-nums text-muted-foreground">{g.users}</span>
+                      <div className="h-1.5 rounded-full bg-muted overflow-hidden">
+                        <div className="h-full bg-primary" style={{ width: `${(g.users / max) * 100}%` }} />
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <p className="text-sm text-muted-foreground py-8">Not tracked yet.</p>
+            )}
           </CardContent>
         </Card>
 
@@ -209,18 +213,24 @@ export default function Analytics() {
             <CardTitle>Device breakdown</CardTitle>
           </CardHeader>
           <CardContent className="flex items-center gap-4">
-            <div className="flex-1">
-              {data && <PieDonut data={data.device_breakdown.map((d) => ({ name: d.device, value: d.pct }))} height={200} />}
-            </div>
-            <ul className="text-sm space-y-1">
-              {data?.device_breakdown.map((d, i) => (
-                <li key={d.device} className="flex items-center gap-2">
-                  <span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: ["#0ea5e9", "#22c55e", "#f59e0b"][i] }} />
-                  <span className="text-muted-foreground w-20">{d.device}</span>
-                  <span className="font-medium tabular-nums">{d.pct}%</span>
-                </li>
-              ))}
-            </ul>
+            {data && data.device_breakdown.length > 0 ? (
+              <>
+                <div className="flex-1">
+                  <PieDonut data={data.device_breakdown.map((d) => ({ name: d.device, value: d.pct }))} height={200} />
+                </div>
+                <ul className="text-sm space-y-1">
+                  {data.device_breakdown.map((d, i) => (
+                    <li key={d.device} className="flex items-center gap-2">
+                      <span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: ["#0ea5e9", "#22c55e", "#f59e0b"][i] }} />
+                      <span className="text-muted-foreground w-20">{d.device}</span>
+                      <span className="font-medium tabular-nums">{d.pct}%</span>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : (
+              <p className="text-sm text-muted-foreground py-8">Not tracked yet.</p>
+            )}
           </CardContent>
         </Card>
       </section>

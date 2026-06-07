@@ -33,22 +33,19 @@ Matches the main BotPlexus client so the design language is identical:
 - **Lucide** icons
 - **Sonner** for toasts
 
-## Mock backend
+## Backend
 
-The admin console currently runs against a **mock API layer** (`src/lib/api.ts`) backed by `localStorage`. The function signatures are designed to mirror what a future `/api/admin/*` REST surface would look like, so swapping the mock for live `fetch()` calls is a one-file change.
+The admin console talks to the **live** REST API at `/api/admin/*` (FastAPI) via
+`fetch()` (`src/lib/api.ts`). The base URL is injected at build time through the
+`VITE_ADMIN_API_BASE` env var (empty = same origin); see
+`scripts/cloudbuild-admin.yaml`. Every figure shown is real, queried from the
+production database — there is no mock/localStorage layer.
 
-The seed data lives in `src/lib/mockData.ts` and includes ~120 fake businesses, transactions, reviews, tickets, notifications, plans, feature flags, and audit entries. To reset state, clear the `botgpt-admin-db-v1` localStorage key (or open DevTools → Application → Local Storage and delete it).
+## Admin accounts
 
-## Demo credentials
-
-| Email                 | Role            | 2FA |
-| --------------------- | --------------- | --- |
-| `riya@botgpt.com`     | Super Admin     | yes |
-| `karan@botgpt.com`    | Support Admin   | yes |
-| `deepa@botgpt.com`    | Finance Admin   | no  |
-| `neo@botgpt.com`      | Analytics Admin | no  |
-
-Password: `Admin@123` · 2FA code (when prompted): `123456`
+Admins are real rows in the `users` table (with an `admin_role`). Seed the first
+super-admin with `scripts/seed_admin.py`; create the rest from the in-app
+**Settings → Admins** screen, which generates a temporary password to share.
 
 ## Running locally
 

@@ -278,22 +278,27 @@ function AdminsTab() {
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<AdminRole>("support_admin");
   const [twofa, setTwofa] = useState(true);
+  // The generated temp password, surfaced once after creation so the super-admin
+  // can hand it to the new admin (there is no outbound email for it yet).
+  const [generatedPw, setGeneratedPw] = useState<string | null>(null);
 
   const createMut = useMutation({
-    mutationFn: () =>
-      createAdmin({
-        name,
-        email,
-        role,
-        twofa_enabled: twofa,
-      }),
-    onSuccess: () => {
-      toast.success("Admin added");
-      setCreating(false);
+    mutationFn: async () => {
+      const bytes = new Uint32Array(14);
+      crypto.getRandomValues(bytes);
+      const cs = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
+      const pw = "Tmp-" + Array.from(bytes, (b) => cs[b % cs.length]).join("") + "!7";
+      await createAdmin({ name, email, role, twofa_enabled: twofa, temporary_password: pw });
+      return pw;
+    },
+    onSuccess: (pw) => {
+      toast.success("Admin created");
+      setGeneratedPw(pw);
       setName("");
       setEmail("");
       qc.invalidateQueries({ queryKey: ["admins"] });
     },
+    onError: () => toast.error("Could not create admin (email may already be in use)"),
   });
   const roleMut = useMutation({
     mutationFn: ({ id, role }: { id: string; role: AdminRole }) => updateAdmin(id, { role }),
@@ -381,44 +386,69 @@ function AdminsTab() {
         </TableBody>
       </Table>
 
-      <Dialog open={creating} onOpenChange={setCreating}>
+      <Dialog open={creating} onOpenChange={(o) => { setCreating(o); if (!o) setGeneratedPw(null); }}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Add admin</DialogTitle>
+            <DialogTitle>{generatedPw ? "Admin created" : "Add admin"}</DialogTitle>
           </DialogHeader>
-          <div className="space-y-3">
-            <div className="space-y-1">
-              <Label>Full name</Label>
-              <Input value={name} onChange={(e) => setName(e.target.value)} />
-            </div>
-            <div className="space-y-1">
-              <Label>Work email</Label>
-              <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@botgpt.com" />
-            </div>
-            <div className="space-y-1">
-              <Label>Role</Label>
-              <Select value={role} onValueChange={(v) => setRole(v as AdminRole)}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="super_admin">Super Admin (full access)</SelectItem>
-                  <SelectItem value="support_admin">Support Admin (users + complaints)</SelectItem>
-                  <SelectItem value="finance_admin">Finance Admin (revenue + billing)</SelectItem>
-                  <SelectItem value="analytics_admin">Analytics Admin (read-only)</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="flex items-center justify-between rounded-md border border-border p-3">
-              <p className="font-medium text-sm">Require 2FA on first sign-in</p>
-              <Switch checked={twofa} onCheckedChange={setTwofa} />
-            </div>
-            <p className="text-xs text-muted-foreground">A temporary password will be emailed. (Mock: Admin@123)</p>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setCreating(false)}>Cancel</Button>
-            <Button onClick={() => createMut.mutate()} disabled={!name || !email}>
-              Add admin
-            </Button>
-          </DialogFooter>
+          {generatedPw ? (
+            <>
+              <div className="space-y-3">
+                <p className="text-sm text-muted-foreground">
+                  Share this temporary password with the new admin securely. It is shown only once.
+                </p>
+                <div className="flex items-center gap-2">
+                  <code className="flex-1 rounded-md border border-border bg-muted px-3 py-2 text-sm font-mono break-all">{generatedPw}</code>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => { navigator.clipboard.writeText(generatedPw); toast.success("Copied"); }}
+                  >
+                    Copy
+                  </Button>
+                </div>
+              </div>
+              <DialogFooter>
+                <Button onClick={() => { setCreating(false); setGeneratedPw(null); }}>Done</Button>
+              </DialogFooter>
+            </>
+          ) : (
+            <>
+              <div className="space-y-3">
+                <div className="space-y-1">
+                  <Label>Full name</Label>
+                  <Input value={name} onChange={(e) => setName(e.target.value)} />
+                </div>
+                <div className="space-y-1">
+                  <Label>Work email</Label>
+                  <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@botgpt.com" />
+                </div>
+                <div className="space-y-1">
+                  <Label>Role</Label>
+                  <Select value={role} onValueChange={(v) => setRole(v as AdminRole)}>
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="super_admin">Super Admin (full access)</SelectItem>
+                      <SelectItem value="support_admin">Support Admin (users + complaints)</SelectItem>
+                      <SelectItem value="finance_admin">Finance Admin (revenue + billing)</SelectItem>
+                      <SelectItem value="analytics_admin">Analytics Admin (read-only)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="flex items-center justify-between rounded-md border border-border p-3">
+                  <p className="font-medium text-sm">Require 2FA on first sign-in</p>
+                  <Switch checked={twofa} onCheckedChange={setTwofa} />
+                </div>
+                <p className="text-xs text-muted-foreground">A temporary password will be generated for you to share with the new admin.</p>
+              </div>
+              <DialogFooter>
+                <Button variant="outline" onClick={() => setCreating(false)}>Cancel</Button>
+                <Button onClick={() => createMut.mutate()} disabled={!name || !email}>
+                  Add admin
+                </Button>
+              </DialogFooter>
+            </>
+          )}
         </DialogContent>
       </Dialog>
     </Card>

@@ -185,7 +185,7 @@ export interface AnalyticsBundle {
   bot_avg_response_ms: number;
   handoff_rate_pct: number;
   top_topics: { topic: string; count: number }[];
-  bot_satisfaction_pct: number;
+  bot_satisfaction_pct: number | null;
   feature_usage: { feature: string; usage_pct: number; trend_pct: number }[];
   geo_breakdown: { country: string; users: number }[];
   device_breakdown: { device: string; pct: number }[];

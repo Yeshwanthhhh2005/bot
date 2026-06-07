@@ -296,7 +296,7 @@ async def analytics(_caller: AdminCaller = Depends(get_admin_caller)) -> dict:
         # ── geographic / device — not tracked in DB; return empty so the
         #    UI shows "—" instead of fake numbers ───────────────────────────
         geo: list[dict] = []
-        devices = [{"device": "Desktop", "pct": 100}]
+        devices: list[dict] = []
 
         # ── retention (cohort-style approximation) ────────────────────────
         ret = await conn.fetchrow(
@@ -348,7 +348,9 @@ async def analytics(_caller: AdminCaller = Depends(get_admin_caller)) -> dict:
         "bot_avg_response_ms": int(bot_avg),
         "handoff_rate_pct": round(handoff_rate, 1),
         "top_topics": [],
-        "bot_satisfaction_pct": 0.0,
+        # No thumbs up/down is captured yet, so return null and let the UI show
+        # "—" rather than a misleading 0% (which reads like zero satisfaction).
+        "bot_satisfaction_pct": None,
         "feature_usage": [],
         "geo_breakdown": geo,
         "device_breakdown": devices,
