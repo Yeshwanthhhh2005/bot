@@ -287,6 +287,14 @@ export default function DashboardPricing() {
 
                   <div className="mb-3">
                     <h2 className="text-base font-bold">{plan.name}</h2>
+                    {(plan.discount_percent ?? 0) > 0 && plan.original_price_display ? (
+                      <div className="flex items-center gap-2 mt-2">
+                        <span className="text-sm line-through text-muted-foreground">{plan.original_price_display}</span>
+                        <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                          {plan.discount_label || `${plan.discount_percent}% off`}
+                        </span>
+                      </div>
+                    ) : null}
                     <div className="flex items-baseline gap-1 mt-2">
                       <span className="text-3xl font-extrabold tracking-tight">
                         {plan.price_display}

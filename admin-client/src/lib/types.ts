@@ -35,10 +35,15 @@ export interface Plan {
   id: PlanTier;
   name: string;
   price_usd: number;
+  price_inr: number;
+  discount_percent: number;
+  discount_label: string | null;
+  effective_price_inr: number;
   queries_included: number;
-  features: string[];
+  features?: string[];
   is_active: boolean;
   is_one_time: boolean;
+  is_addon?: boolean;
 }
 
 export interface Transaction {

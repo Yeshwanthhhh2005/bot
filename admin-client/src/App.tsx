@@ -14,6 +14,7 @@ import CustomPlans from "@/pages/CustomPlans";
 import LlmUsage from "@/pages/LlmUsage";
 import Database from "@/pages/Database";
 import Marketing from "@/pages/Marketing";
+import Pricing from "@/pages/Pricing";
 import Notifications from "@/pages/Notifications";
 import Settings from "@/pages/Settings";
 import AuditLogs from "@/pages/AuditLogs";
@@ -58,6 +59,7 @@ export default function App() {
         <Route path="/users" component={Users} />
         <Route path="/users/:id" component={UserDetail} />
         <Route path="/subscriptions" component={Subscriptions} />
+        <Route path="/pricing" component={Pricing} />
         <Route path="/analytics" component={Analytics} />
         <Route path="/reviews" component={Reviews} />
         <Route path="/complaints" component={Complaints} />

@@ -14,6 +14,7 @@ import {
   ShieldCheck,
   Database,
   Mail,
+  Tag,
   X,
 } from "lucide-react";
 import { useEffect } from "react";
@@ -32,6 +33,7 @@ const NAV: NavItem[] = [
   { href: "/", label: "Overview", icon: LayoutDashboard },
   { href: "/users", label: "User Management", icon: Users, roles: ["super_admin", "support_admin"] },
   { href: "/subscriptions", label: "Subscriptions & Revenue", icon: CreditCard, roles: ["super_admin", "finance_admin"] },
+  { href: "/pricing", label: "Pricing & Plans", icon: Tag, roles: ["super_admin", "finance_admin"] },
   { href: "/analytics", label: "Platform Analytics", icon: BarChart3 },
   { href: "/reviews", label: "Reviews & Feedback", icon: Star, roles: ["super_admin", "support_admin"] },
   { href: "/complaints", label: "Complaints & Tickets", icon: LifeBuoy, roles: ["super_admin", "support_admin"] },

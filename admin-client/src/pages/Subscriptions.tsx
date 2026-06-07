@@ -239,14 +239,14 @@ function SubsImpl() {
 function PlanRow({ planRow }: { planRow: { plan: Plan; users: number; revenue: number; churn_pct: number } }) {
   const qc = useQueryClient();
   const [editing, setEditing] = useState(false);
-  const [price, setPrice] = useState(String(planRow.plan.price_usd));
+  const [price, setPrice] = useState(String(planRow.plan.price_inr));
   const [queries, setQueries] = useState(String(planRow.plan.queries_included));
   const [active, setActive] = useState(planRow.plan.is_active);
 
   const mut = useMutation({
     mutationFn: () =>
       updatePlan(planRow.plan.id, {
-        price_usd: parseFloat(price),
+        price_inr: parseFloat(price),
         queries_included: parseInt(queries),
         is_active: active,
       }),
@@ -262,7 +262,7 @@ function PlanRow({ planRow }: { planRow: { plan: Plan; users: number; revenue: n
       <TableRow>
         <TableCell className="font-medium">{planRow.plan.name}</TableCell>
         <TableCell>{formatNumber(planRow.users)}</TableCell>
-        <TableCell>{formatCurrency(planRow.plan.price_usd)}</TableCell>
+        <TableCell>{formatCurrency(planRow.plan.price_inr)}</TableCell>
         <TableCell>{formatNumber(planRow.plan.queries_included)}</TableCell>
         <TableCell className="tabular-nums">{formatCurrency(planRow.revenue)}</TableCell>
         <TableCell>{planRow.churn_pct}%</TableCell>

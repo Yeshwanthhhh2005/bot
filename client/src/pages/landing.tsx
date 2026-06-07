@@ -137,6 +137,9 @@ const PLANS = [
 interface ApiPlan {
   id: string;
   price_display?: string;
+  discount_percent?: number;
+  discount_label?: string | null;
+  original_price_display?: string | null;
   queries_included: number;
   document_limit: number;
   project_limit: number;
@@ -477,6 +480,9 @@ export default function Landing() {
             {PLANS.map((plan, i) => {
               const real = apiPlans.find((p) => p.id === plan.id);
               const price = real?.price_display ?? plan.price;
+              const discPct = real?.discount_percent ?? 0;
+              const origDisplay = real?.original_price_display;
+              const discLabel = real?.discount_label;
               const features = real
                 ? [
                     `${real.queries_included.toLocaleString()} queries${plan.id === "free" ? " to get going" : " / month"}`,
@@ -505,6 +511,14 @@ export default function Landing() {
                 )}
                 <div>
                   <h3 className="text-lg font-semibold mb-1">{plan.name}</h3>
+                  {discPct > 0 && origDisplay && (
+                    <div className="flex items-center gap-2 mb-0.5">
+                      <span className="text-sm line-through text-muted-foreground">{origDisplay}</span>
+                      <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400">
+                        {discLabel || `${discPct}% off`}
+                      </span>
+                    </div>
+                  )}
                   <p className="text-3xl font-bold">
                     {price}
                     <span className="text-sm font-normal text-muted-foreground ml-1">{plan.period}</span>

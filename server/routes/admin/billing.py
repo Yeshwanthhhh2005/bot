@@ -122,42 +122,44 @@ async def list_transactions(
 async def list_plans(
     _caller: AdminCaller = Depends(get_admin_caller),
 ) -> dict:
+    """Every plan with its INR (Razorpay) + USD price, discount, and the live
+    effective price the customer actually pays. Prices/discounts shown here are
+    durable — the boot seed no longer overwrites them."""
     pool = await get_pool()
     async with pool.acquire() as conn:
         rows = await conn.fetch(
-            """SELECT id, name, queries_included, price_usd_cents,
-                      is_one_time, active, allow_handoff, allow_remove_branding,
-                      allow_agentic
+            """SELECT id, name, queries_included, price_usd_cents, price_inr_paise,
+                      discount_percent, discount_label, is_one_time, is_addon,
+                      active, sort_order
                FROM   plans
-               WHERE  active = TRUE OR id IN ('growth','scale','enterprise')
                ORDER  BY sort_order ASC NULLS LAST, name"""
         )
-    features_by_plan = {
-        "free": ["1 bot", "Basic training"],
-        "starter": ["3 bots", "Email handoff"],
-        "basic": ["5 bots", "Slack handoff"],
-        "standard": ["10 bots", "Custom branding"],
-        "pro": ["25 bots", "Advanced agentic"],
-        "business": ["Unlimited bots", "GPT-5", "Priority support"],
-    }
-    return {
-        "plans": [
-            {
-                "id": r["id"],
-                "name": r["name"],
-                "queries_included": int(r["queries_included"] or 0),
-                "price_usd": round(float(r["price_usd_cents"] or 0) / 100.0, 2),
-                "is_one_time": bool(r["is_one_time"]),
-                "is_active": bool(r["active"]),
-                "features": features_by_plan.get(r["id"], []),
-            }
-            for r in rows
-        ]
-    }
+    out = []
+    for r in rows:
+        disc = min(max(int(r["discount_percent"] or 0), 0), 100)
+        inr_paise = int(r["price_inr_paise"] or 0)
+        eff_paise = int(round(inr_paise * (100 - disc) / 100.0)) if disc > 0 else inr_paise
+        out.append({
+            "id": r["id"],
+            "name": r["name"],
+            "queries_included": int(r["queries_included"] or 0),
+            "price_inr": round(inr_paise / 100.0, 2),
+            "price_usd": round(float(r["price_usd_cents"] or 0) / 100.0, 2),
+            "discount_percent": disc,
+            "discount_label": r["discount_label"],
+            "effective_price_inr": round(eff_paise / 100.0, 2),
+            "is_one_time": bool(r["is_one_time"]),
+            "is_addon": bool(r["is_addon"]),
+            "is_active": bool(r["active"]),
+        })
+    return {"plans": out}
 
 
 class PlanPatch(BaseModel):
-    price_usd: Optional[float] = Field(default=None, ge=0, le=10_000)
+    price_inr: Optional[float] = Field(default=None, ge=0, le=1_000_000)
+    price_usd: Optional[float] = Field(default=None, ge=0, le=100_000)
+    discount_percent: Optional[int] = Field(default=None, ge=0, le=100)
+    discount_label: Optional[str] = Field(default=None, max_length=120)
     queries_included: Optional[int] = Field(default=None, ge=0, le=10_000_000)
     is_active: Optional[bool] = None
 
@@ -166,13 +168,26 @@ class PlanPatch(BaseModel):
 async def update_plan(
     plan_id: str,
     body: PlanPatch,
-    caller: AdminCaller = Depends(require_roles("finance_admin")),
+    caller: AdminCaller = Depends(require_roles("finance_admin", "super_admin")),
 ) -> dict:
     sets = []
     params: list = []
+    pricing_changed = False  # INR price or discount → recurring Razorpay plan is stale
+
+    if body.price_inr is not None:
+        params.append(int(round(body.price_inr * 100)))
+        sets.append(f"price_inr_paise = ${len(params)}")
+        pricing_changed = True
     if body.price_usd is not None:
         params.append(int(round(body.price_usd * 100)))
         sets.append(f"price_usd_cents = ${len(params)}")
+    if body.discount_percent is not None:
+        params.append(int(body.discount_percent))
+        sets.append(f"discount_percent = ${len(params)}")
+        pricing_changed = True
+    if body.discount_label is not None:
+        params.append(body.discount_label.strip() or None)
+        sets.append(f"discount_label = ${len(params)}")
     if body.queries_included is not None:
         params.append(body.queries_included)
         sets.append(f"queries_included = ${len(params)}")
@@ -182,6 +197,11 @@ async def update_plan(
 
     if not sets:
         raise HTTPException(400, "Nothing to update")
+
+    # Razorpay subscription plans are immutable. Clearing the cached id forces
+    # the next subscriber's checkout to create a fresh plan at the new amount.
+    if pricing_changed:
+        sets.append("razorpay_plan_id = NULL")
 
     params.append(plan_id)
     sql = f"UPDATE plans SET {', '.join(sets)} WHERE id = ${len(params)} RETURNING name"
@@ -194,7 +214,7 @@ async def update_plan(
 
     await audit_log(
         caller,
-        action="Updated plan",
+        action="Updated plan pricing",
         target_type="plan",
         target_id=plan_id,
         target_label=row["name"],

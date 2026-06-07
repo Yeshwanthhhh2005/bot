@@ -142,7 +142,7 @@ async def _fetch_plan(pool, plan_id: str) -> dict | None:
         row = await conn.fetchrow(
             """SELECT id, name, queries_included, price_usd_cents, price_inr_paise,
                       stripe_price_id_usd, stripe_price_id_inr, is_one_time, is_addon,
-                      razorpay_plan_id
+                      razorpay_plan_id, discount_percent, discount_label
                FROM plans WHERE id = $1 AND active = TRUE""",
             plan_id,
         )
@@ -230,17 +230,41 @@ async def _settle_transaction(
 
 # ── /plans (public) ───────────────────────────────────────────────────────────
 
+def _disc_pct(plan: dict) -> int:
+    """Clamp the admin-set discount percent for a plan to a sane 0–100 range."""
+    try:
+        return min(max(int(plan.get("discount_percent") or 0), 0), 100)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _discounted(amount_minor: int, plan: dict) -> int:
+    """Apply the plan's admin-set discount to a minor-unit amount (paise/cents).
+
+    This is the single chokepoint for discounts: every place that turns a plan
+    into a charge runs the raw price through here, so a discount set in
+    Admin → Pricing flows to Razorpay, Stripe and the public price display alike.
+    """
+    pct = _disc_pct(plan)
+    amount_minor = int(amount_minor or 0)
+    if pct <= 0 or amount_minor <= 0:
+        return amount_minor
+    return int(round(amount_minor * (100 - pct) / 100.0))
+
+
 def _plan_pricing(plan_row: dict, currency: CurrencyInfo) -> tuple[int, str, float]:
     """Return (amount_in_minor_units, display_string, amount_in_major_units) for a plan in *currency*.
 
     INR uses the explicit ``price_inr_paise`` column so we charge a clean rupee
     figure (no fractional paise after FX rounding). Every other currency is
-    converted from the canonical USD price.
+    converted from the canonical USD price. The plan's discount is applied last,
+    so the returned amount is what the customer actually pays.
     """
     if currency.has_native_price and currency.code == "inr":
         amount_minor = int(plan_row["price_inr_paise"] or 0)
     else:
         amount_minor = convert_usd_cents(int(plan_row["price_usd_cents"] or 0), currency)
+    amount_minor = _discounted(amount_minor, plan_row)
     return amount_minor, format_price(amount_minor, currency), amount_minor / 100
 
 
@@ -308,7 +332,8 @@ async def list_plans(
                       rate_limit_per_min, allow_streaming, allow_handoff, allow_export,
                       allow_remove_branding, allow_custom_css, allow_url_scraping,
                       allow_agentic, analytics_level, themes_available, support_level,
-                      price_usd_cents, price_inr_paise, is_one_time, is_addon, sort_order
+                      price_usd_cents, price_inr_paise, discount_percent, discount_label,
+                      is_one_time, is_addon, sort_order
                FROM plans WHERE active = TRUE ORDER BY sort_order"""
         )
 
@@ -329,11 +354,17 @@ async def list_plans(
             }
             continue
         _amount_minor, price_display, price_val = _plan_pricing(dict(r), currency)
+        _disc = _disc_pct(dict(r))
+        _orig_minor = int(r["price_inr_paise"] or 0)
         plans_out.append({
             "id": r["id"],
             "name": r["name"],
             "price": price_val,
             "price_display": price_display,
+            "discount_percent": _disc,
+            "discount_label": r["discount_label"] if _disc > 0 else None,
+            "original_price": _orig_minor / 100 if _disc > 0 else None,
+            "original_price_display": format_price(_orig_minor, currency) if _disc > 0 else None,
             "period": "one-time" if r["is_one_time"] else "month",
             "queries_included": int(r["queries_included"]),
             "query_limit": int(r["query_limit"]),
@@ -580,9 +611,9 @@ async def checkout_stripe(
     cur = currency_for_country(detected_country)
     currency = cur.code
     if cur.has_native_price and cur.code == "inr":
-        amount_minor = int(plan["price_inr_paise"] or 0)
+        amount_minor = _discounted(int(plan["price_inr_paise"] or 0), plan)
     else:
-        amount_minor = convert_usd_cents(int(plan["price_usd_cents"] or 0), cur)
+        amount_minor = _discounted(convert_usd_cents(int(plan["price_usd_cents"] or 0), cur), plan)
     if amount_minor <= 0:
         raise HTTPException(400, detail="Plan has no price configured for this region")
 
@@ -695,7 +726,7 @@ async def checkout_phonepe(
     plan = await _fetch_plan(pool, body.plan_id)
     if not plan:
         raise HTTPException(400, detail="Unknown plan")
-    amount_paise = int(plan["price_inr_paise"])
+    amount_paise = _discounted(int(plan["price_inr_paise"] or 0), plan)
     if amount_paise <= 0:
         raise HTTPException(400, detail="Plan has no INR price configured")
 
@@ -781,7 +812,7 @@ async def _ensure_razorpay_plan(pool, plan: dict) -> str:
     existing = plan.get("razorpay_plan_id")
     if existing:
         return existing
-    amount_paise = int(plan["price_inr_paise"] or 0)
+    amount_paise = _discounted(int(plan["price_inr_paise"] or 0), plan)
     if amount_paise <= 0:
         raise HTTPException(400, detail="Plan has no INR price configured")
     rzp_plan_id = await razorpay_client.create_plan(
@@ -846,7 +877,7 @@ async def checkout_razorpay(
         "key_id": razorpay_client.public_key_id(),
         "plan_id": plan["id"],
         "plan_name": plan["name"],
-        "amount": int(plan["price_inr_paise"] or 0),
+        "amount": _discounted(int(plan["price_inr_paise"] or 0), plan),
         "currency": "INR",
         "queries_included": int(plan["queries_included"]),
         "prefill": {"email": current_user.email},
@@ -881,7 +912,7 @@ async def checkout_topup(current_user: TokenData = Depends(get_current_user)) ->
     plan = await _fetch_plan(pool, TOPUP_PLAN_ID)
     if not plan:
         raise HTTPException(503, detail="Top-up product not configured")
-    amount_paise = int(plan["price_inr_paise"] or 0)
+    amount_paise = _discounted(int(plan["price_inr_paise"] or 0), plan)
     if amount_paise <= 0:
         raise HTTPException(400, detail="Top-up has no INR price configured")
 

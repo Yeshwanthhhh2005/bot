@@ -551,10 +551,17 @@ ON CONFLICT (id) DO UPDATE SET
     allow_export=EXCLUDED.allow_export, allow_remove_branding=EXCLUDED.allow_remove_branding,
     allow_custom_css=EXCLUDED.allow_custom_css, allow_url_scraping=EXCLUDED.allow_url_scraping,
     analytics_level=EXCLUDED.analytics_level, themes_available=EXCLUDED.themes_available,
-    support_level=EXCLUDED.support_level, price_usd_cents=EXCLUDED.price_usd_cents,
-    price_inr_paise=EXCLUDED.price_inr_paise, sort_order=EXCLUDED.sort_order,
+    support_level=EXCLUDED.support_level, sort_order=EXCLUDED.sort_order,
     queries_included=EXCLUDED.queries_included, is_one_time=EXCLUDED.is_one_time,
-    is_addon=EXCLUDED.is_addon, active=TRUE;
+    is_addon=EXCLUDED.is_addon;
+-- NOTE: price_usd_cents, price_inr_paise, discount_percent, discount_label and
+-- `active` are deliberately NOT in the DO UPDATE above. They are admin-managed
+-- (Admin → Pricing) and must survive this re-seed on every boot. The seed sets
+-- their INITIAL value only when a plan row is first created.
+
+-- Admin-managed pricing discounts (durable; defaults applied on first insert).
+DO $$ BEGIN ALTER TABLE plans ADD COLUMN discount_percent INT NOT NULL DEFAULT 0; EXCEPTION WHEN duplicate_column THEN NULL; END $$;
+DO $$ BEGIN ALTER TABLE plans ADD COLUMN discount_label TEXT; EXCEPTION WHEN duplicate_column THEN NULL; END $$;
 
 -- Recreate subscriptions FK to new plans table
 DO $$ BEGIN

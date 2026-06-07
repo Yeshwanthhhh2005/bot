@@ -17,6 +17,10 @@ export interface Plan {
   name: string;
   price: number;
   price_display: string;
+  discount_percent?: number;
+  discount_label?: string | null;
+  original_price?: number | null;
+  original_price_display?: string | null;
   period: string;          // "one-time" for query packs, kept flexible
   queries_included: number; // queries delivered per purchase
   query_limit: number;      // legacy alias, equals queries_included
