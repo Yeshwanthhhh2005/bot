@@ -304,6 +304,7 @@ async def process_query(
         increment_query_usage,
         max_tokens_for,
         plan_includes_history,
+        MULTILANG_PLAN_IDS,
     )
     from server.webhooks import fire_webhooks_for_trigger
     from server.cache import (
@@ -315,6 +316,7 @@ async def process_query(
     )
     from server.routes.widget_public import (
         _build_system_prompt,
+        _language_directive,
         _get_temperature,
         _retrieve_chunks_hybrid,
         _trim_history_to_budget,
@@ -372,6 +374,11 @@ async def process_query(
     except Exception:
         logger.exception("process_query: failed to load project config for %s", project_id)
 
+    # Non-English bot reply language is a top-tier feature (Standard and above).
+    # Lower plans (and any stale/downgraded config) always reply in English.
+    if (cfg.get("language") or "en") != "en" and (_plan.get("id") or "free").lower() not in MULTILANG_PLAN_IDS:
+        cfg["language"] = "en"
+
     # ── Build system prompt ──────────────────────────────────────────────────
     # For pure small-talk ("hi", "thanks", "bye") we use a minimal one-line
     # prompt — saves ~700–1,200 tokens per query that would otherwise carry
@@ -397,12 +404,14 @@ async def process_query(
                 "ROLE (always follow this, even on small-talk turns):\n"
                 f"{_role_desc}\n\n"
                 "If the user asked who you are or what you do, answer per "
-                "the ROLE above — not as a generic AI assistant."
+                "the ROLE above, not as a generic AI assistant."
+                + _language_directive(cfg)
             )
         else:
             system_prompt = (
                 f"You are {_bot_label}. Reply briefly and warmly. "
                 "If the user asked who you are, say you're an assistant for this company."
+                + _language_directive(cfg)
             )
     else:
         system_prompt = _build_system_prompt(settings.rag_system_prompt, bot_name, cfg)

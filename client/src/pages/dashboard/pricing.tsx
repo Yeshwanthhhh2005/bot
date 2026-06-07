@@ -247,6 +247,9 @@ export default function DashboardPricing() {
                 hasMemory
                   ? "✓ Chat memory"
                   : "✗ No chat memory",
+                hasMemory
+                  ? "✓ Reply in your language"
+                  : "✗ English replies only",
                 `${plan.document_limit.toLocaleString()} docs`,
                 `${plan.max_file_size_mb} MB uploads`,
               ];

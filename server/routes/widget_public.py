@@ -42,6 +42,8 @@ from server.usage import (
     increment_query_usage,
     max_tokens_for,
     plan_includes_history,
+    plan_includes_multilang,
+    MULTILANG_PLAN_IDS,
 )
 
 async_openai = AsyncOpenAI()
@@ -510,6 +512,7 @@ async def get_widget_config_public(
     show_powered_by = True
     themes_available = "limited"
     allow_custom_css = False
+    _plan_allows_multilang = False
     # Default to plan disallowing handoff. We then override below if either
     # MOCK_BILLING is on or the owner's actual plan has allow_handoff=True.
     # Fail-closed: any error path leaves handoff disabled.
@@ -520,6 +523,7 @@ async def get_widget_config_public(
         themes_available = "all"
         allow_custom_css = True
         _plan_allows_handoff = True
+        _plan_allows_multilang = True
     else:
         try:
             async with pool.acquire() as conn:
@@ -533,6 +537,7 @@ async def get_widget_config_public(
                 themes_available = plan.get("themes_available", "limited")
                 allow_custom_css = bool(plan.get("allow_custom_css", False))
                 _plan_allows_handoff = bool(plan.get("allow_handoff", False))
+                _plan_allows_multilang = (plan.get("id") or "free").lower() in MULTILANG_PLAN_IDS
         except Exception:
             logger.exception("get_widget_config_public: failed to load plan for project %s", project_id)
 
@@ -556,7 +561,7 @@ async def get_widget_config_public(
         show_powered_by=show_powered_by,
         themes_available=themes_available,
         custom_css=_sanitize_custom_css(cfg.get("custom_css", "")) if allow_custom_css else "",
-        language=cc.get("language", "en") or "en",
+        language=(cc.get("language", "en") or "en") if _plan_allows_multilang else "en",
         # starter_questions now stored as ``[{question, answer?}]`` server-side
         # but exposed to the widget bundle as a plain ``list[str]`` so legacy
         # clients keep working. Answer-lookup happens in pipeline.py when the
@@ -1538,6 +1543,20 @@ class HandoffStreamFilter:
         return out
 
 
+def _language_directive(cfg: dict) -> str:
+    """Force the LLM to reply in the bot's configured language on EVERY prompt
+    path (including the small-talk fast path), so replies match the language the
+    owner selected, not just the widget UI text."""
+    lang = (cfg or {}).get("language", "en")
+    if not lang or lang == "en":
+        return ""
+    lang_name = _LANG_NAMES.get(lang, lang)
+    return (
+        f" Always respond in {lang_name}, even if the source content or the user's "
+        f"message is in another language. Translate your entire answer into {lang_name}."
+    )
+
+
 def _build_system_prompt(
     base: str,
     bot_name: str,
@@ -1612,10 +1631,9 @@ def _build_system_prompt(
             f"<greeting>{greeting}</greeting>"
         )
 
-    lang = cfg.get("language", "en")
-    if lang and lang != "en":
-        lang_name = _LANG_NAMES.get(lang, lang)
-        parts.append(f"Always respond in {lang_name} only, regardless of the user's language.")
+    _ld = _language_directive(cfg)
+    if _ld:
+        parts.append(_ld.strip())
 
     if cfg.get("strict_mode"):
         # Reworded from a hard "reply exactly: ..." rule. The old version
@@ -2063,6 +2081,9 @@ async def widget_query_stream(request: Request, req: WidgetStreamIn) -> Streamin
             bot_name = (wc.get("bot_name") or "Assistant").strip() or "Assistant"
             raw_cc = proj.get("chatbot_config")
             cfg = json.loads(raw_cc) if isinstance(raw_cc, str) else (raw_cc or {})
+            # Non-English reply language is a top-tier feature; force English otherwise.
+            if (cfg.get("language") or "en") != "en" and not await plan_includes_multilang(pool, owner_id):
+                cfg["language"] = "en"
             if cfg.get("fallback_answer"):
                 fallback = cfg["fallback_answer"]
             max_tokens = max_tokens_for(rag_profile, cfg.get("response_length", "medium"))
@@ -2135,6 +2156,7 @@ async def widget_query_stream(request: Request, req: WidgetStreamIn) -> Streamin
     if _is_smalltalk_w:
         system_prompt = (
             f"You are {bot_name or 'Assistant'}. Reply briefly and warmly."
+            + _language_directive(cfg)
         )
     else:
         system_prompt = _build_system_prompt(

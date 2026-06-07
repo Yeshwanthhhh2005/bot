@@ -86,6 +86,29 @@ HIGHER_TIER_PLAN_IDS: set[str] = {"pro", "business", "scale", "enterprise"}
 # Conversation memory (last-5-pairs history) is a Standard-and-above feature.
 HISTORY_PLAN_IDS: set[str] = {"standard", "pro", "business", "scale", "enterprise"}
 
+# Non-English bot reply language is a top-tier feature (the 3 biggest plans).
+# Everyone else's bot defaults to English regardless of the saved language.
+MULTILANG_PLAN_IDS: set[str] = {"standard", "pro", "business", "scale", "enterprise"}
+
+
+async def plan_includes_multilang(pool, user_id: UUID) -> bool:
+    """True if the project owner's plan can set a non-English bot reply language
+    (Standard and above). Fails CLOSED (English) on any error."""
+    try:
+        async with pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT is_unlimited FROM subscriptions WHERE user_id = $1", user_id
+            )
+        if row and row["is_unlimited"]:
+            return True
+    except Exception as e:
+        logger.warning("plan_includes_multilang: DB error for %s: %s", user_id, e)
+    try:
+        plan = await get_plan_for_user(pool, user_id)
+        return (plan.get("id") or "free").lower() in MULTILANG_PLAN_IDS
+    except Exception:
+        return False
+
 
 async def plan_includes_history(pool, user_id: UUID) -> bool:
     """True if the project owner's plan includes conversation memory (Standard+).

@@ -10,6 +10,7 @@ import { FormPageSkeleton } from "@/components/skeletons";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
+import { usePlan } from "@/hooks/usePlan";
 import { Link, useLocation } from "wouter";
 
 // ── Types ──────────────────────────────────────────────────────────────────────
@@ -411,6 +412,9 @@ export default function Behavior() {
   const { projectId, token } = useAuth();
   const pid = projectId ?? "";
   const [, setLocation] = useLocation();
+  // Non-English reply language is a top-3-tier feature; everyone else is English.
+  const { plan } = usePlan();
+  const allowMultilang = ["standard", "pro", "business"].includes((plan ?? "").toLowerCase());
 
   const set = <K extends keyof BehaviorConfig>(key: K, val: BehaviorConfig[K]) =>
     setConfig((c) => ({ ...c, [key]: val }));
@@ -715,20 +719,32 @@ export default function Behavior() {
         desc="The language your bot will respond in, regardless of the language the user types in."
       >
         <div className="space-y-3">
+          {!allowMultilang && (
+            <p className="text-[11px] text-amber-600 dark:text-amber-400">
+              Your bot replies in English. Upgrade to Standard or higher to reply in your customers&apos; language.
+            </p>
+          )}
           {/* Quick-access grid */}
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
             {LANGUAGES.map(({ value, label }) => {
               const active = config.language === value;
+              const locked = !allowMultilang && value !== "en";
               return (
                 <button
                   key={value}
                   type="button"
-                  onClick={() => set("language", value)}
+                  onClick={() => {
+                    if (locked) {
+                      toast({ title: "Standard plan feature", description: "Replying in other languages is available on Standard and above. Other plans always reply in English." });
+                      return;
+                    }
+                    set("language", value);
+                  }}
                   className={`relative flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl border text-sm font-medium transition-all ${
                     active
                       ? "border-primary bg-primary/10 text-primary"
                       : "border-border bg-background text-muted-foreground hover:border-border hover:bg-muted/50"
-                  }`}
+                  } ${locked ? "opacity-50 cursor-not-allowed" : ""}`}
                 >
                   <span className="truncate">{label}</span>
                   {active && (
@@ -744,8 +760,14 @@ export default function Behavior() {
           {/* More button */}
           <button
             type="button"
-            onClick={() => setShowLangModal(true)}
-            className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground border border-border rounded-lg px-3 py-2 transition-all hover:bg-muted/50"
+            onClick={() => {
+              if (!allowMultilang) {
+                toast({ title: "Standard plan feature", description: "Replying in other languages is available on Standard and above." });
+                return;
+              }
+              setShowLangModal(true);
+            }}
+            className={`flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground border border-border rounded-lg px-3 py-2 transition-all hover:bg-muted/50 ${!allowMultilang ? "opacity-50 cursor-not-allowed" : ""}`}
           >
             <Globe size={13} />
             More languages
