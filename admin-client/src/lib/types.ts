@@ -38,6 +38,8 @@ export interface Plan {
   price_inr: number;
   discount_percent: number;
   discount_label: string | null;
+  discount_until?: string | null;
+  discount_expired?: boolean;
   effective_price_inr: number;
   queries_included: number;
   features?: string[];

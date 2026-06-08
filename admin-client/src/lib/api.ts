@@ -205,6 +205,7 @@ export async function updatePlan(id: PlanTier, patch: Partial<Plan>) {
   if (patch.price_usd !== undefined) body.price_usd = patch.price_usd;
   if (patch.discount_percent !== undefined) body.discount_percent = patch.discount_percent;
   if (patch.discount_label !== undefined) body.discount_label = patch.discount_label ?? "";
+  if (patch.discount_until !== undefined) body.discount_until = patch.discount_until ?? "";
   if (patch.queries_included !== undefined) body.queries_included = patch.queries_included;
   if (patch.is_active !== undefined) body.is_active = patch.is_active;
   await request("PATCH", `/api/admin/billing/plans/${id}`, body);

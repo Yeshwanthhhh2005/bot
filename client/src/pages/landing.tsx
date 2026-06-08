@@ -159,6 +159,14 @@ export default function Landing() {
     return () => { cancelled = true; };
   }, []);
 
+  // Live promo banner: driven by the actual discount on the plans, so it shows
+  // the real offer and auto-hides the moment the discount expires or is cleared
+  // in Admin → Pricing (no hardcoded date to maintain).
+  const promoPct = apiPlans.reduce((m, p) => Math.max(m, p.discount_percent || 0), 0);
+  const promoLabel =
+    apiPlans.find((p) => (p.discount_percent || 0) === promoPct && p.discount_label)?.discount_label ||
+    `${promoPct}% OFF all plans`;
+
   return (
     <div className="min-h-screen bg-background text-foreground overflow-x-hidden selection:bg-primary/20">
 
@@ -218,17 +226,19 @@ export default function Landing() {
             <span className="text-xs sm:text-sm font-medium">FAQ and agentic AI bots, ready in minutes</span>
           </motion.div>
 
-          <motion.div
-            initial={{ opacity: 0, scale: 0.92 }}
-            animate={{ opacity: 1, scale: 1 }}
-            transition={{ duration: 0.5, delay: 0.15 }}
-            className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-emerald-400/30 bg-gradient-to-r from-emerald-500/20 to-emerald-400/10 w-fit shadow-[0_0_24px_-6px_rgba(16,185,129,0.5)]"
-          >
-            <BadgePercent className="w-4 h-4 text-emerald-400 shrink-0" />
-            <span className="text-xs sm:text-sm font-semibold text-emerald-300">
-              Launch offer · 50% OFF all plans until June 30
-            </span>
-          </motion.div>
+          {promoPct > 0 && (
+            <motion.div
+              initial={{ opacity: 0, scale: 0.92 }}
+              animate={{ opacity: 1, scale: 1 }}
+              transition={{ duration: 0.5, delay: 0.15 }}
+              className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-emerald-400/30 bg-gradient-to-r from-emerald-500/20 to-emerald-400/10 w-fit shadow-[0_0_24px_-6px_rgba(16,185,129,0.5)]"
+            >
+              <BadgePercent className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span className="text-xs sm:text-sm font-semibold text-emerald-300">
+                Launch offer · {promoLabel}
+              </span>
+            </motion.div>
+          )}
 
           <motion.h1
             initial={{ opacity: 0, y: 22 }}

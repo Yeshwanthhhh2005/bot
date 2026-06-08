@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import datetime, date as _date
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -129,16 +129,21 @@ async def list_plans(
     async with pool.acquire() as conn:
         rows = await conn.fetch(
             """SELECT id, name, queries_included, price_usd_cents, price_inr_paise,
-                      discount_percent, discount_label, is_one_time, is_addon,
+                      discount_percent, discount_label, discount_until, is_one_time, is_addon,
                       active, sort_order
                FROM   plans
                ORDER  BY sort_order ASC NULLS LAST, name"""
         )
+    from datetime import date
+    today = date.today()
     out = []
     for r in rows:
         disc = min(max(int(r["discount_percent"] or 0), 0), 100)
+        until = r["discount_until"]
+        expired = until is not None and until < today
+        active_disc = 0 if expired else disc
         inr_paise = int(r["price_inr_paise"] or 0)
-        eff_paise = int(round(inr_paise * (100 - disc) / 100.0)) if disc > 0 else inr_paise
+        eff_paise = int(round(inr_paise * (100 - active_disc) / 100.0)) if active_disc > 0 else inr_paise
         out.append({
             "id": r["id"],
             "name": r["name"],
@@ -147,6 +152,8 @@ async def list_plans(
             "price_usd": round(float(r["price_usd_cents"] or 0) / 100.0, 2),
             "discount_percent": disc,
             "discount_label": r["discount_label"],
+            "discount_until": until.isoformat() if until else None,
+            "discount_expired": expired,
             "effective_price_inr": round(eff_paise / 100.0, 2),
             "is_one_time": bool(r["is_one_time"]),
             "is_addon": bool(r["is_addon"]),
@@ -160,6 +167,8 @@ class PlanPatch(BaseModel):
     price_usd: Optional[float] = Field(default=None, ge=0, le=100_000)
     discount_percent: Optional[int] = Field(default=None, ge=0, le=100)
     discount_label: Optional[str] = Field(default=None, max_length=120)
+    # ISO date (YYYY-MM-DD) the discount runs through (inclusive); "" clears it.
+    discount_until: Optional[str] = Field(default=None, max_length=20)
     queries_included: Optional[int] = Field(default=None, ge=0, le=10_000_000)
     is_active: Optional[bool] = None
 
@@ -188,6 +197,17 @@ async def update_plan(
     if body.discount_label is not None:
         params.append(body.discount_label.strip() or None)
         sets.append(f"discount_label = ${len(params)}")
+    if body.discount_until is not None:
+        _raw = body.discount_until.strip()
+        _until = None
+        if _raw:
+            try:
+                _until = _date.fromisoformat(_raw)
+            except ValueError:
+                raise HTTPException(400, "discount_until must be YYYY-MM-DD")
+        params.append(_until)
+        sets.append(f"discount_until = ${len(params)}::date")
+        pricing_changed = True
     if body.queries_included is not None:
         params.append(body.queries_included)
         sets.append(f"queries_included = ${len(params)}")

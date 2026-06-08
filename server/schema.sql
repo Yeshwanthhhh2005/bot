@@ -551,6 +551,9 @@ ON CONFLICT (id) DO UPDATE SET
 -- Admin-managed pricing discounts (durable; defaults applied on first insert).
 DO $$ BEGIN ALTER TABLE plans ADD COLUMN discount_percent INT NOT NULL DEFAULT 0; EXCEPTION WHEN duplicate_column THEN NULL; END $$;
 DO $$ BEGIN ALTER TABLE plans ADD COLUMN discount_label TEXT; EXCEPTION WHEN duplicate_column THEN NULL; END $$;
+-- Optional discount expiry date (inclusive). When set and past, the discount
+-- auto-disables everywhere (charges + display) via _disc_pct().
+DO $$ BEGIN ALTER TABLE plans ADD COLUMN discount_until DATE; EXCEPTION WHEN duplicate_column THEN NULL; END $$;
 
 -- Recreate subscriptions FK to new plans table
 DO $$ BEGIN

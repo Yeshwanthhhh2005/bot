@@ -142,7 +142,7 @@ async def _fetch_plan(pool, plan_id: str) -> dict | None:
         row = await conn.fetchrow(
             """SELECT id, name, queries_included, price_usd_cents, price_inr_paise,
                       stripe_price_id_usd, stripe_price_id_inr, is_one_time, is_addon,
-                      razorpay_plan_id, discount_percent, discount_label
+                      razorpay_plan_id, discount_percent, discount_label, discount_until
                FROM plans WHERE id = $1 AND active = TRUE""",
             plan_id,
         )
@@ -231,7 +231,15 @@ async def _settle_transaction(
 # ── /plans (public) ───────────────────────────────────────────────────────────
 
 def _disc_pct(plan: dict) -> int:
-    """Clamp the admin-set discount percent for a plan to a sane 0–100 range."""
+    """Clamp the admin-set discount percent for a plan to 0–100, and treat it as
+    0 once the optional ``discount_until`` date has passed (auto-expiry). This is
+    the single gate, so expiry applies to charges and the public display alike."""
+    from datetime import date, datetime
+    until = plan.get("discount_until")
+    if until is not None:
+        d = until.date() if isinstance(until, datetime) else until
+        if isinstance(d, date) and d < date.today():
+            return 0  # discount window has ended
     try:
         return min(max(int(plan.get("discount_percent") or 0), 0), 100)
     except (TypeError, ValueError):
@@ -333,7 +341,7 @@ async def list_plans(
                       allow_remove_branding, allow_custom_css, allow_url_scraping,
                       allow_agentic, analytics_level, themes_available, support_level,
                       price_usd_cents, price_inr_paise, discount_percent, discount_label,
-                      is_one_time, is_addon, sort_order
+                      discount_until, is_one_time, is_addon, sort_order
                FROM plans WHERE active = TRUE ORDER BY sort_order"""
         )
 

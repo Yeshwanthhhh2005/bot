@@ -48,6 +48,7 @@ function PricingImpl() {
                   <TableHead className="text-right">Price (₹)</TableHead>
                   <TableHead className="text-right">Discount %</TableHead>
                   <TableHead>Label</TableHead>
+                  <TableHead>Until</TableHead>
                   <TableHead className="text-right">Customer pays</TableHead>
                   <TableHead className="text-center">Active</TableHead>
                   <TableHead></TableHead>
@@ -69,26 +70,31 @@ function PlanRow({ plan }: { plan: Plan }) {
   const [priceInr, setPriceInr] = useState(String(plan.price_inr));
   const [disc, setDisc] = useState(String(plan.discount_percent));
   const [label, setLabel] = useState(plan.discount_label ?? "");
+  const [until, setUntil] = useState(plan.discount_until ?? "");
   const [active, setActive] = useState(plan.is_active);
 
   useEffect(() => {
     setPriceInr(String(plan.price_inr));
     setDisc(String(plan.discount_percent));
     setLabel(plan.discount_label ?? "");
+    setUntil(plan.discount_until ?? "");
     setActive(plan.is_active);
-  }, [plan.price_inr, plan.discount_percent, plan.discount_label, plan.is_active]);
+  }, [plan.price_inr, plan.discount_percent, plan.discount_label, plan.discount_until, plan.is_active]);
 
   const p = Math.max(0, parseFloat(priceInr) || 0);
   const d = Math.min(100, Math.max(0, parseInt(disc, 10) || 0));
+  const expired = !!until && new Date(until + "T23:59:59") < new Date();
+  const showDisc = d > 0 && !expired;
   const effective = Math.round(p * (100 - d)) / 100;
   const dirty =
     p !== plan.price_inr ||
     d !== plan.discount_percent ||
     (label || null) !== (plan.discount_label || null) ||
+    (until || null) !== (plan.discount_until || null) ||
     active !== plan.is_active;
 
   const save = useMutation({
-    mutationFn: () => updatePlan(plan.id, { price_inr: p, discount_percent: d, discount_label: label, is_active: active }),
+    mutationFn: () => updatePlan(plan.id, { price_inr: p, discount_percent: d, discount_label: label, discount_until: until, is_active: active }),
     onSuccess: () => { toast.success(`${plan.name} updated`); qc.invalidateQueries({ queryKey: ["plans"] }); },
     onError: () => toast.error("Update failed"),
   });
@@ -111,8 +117,12 @@ function PlanRow({ plan }: { plan: Plan }) {
       <TableCell>
         <Input className="h-8 w-36" value={label} placeholder="Launch offer" onChange={(e) => setLabel(e.target.value)} />
       </TableCell>
+      <TableCell>
+        <Input type="date" className="h-8 w-36" value={until} onChange={(e) => setUntil(e.target.value)} />
+        {expired && <div className="text-[10px] text-amber-500 mt-0.5">expired — not applied</div>}
+      </TableCell>
       <TableCell className="text-right tabular-nums">
-        {d > 0 ? (
+        {showDisc ? (
           <span><span className="line-through text-muted-foreground mr-1">₹{p.toLocaleString()}</span><b className="text-emerald-500">₹{effective.toLocaleString()}</b></span>
         ) : (
           <b>₹{p.toLocaleString()}</b>
