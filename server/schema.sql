@@ -211,26 +211,45 @@ EXCEPTION WHEN duplicate_column THEN NULL;
 END $$;
 
 -- Phase C: Billing — plans, subscriptions, usage tracking
+-- The plans catalogue. Created ONCE (IF NOT EXISTS) and PERSISTED across boots.
+-- Limits/features are kept in sync by the seed further below (ON CONFLICT DO
+-- UPDATE), but price_usd_cents/price_inr_paise/discount_percent/discount_label
+-- and `active` are admin-managed (Admin -> Pricing) and deliberately survive the
+-- re-seed. (Historically this table was DROP + recreated every boot, which wiped
+-- admin pricing on every deploy — that is intentionally no longer done.)
 CREATE TABLE IF NOT EXISTS plans (
-    id               TEXT PRIMARY KEY,
-    name             TEXT NOT NULL,
-    query_limit      INT NOT NULL DEFAULT 500,
-    document_limit   INT NOT NULL DEFAULT 5,
-    project_limit    INT NOT NULL DEFAULT 1,
-    price_cents      INT NOT NULL DEFAULT 0,
-    stripe_price_id  TEXT,
-    active           BOOLEAN NOT NULL DEFAULT TRUE
+    id                    TEXT PRIMARY KEY,
+    name                  TEXT NOT NULL,
+    query_limit           INT NOT NULL DEFAULT 100,
+    document_limit        INT NOT NULL DEFAULT 3,
+    project_limit         INT NOT NULL DEFAULT 1,
+    max_file_size_mb      INT NOT NULL DEFAULT 5,
+    max_api_keys          INT NOT NULL DEFAULT 0,
+    max_scrape_pages      INT NOT NULL DEFAULT 0,
+    rate_limit_per_min    INT NOT NULL DEFAULT 5,
+    allow_streaming       BOOLEAN NOT NULL DEFAULT FALSE,
+    allow_handoff         BOOLEAN NOT NULL DEFAULT FALSE,
+    allow_export          BOOLEAN NOT NULL DEFAULT FALSE,
+    allow_remove_branding BOOLEAN NOT NULL DEFAULT FALSE,
+    allow_custom_css      BOOLEAN NOT NULL DEFAULT FALSE,
+    allow_url_scraping    BOOLEAN NOT NULL DEFAULT FALSE,
+    analytics_level       TEXT NOT NULL DEFAULT 'basic'
+                          CHECK (analytics_level IN ('basic', 'full', 'full_export', 'custom')),
+    themes_available      TEXT NOT NULL DEFAULT 'limited'
+                          CHECK (themes_available IN ('limited', 'all', 'all_custom')),
+    support_level         TEXT NOT NULL DEFAULT 'none'
+                          CHECK (support_level IN ('none', 'email', 'priority_email', 'slack', 'dedicated', 'dedicated_sla')),
+    price_usd_cents       INT NOT NULL DEFAULT 0,
+    price_inr_paise       INT NOT NULL DEFAULT 0,
+    stripe_price_id_usd   TEXT,
+    stripe_price_id_inr   TEXT,
+    queries_included      INT NOT NULL DEFAULT 0,
+    is_one_time           BOOLEAN NOT NULL DEFAULT TRUE,
+    is_addon              BOOLEAN NOT NULL DEFAULT FALSE,
+    razorpay_plan_id      TEXT,
+    active                BOOLEAN NOT NULL DEFAULT TRUE,
+    sort_order            INT NOT NULL DEFAULT 0
 );
-
--- Legacy seed data — silently ignored when the new 7-tier schema is already in place.
-DO $$ BEGIN
-    INSERT INTO plans (id, name, query_limit, document_limit, project_limit, price_cents) VALUES
-        ('free',       'Free',       500,   5,   1,     0),
-        ('pro',        'Pro',        5000,  50,  5,  1900),
-        ('enterprise', 'Enterprise', 50000, 500, 20, 9900)
-    ON CONFLICT (id) DO NOTHING;
-EXCEPTION WHEN OTHERS THEN NULL;
-END $$;
 
 CREATE TABLE IF NOT EXISTS subscriptions (
     id                       UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -485,42 +504,12 @@ DO $$ BEGIN
 EXCEPTION WHEN duplicate_column THEN NULL;
 END $$;
 
--- Phase Billing: Expanded 7-tier plans with feature flags
--- Drop old plans table and recreate with expanded columns
-DROP TABLE IF EXISTS plans CASCADE;
-CREATE TABLE plans (
-    id                    TEXT PRIMARY KEY,
-    name                  TEXT NOT NULL,
-    query_limit           INT NOT NULL DEFAULT 100,
-    document_limit        INT NOT NULL DEFAULT 3,
-    project_limit         INT NOT NULL DEFAULT 1,
-    max_file_size_mb      INT NOT NULL DEFAULT 5,
-    max_api_keys          INT NOT NULL DEFAULT 0,
-    max_scrape_pages      INT NOT NULL DEFAULT 0,
-    rate_limit_per_min    INT NOT NULL DEFAULT 5,
-    allow_streaming       BOOLEAN NOT NULL DEFAULT FALSE,
-    allow_handoff         BOOLEAN NOT NULL DEFAULT FALSE,
-    allow_export          BOOLEAN NOT NULL DEFAULT FALSE,
-    allow_remove_branding BOOLEAN NOT NULL DEFAULT FALSE,
-    allow_custom_css      BOOLEAN NOT NULL DEFAULT FALSE,
-    allow_url_scraping    BOOLEAN NOT NULL DEFAULT FALSE,
-    analytics_level       TEXT NOT NULL DEFAULT 'basic'
-                          CHECK (analytics_level IN ('basic', 'full', 'full_export', 'custom')),
-    themes_available      TEXT NOT NULL DEFAULT 'limited'
-                          CHECK (themes_available IN ('limited', 'all', 'all_custom')),
-    support_level         TEXT NOT NULL DEFAULT 'none'
-                          CHECK (support_level IN ('none', 'email', 'priority_email', 'slack', 'dedicated', 'dedicated_sla')),
-    price_usd_cents       INT NOT NULL DEFAULT 0,
-    price_inr_paise       INT NOT NULL DEFAULT 0,
-    stripe_price_id_usd   TEXT,
-    stripe_price_id_inr   TEXT,
-    queries_included      INT NOT NULL DEFAULT 0,
-    is_one_time           BOOLEAN NOT NULL DEFAULT TRUE,
-    is_addon              BOOLEAN NOT NULL DEFAULT FALSE,
-    razorpay_plan_id      TEXT,
-    active                BOOLEAN NOT NULL DEFAULT TRUE,
-    sort_order            INT NOT NULL DEFAULT 0
-);
+-- Phase Billing: the expanded 7-tier plan columns now live in the single
+-- CREATE TABLE IF NOT EXISTS plans above (created once, persisted across boots).
+-- The seed below keeps limits/features in sync via ON CONFLICT DO UPDATE while
+-- leaving admin-managed pricing (price/discount/active) untouched. The old
+-- "DROP TABLE plans CASCADE; CREATE TABLE plans" that ran here every boot was
+-- removed because it wiped all admin pricing on every deploy.
 
 -- Pricing model (migration 023): Free is a one-time 25-query trial; paid tiers
 -- are MONTHLY subscriptions whose quota resets on renewal (use-it-or-lose-it).
