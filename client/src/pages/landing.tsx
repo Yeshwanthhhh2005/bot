@@ -577,7 +577,7 @@ export default function Landing() {
           </div>
 
           <p className="text-center text-sm text-muted-foreground mt-8">
-            Quota resets every renewal. Need more mid month? Top up 100 queries for ₹83.{" "}
+            Quota resets every renewal.{" "}
             <Link href="/pricing" className="text-primary hover:underline">
               See all 6 plans
             </Link>
@@ -617,7 +617,7 @@ export default function Landing() {
             <AccordionItem value="q5" className="border border-white/10 rounded-lg px-4 overflow-hidden">
               <AccordionTrigger className="hover:no-underline hover:text-primary transition-colors py-4 text-left text-sm sm:text-base">How does pricing work?</AccordionTrigger>
               <AccordionContent className="text-muted-foreground text-sm sm:text-base pb-4">
-                Start free with 25 queries and no credit card. Paid plans are monthly subscriptions in rupees, and your query quota refreshes at every renewal. If you run low mid month, you can top up 100 extra queries for ₹83. Pay by UPI, card, netbanking, or wallet through Razorpay.
+                Start free with 25 queries and no credit card. Paid plans are monthly subscriptions in rupees, and your query quota refreshes at every renewal. Pay by UPI, card, netbanking, or wallet through Razorpay.
               </AccordionContent>
             </AccordionItem>
           </Accordion>

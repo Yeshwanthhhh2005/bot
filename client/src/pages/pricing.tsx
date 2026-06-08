@@ -74,6 +74,14 @@ function PlanCard({
       )}
 
       <h2 className="text-lg font-semibold mb-1">{plan.name}</h2>
+      {!isFree && (plan.discount_percent ?? 0) > 0 && plan.original_price_display && (
+        <div className="flex items-center gap-2 mb-1">
+          <span className="text-sm line-through text-muted-foreground">{plan.original_price_display}</span>
+          <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400">
+            {plan.discount_label || `${plan.discount_percent}% off`}
+          </span>
+        </div>
+      )}
       <div className="flex items-baseline gap-1 mb-1">
         <span className="text-3xl font-semibold tracking-tight">
           {isFree ? `${currencySymbol}0` : plan.price_display}
@@ -172,7 +180,7 @@ export default function Pricing() {
             </h1>
             <p className="text-muted-foreground text-sm sm:text-base max-w-xl mx-auto mb-5">
               Start free with 25 queries. Upgrade to a monthly plan that refreshes
-              your quota every month, and top up anytime you need more.
+              your quota every month.
             </p>
 
             <p className="text-xs text-muted-foreground mt-1">
