@@ -40,6 +40,11 @@ function PlanCard({
   if (["standard", "pro", "business"].includes(plan.id)) {
     features.push("Chat memory");
   }
+  features.push(
+    ["standard", "pro", "business"].includes(plan.id)
+      ? "Any language supported"
+      : "Supported language: English",
+  );
   features.push(`${plan.document_limit.toLocaleString()} documents`);
   features.push(`${plan.project_limit.toLocaleString()} projects`);
   features.push(`${plan.max_file_size_mb} MB file uploads`);

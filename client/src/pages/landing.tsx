@@ -506,14 +506,18 @@ export default function Landing() {
               const discPct = real?.discount_percent ?? 0;
               const origDisplay = real?.original_price_display;
               const discLabel = real?.discount_label;
+              const langFeat = ["standard", "pro", "business"].includes(plan.id)
+                ? "Any language supported"
+                : "Supported language: English";
               const features = real
                 ? [
                     `${real.queries_included.toLocaleString()} queries${plan.id === "free" ? " to get going" : " / month"}`,
                     `${real.document_limit.toLocaleString()} documents`,
                     `${real.project_limit.toLocaleString()} project${real.project_limit === 1 ? "" : "s"}`,
+                    langFeat,
                     ...plan.features.slice(3),
                   ]
-                : plan.features;
+                : [...plan.features, langFeat];
               return (
               <motion.div
                 key={plan.id}
