@@ -842,28 +842,16 @@ async def get_embed_status(
         raw = row["widget_config"]
         cfg = json.loads(raw) if isinstance(raw, str) else (raw or {})
 
-        # Already flagged in DB — fast path
-        if cfg.get("embed_activated"):
-            return EmbedStatusOut(activated=True)
-
-        # Check if any chat session exists for this project — most reliable signal
-        session_row = await conn.fetchrow(
-            "SELECT 1 FROM chat_sessions WHERE project_id = $1 LIMIT 1",
-            project_id,
-        )
-        activated = session_row is not None
-
-        if activated:
-            # Persist the flag so future calls hit the fast path
-            await conn.execute(
-                "UPDATE projects SET widget_config = "
-                "COALESCE(widget_config, '{}')::jsonb || '{\"embed_activated\": true}'::jsonb "
-                "WHERE id = $1",
-                project_id,
-            )
-            await widget_config_cache.adelete(str(project_id))
-
-        return EmbedStatusOut(activated=activated)
+        # "Active on the web" must mean the widget actually loaded / queried from
+        # a REAL external origin. That is recorded as widget_config.embed_activated
+        # by the origin-gated setters in widget_public.py (config fetch + widget
+        # query, which both require the request origin to be external).
+        #
+        # We deliberately DO NOT infer activation from the mere existence of a
+        # chat_session: the in-dashboard chatbot preview/test also creates sessions
+        # (same origin), which previously flipped brand-new, never-embedded
+        # accounts to "Active on the web".
+        return EmbedStatusOut(activated=bool(cfg.get("embed_activated")))
 
 
 @router.put("/{project_id}/chatbot-config", response_model=ChatbotConfigOut)
