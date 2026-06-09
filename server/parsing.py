@@ -84,7 +84,35 @@ def parse_csv(path: Path) -> str:
 
 def parse_txt(path: Path) -> str:
     """Read and clean a plain-text file (also used for .log/.yaml/.yml)."""
-    return _clean_text(path.read_text(encoding="utf-8", errors="replace"))
+    raw = path.read_bytes()
+    # A NULL byte is a reliable "this is binary, not text" signal (ZIP/Office/
+    # PDF/images all contain them; real text never does). Refuse it rather than
+    # decoding megabytes of garbage with errors='replace'.
+    if b"\x00" in raw[:131072]:
+        raise ValueError(
+            "This file is binary, not text. Upload a text document "
+            "(TXT, CSV, MD, HTML, JSON) or a PDF/DOCX instead."
+        )
+    return _clean_text(raw.decode("utf-8", errors="replace"))
+
+
+def _assert_text_quality(text: str) -> None:
+    """Reject 'text' that is actually binary garbage decoded as UTF-8.
+
+    Binary bytes decoded with errors='replace' become U+FFFD replacement
+    characters; a high ratio means we extracted junk (binary/encrypted/scanned
+    file). Refusing here means the document is marked errored with a clear
+    message instead of embedding meaningless vectors.
+    """
+    sample = text[:5000]
+    if not sample.strip():
+        return  # empty handled separately ("No text could be extracted")
+    if sample.count("�") / len(sample) > 0.05:
+        raise ValueError(
+            "This file does not contain readable text (it looks binary, "
+            "scanned, or encrypted). Upload a document with selectable text — "
+            "PDF, DOCX, TXT, CSV, MD, HTML, or JSON."
+        )
 
 
 def parse_tsv(path: Path) -> str:
@@ -216,4 +244,6 @@ def parse_document(path: Path, suffix: str) -> str:
     parser = parsers.get(suffix)
     if parser is None:
         raise ValueError(f"Unsupported file type: {suffix}")
-    return parser(path)
+    text = parser(path)
+    _assert_text_quality(text)
+    return text

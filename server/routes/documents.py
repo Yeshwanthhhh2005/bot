@@ -216,7 +216,9 @@ async def _process_document_inner(pool, doc_id: UUID, _attempt: int, MAX_RETRIES
                 rc_row = await conn.fetchrow("SELECT reprocess_count FROM documents WHERE id = $1", doc_id)
             reprocess_count = rc_row["reprocess_count"] if rc_row else 0
             final_status = "failed" if reprocess_count >= 3 else "error"
-            await _set_status(pool, doc_id, final_status, "Parse failed")
+            # Surface the real reason (e.g. "binary file" / "no readable text")
+            # so the user knows how to fix it, instead of a generic "Parse failed".
+            await _set_status(pool, doc_id, final_status, str(e)[:300] or "Parse failed")
         return
     finally:
         if tmp_path and tmp_path.exists():
