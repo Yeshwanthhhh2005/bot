@@ -404,6 +404,46 @@ async def _compute_bot_status(project_id: UUID) -> str:
         return "online"
 
 
+def _is_external_embed_request(request: Request) -> bool:
+    """True only when the request is a REAL external embed (the widget loaded on
+    a customer's site), NOT the in-dashboard preview or the dashboard's own
+    self-embed.
+
+    The previous check ("server_host not in referer") was wrong behind the
+    Cloudflare Worker proxy: the server sees its own host as the run.app name,
+    which never matches the botplexus.com referer, so the dashboard preview's
+    own config/query fetch was misclassified as external and falsely flipped a
+    never-embedded project to "Active on the web". We instead compare the
+    referer/origin host against the set of OUR OWN hosts (dashboard/app/api),
+    and honour an explicit preview/test header.
+    """
+    check = request.headers.get("origin") or request.headers.get("referer") or ""
+    if not check:
+        return False
+    if (
+        request.headers.get("X-BotPlexus-Test") == "1"
+        or request.headers.get("X-BotBlend-Test") == "1"
+        or request.headers.get("X-BotGPT-Test") == "1"
+    ):
+        return False
+    from urllib.parse import urlparse as _urlparse
+    import os as _os
+    host = (_urlparse(check).hostname or "").lower()
+    if not host:
+        return False
+    own = {"localhost", "127.0.0.1"}
+    sh = (request.url.hostname or "").lower()
+    if sh:
+        own.add(sh)
+    for _v in (_os.getenv("PUBLIC_BASE_URL"), _os.getenv("WIDGET_BASE_URL")):
+        if _v:
+            h = (_urlparse(_v).hostname or "").lower()
+            if h:
+                own.add(h)
+                own.add("www." + h) if not h.startswith("www.") else own.add(h[4:])
+    return host not in own
+
+
 @router.get("/api/widget/config", response_model=WidgetConfigPublic)
 async def get_widget_config_public(
     request: Request,
@@ -416,18 +456,9 @@ async def get_widget_config_public(
     cache_key = str(project_id)
 
     # ── Detect external embed and mark project activated ───────────────────────
-    # Check both Origin (XHR/fetch) and Referer (script-initiated GETs)
-    origin = request.headers.get("origin") or ""
-    referer = request.headers.get("referer") or ""
-    check_header = origin or referer
-    server_host = request.url.hostname or "localhost"
-    is_external = (
-        bool(check_header)
-        and "localhost" not in check_header
-        and "127.0.0.1" not in check_header
-        and server_host not in check_header
-    )
-    if is_external and cache_key not in _activated_projects:
+    # Real external embed only (dashboard preview / self-embed excluded). See
+    # _is_external_embed_request for the Cloudflare-proxy-safe host check.
+    if _is_external_embed_request(request) and cache_key not in _activated_projects:
         _activated_projects.add(cache_key)
         try:
             _pool = await get_pool()
@@ -1815,12 +1846,10 @@ async def widget_query(request: Request, req: WidgetQueryIn, background_tasks: B
     if not clean_question:
         raise HTTPException(400, detail="Question must not be empty after sanitisation")
 
-    # ── Mark project activated if query comes from external origin ────────────
+    # ── Mark project activated if query comes from a REAL external embed ───────
     _pid_str = str(req.project_id)
     if _pid_str not in _activated_projects:
-        _origin = request.headers.get("origin") or request.headers.get("referer") or ""
-        _host = request.url.hostname or "localhost"
-        if _origin and "localhost" not in _origin and "127.0.0.1" not in _origin and _host not in _origin:
+        if _is_external_embed_request(request):
             _activated_projects.add(_pid_str)
             try:
                 _apool = await get_pool()
