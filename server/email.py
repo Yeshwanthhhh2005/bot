@@ -20,94 +20,93 @@ import httpx
 logger = logging.getLogger(__name__)
 
 _RESEND_API = "https://api.resend.com/emails"
+_BREVO_API = "https://api.brevo.com/v3/smtp/email"
 
 
-async def send_email(to: str, subject: str, html_body: str) -> None:
-    """Send one transactional email via Resend.
+def _split_from(from_addr: str, override_name: str | None = None) -> tuple[str, str]:
+    """Split ``'Name <addr@domain>'`` into ``(display_name, email)``."""
+    import re
 
-    Always returns without raising — errors are logged only so a failed
-    email never blocks or surfaces to the end user.
+    m = re.search(r"<([^>]+)>", from_addr)
+    email = (m.group(1) if m else from_addr).strip()
+    name = override_name or (from_addr.split("<")[0].strip() or "BotPlexus")
+    return name, email
+
+
+async def _deliver(
+    to: str, subject: str, html_body: str, from_name: str | None = None
+) -> tuple[bool, str]:
+    """Send one email via the configured provider; return ``(ok, detail)``.
+
+    Prefers Brevo (``BREVO_API_KEY``) and falls back to Resend
+    (``RESEND_API_KEY``). Returns ``(False, "email_disabled")`` when neither is
+    configured. Never raises — callers decide how to surface the result.
     """
     from server.config import get_settings
 
     s = get_settings()
-    api_key = (s.resend_api_key or "").strip()
-    from_addr = (s.from_email or "BotPlexus <noreply@botgpt.ai>").strip()
-
-    if not api_key:
-        logger.warning(
-            "email skipped — RESEND_API_KEY not set (to=%s subject=%r)", to, subject
-        )
-        return
+    brevo = (s.brevo_api_key or "").strip()
+    resend = (s.resend_api_key or "").strip()
+    name, email_addr = _split_from(
+        (s.from_email or "BotPlexus <noreply@botplexus.com>").strip(), from_name
+    )
+    if not brevo and not resend:
+        return (False, "email_disabled")
 
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            if brevo:
+                resp = await client.post(
+                    _BREVO_API,
+                    headers={
+                        "api-key": brevo,
+                        "Content-Type": "application/json",
+                        "Accept": "application/json",
+                    },
+                    json={
+                        "sender": {"email": email_addr, "name": name},
+                        "to": [{"email": to}],
+                        "subject": subject,
+                        "htmlContent": html_body,
+                    },
+                )
+                if resp.status_code in (200, 201):
+                    return (True, str(resp.json().get("messageId", "")))
+                return (False, f"brevo_http_{resp.status_code}: {resp.text[:160]}")
+
             resp = await client.post(
                 _RESEND_API,
-                headers={
-                    "Authorization": f"Bearer {api_key}",
-                    "Content-Type": "application/json",
-                },
-                json={
-                    "from": from_addr,
-                    "to": [to],
-                    "subject": subject,
-                    "html": html_body,
-                },
+                headers={"Authorization": f"Bearer {resend}", "Content-Type": "application/json"},
+                json={"from": f"{name} <{email_addr}>", "to": [to], "subject": subject, "html": html_body},
             )
-        if resp.status_code not in (200, 201):
-            logger.error(
-                "email send failed: status=%d to=%s subject=%r response=%s",
-                resp.status_code,
-                to,
-                subject,
-                resp.text[:300],
-            )
-            return
-        resend_id = resp.json().get("id", "")
-        logger.info("email sent: id=%s to=%s subject=%r", resend_id, to, subject)
-    except Exception as exc:
-        logger.error("email send error: to=%s subject=%r error=%s", to, subject, exc)
+            if resp.status_code in (200, 201):
+                return (True, str(resp.json().get("id", "")))
+            return (False, f"resend_http_{resp.status_code}: {resp.text[:160]}")
+    except Exception as exc:  # noqa: BLE001
+        return (False, str(exc)[:160])
+
+
+async def send_email(to: str, subject: str, html_body: str) -> None:
+    """Fire-and-forget transactional email. Logs on failure; never raises."""
+    ok, detail = await _deliver(to, subject, html_body)
+    if ok:
+        logger.info("email sent: id=%s to=%s subject=%r", detail, to, subject)
+    elif detail == "email_disabled":
+        logger.warning("email skipped — no email provider configured (to=%s subject=%r)", to, subject)
+    else:
+        logger.error("email send failed: to=%s subject=%r detail=%s", to, subject, detail)
 
 
 async def send_email_tracked(
     to: str, subject: str, html_body: str, from_name: str | None = None
 ) -> tuple[bool, str]:
-    """Send one email via Resend and report the outcome.
+    """Send one email and report the outcome.
 
-    Returns ``(ok, detail)`` where ``detail`` is the Resend message id on success
-    or a short error string on failure. Returns ``(False, "email_disabled")`` when
-    no API key is configured, so campaign senders can mark the recipient skipped
-    instead of sent. Unlike ``send_email`` this never logs at error level for a
-    single failure — the caller persists per-recipient status itself.
+    Returns ``(ok, detail)`` where ``detail`` is the provider message id on
+    success, ``"email_disabled"`` when no provider is configured (so campaign
+    senders mark the recipient skipped, not failed), or a short error string.
     """
-    import re
-    from server.config import get_settings
-
-    s = get_settings()
-    api_key = (s.resend_api_key or "").strip()
-    default_from = (s.from_email or "BotPlexus <noreply@botgpt.ai>").strip()
-    if not api_key:
-        return (False, "email_disabled")
-
-    from_addr = default_from
-    if from_name:
-        m = re.search(r"<([^>]+)>", default_from)
-        addr = m.group(1) if m else default_from
-        from_addr = f"{from_name} <{addr}>"
-
-    try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            resp = await client.post(
-                _RESEND_API,
-                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                json={"from": from_addr, "to": [to], "subject": subject, "html": html_body},
-            )
-        if resp.status_code not in (200, 201):
-            return (False, f"http_{resp.status_code}: {resp.text[:160]}")
-        return (True, str(resp.json().get("id", "")))
-    except Exception as exc:  # noqa: BLE001
-        return (False, str(exc)[:160])
+    return await _deliver(to, subject, html_body, from_name=from_name)
 
 
 # ── HTML helpers ───────────────────────────────────────────────────────────────

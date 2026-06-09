@@ -350,10 +350,14 @@ class Settings(BaseSettings):
     # Phase F: Sentry error tracking (optional)
     sentry_dsn: str = ""
 
-    # Transactional email via Resend (https://resend.com)
-    # Leave RESEND_API_KEY empty to disable email sending (emails are logged instead).
+    # Transactional/marketing email. Preferred provider: Brevo (https://brevo.com)
+    # via BREVO_API_KEY; Resend (RESEND_API_KEY) is supported as a fallback. Leave
+    # BOTH empty to disable sending (emails are logged/skipped instead).
+    brevo_api_key: str = ""
     resend_api_key: str = ""
-    from_email: str = "BotPlexus <noreply@botgpt.ai>"
+    # MUST be an address on a domain you have verified with your email provider
+    # (e.g. noreply@botplexus.com once botplexus.com is verified in Brevo).
+    from_email: str = "BotPlexus <noreply@botplexus.com>"
 
     # Trusted proxy IPs for X-Forwarded-Proto inspection (comma-separated).
     # Leave empty to trust all proxies — correct for single-proxy setups like Cloudflare or Railway.
