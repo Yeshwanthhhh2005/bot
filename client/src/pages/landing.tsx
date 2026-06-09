@@ -581,7 +581,7 @@ export default function Landing() {
           </div>
 
           <p className="text-center text-sm text-muted-foreground mt-8">
-            Quota resets every renewal.{" "}
+            Quota resets every renewal. Need <span className="text-foreground font-medium">unlimited queries</span>? We&apos;ve got you covered.{" "}
             <Link href="/pricing" className="text-primary hover:underline">
               See all 6 plans
             </Link>

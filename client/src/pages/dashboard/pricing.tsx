@@ -221,14 +221,6 @@ export default function DashboardPricing() {
             )}
           </p>
         </div>
-        <div className="self-start sm:self-auto shrink-0 text-right">
-          <p className="text-xs text-muted-foreground">
-            Billed in <span className="font-semibold text-foreground">INR (₹)</span> via Razorpay.
-          </p>
-          <p className="text-[11px] text-muted-foreground mt-0.5">
-            UPI (PhonePe / GPay), cards, netbanking &amp; wallets supported.
-          </p>
-        </div>
       </div>
 
       {loading ? (
@@ -386,7 +378,7 @@ export default function DashboardPricing() {
 
           <p className="text-xs text-muted-foreground">
             Monthly subscriptions · Quota resets each renewal (unused queries don&apos;t roll over) ·
-            Cancel anytime · Test UPI &amp; cards available in Razorpay test mode
+            Cancel anytime
           </p>
 
           {/* Custom plans / pay-as-you-go / negotiation portal */}

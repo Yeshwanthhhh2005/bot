@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import {
-  Copy, CheckCircle2, Globe, Sparkles, MessageSquare, Loader2,
+  Copy, CheckCircle2, Globe, Sparkles, MessageSquare, Loader2, AlertTriangle,
   Palette, Brain, Upload, ArrowRight, Bot, Headphones,
   ShoppingCart, BookOpen, Briefcase, Users, Zap, Heart, Star,
   Wand2, Radio, Smartphone, Mic, MicOff,
@@ -43,6 +43,22 @@ const defaultConfig: WidgetConfig = {
   starter_questions: [],
 };
 
+// Quick questions are stored as ``[{question, answer?}]`` objects in the widget
+// config, but the public widget exposes them as plain strings. Normalize either
+// shape to a string[] so the preview shows the SAME chips as the live widget.
+function toStarterStrings(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((q) =>
+      typeof q === "string"
+        ? q
+        : q && typeof q === "object" && typeof (q as { question?: unknown }).question === "string"
+          ? (q as { question: string }).question
+          : "",
+    )
+    .filter((q) => q.trim().length > 0);
+}
+
 const ROLE_DESCRIPTIONS: Record<string, string> = {
   customer_support:
     "You are a professional and empathetic customer support agent. Your primary goal is to help users resolve their issues efficiently and pleasantly. Always greet users warmly, acknowledge their concerns, and provide clear step-by-step solutions. Maintain a calm, patient tone even with frustrated users, and escalate complex issues to a human agent when necessary.",
@@ -83,6 +99,7 @@ export default function EmbedWidget() {
   const [aiGenerating, setAiGenerating] = useState(false);
   const [loading, setLoading] = useState(true);
   const [embedActive, setEmbedActive] = useState(false);
+  const [hasTrainingData, setHasTrainingData] = useState(true); // assume trained until loaded (avoids warning flash)
   const [projects, setProjects] = useState<{ id: string; name: string }[]>([]);
   const { projectId: authProjectId, token, setProjectId: setAuthProjectId } = useAuth();
   const [projectId, setProjectId] = useState(authProjectId ?? "");
@@ -169,6 +186,22 @@ export default function EmbedWidget() {
     return () => { cancelled = true; };
   }, []);
 
+  // Training-data presence drives the "untrained bot" warning banner.
+  // Re-checked whenever the selected project changes.
+  useEffect(() => {
+    if (!projectId || !token) return;
+    let cancelled = false;
+    fetch(`/api/documents?project_id=${projectId}&limit=1`, { headers: { Authorization: `Bearer ${token}` } })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (cancelled || !d) return;
+        const total = typeof d.total === "number" ? d.total : (Array.isArray(d.documents) ? d.documents.length : 0);
+        setHasTrainingData(total > 0);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [projectId, token]);
+
   useEffect(() => {
     let cancelled = false;
     async function load() {
@@ -197,7 +230,7 @@ export default function EmbedWidget() {
             avatar_url: typeof data.avatar_url === "string" ? data.avatar_url : "",
             theme_color: safeHex(data.theme_color),
             welcome_message: (typeof data.welcome_message === "string" && data.welcome_message.trim()) ? data.welcome_message.trim() : defaultConfig.welcome_message,
-            starter_questions: Array.isArray(data.starter_questions) ? data.starter_questions.filter((q: unknown) => typeof q === "string") : [],
+            starter_questions: toStarterStrings(data.starter_questions),
           });
         }
         if (chatbotRes?.ok) {
@@ -341,7 +374,7 @@ export default function EmbedWidget() {
             avatar_url: typeof wcData.avatar_url === "string" ? wcData.avatar_url : "",
             theme_color: safeHex(wcData.theme_color),
             welcome_message: (typeof wcData.welcome_message === "string" && wcData.welcome_message.trim()) ? wcData.welcome_message.trim() : defaultConfig.welcome_message,
-            starter_questions: Array.isArray(wcData.starter_questions) ? wcData.starter_questions.filter((q: unknown) => typeof q === "string") : [],
+            starter_questions: toStarterStrings(wcData.starter_questions),
           });
         }
         if (ccData) {
@@ -505,6 +538,28 @@ export default function EmbedWidget() {
           </Button>
         </Link>
       </div>
+
+      {/* Untrained-bot warning: shown only when the bot has no training data.
+          Disappears automatically once a document/knowledge base is added. */}
+      {!hasTrainingData && (
+        <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center gap-3">
+          <div className="flex items-start gap-3 flex-1 min-w-0">
+            <AlertTriangle className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
+            <div>
+              <p className="text-sm font-medium text-foreground">Your chatbot has no training data yet</p>
+              <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">
+                Your chatbot will not be able to answer questions without training data. Visit the Training page to add your knowledge base.
+              </p>
+            </div>
+          </div>
+          <Link href="/app/upload" className="shrink-0">
+            <Button variant="outline" className="rounded-full gap-2 border-amber-500/50 text-amber-600 dark:text-amber-400 hover:bg-amber-500/10 w-full sm:w-auto">
+              <Upload className="w-4 h-4" />
+              Go to Training
+            </Button>
+          </Link>
+        </div>
+      )}
 
       {/* ── Widget Status ──
           Top-level indicator that tells the operator at a glance whether the

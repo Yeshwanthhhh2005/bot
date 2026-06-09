@@ -1557,6 +1557,57 @@ def _language_directive(cfg: dict) -> str:
     )
 
 
+# Fixed reply served for a bot that has no training data. Never hits the LLM.
+UNTRAINED_REPLY = "Information not available. Please check back later."
+
+
+async def _project_has_training_data(pool, project_id) -> bool:
+    """True if the project has at least one embedded chunk (retrievable KB).
+
+    Fails OPEN (returns True) on any DB error so a transient blip never silently
+    disables a bot that is actually trained.
+    """
+    try:
+        async with pool.acquire() as conn:
+            return bool(await conn.fetchval(
+                "SELECT EXISTS(SELECT 1 FROM chunks c "
+                "JOIN documents d ON d.id = c.document_id WHERE d.project_id = $1)",
+                project_id,
+            ))
+    except Exception:
+        logger.exception("_project_has_training_data: check failed for %s", project_id)
+        return True
+
+
+async def _notify_untrained_owner(pool, project_id) -> None:
+    """Nudge the bot owner (at most once per 24h) that an untrained bot is being
+    queried by end-users. Best-effort; never raises into the caller."""
+    try:
+        dk = f"untrained:{project_id}"
+        async with pool.acquire() as conn:
+            recent = await conn.fetchval(
+                "SELECT 1 FROM notifications WHERE project_id = $1 AND dedupe_key = $2 "
+                "AND created_at > now() - interval '24 hours' LIMIT 1",
+                project_id, dk,
+            )
+        if recent:
+            return
+        from server.notifications import notify_project_owner
+        await notify_project_owner(
+            pool, project_id,
+            category="training", severity="warning",
+            title="Your chatbot has no training data",
+            description=(
+                "Your chatbot received questions but has no training data. "
+                "Add training data so your bot can start answering your users."
+            ),
+            link="/app/upload",
+            dedupe_key=dk,
+        )
+    except Exception:
+        logger.exception("_notify_untrained_owner: failed for %s", project_id)
+
+
 def _build_system_prompt(
     base: str,
     bot_name: str,
@@ -2100,6 +2151,22 @@ async def widget_query_stream(request: Request, req: WidgetStreamIn) -> Streamin
             handoff_fallback = proj.get("handoff_fallback_message")
     except Exception:
         logger.exception("widget_stream: failed to load project config for %s", req.project_id)
+
+    # ── Untrained-bot guard (streaming) ──────────────────────────────────────
+    # Mirror the non-streaming pipeline guard: a non-agentic bot with no
+    # knowledge base must never reach the model (it would hallucinate). Stream a
+    # fixed reply straight from the backend and nudge the owner (≤1/day).
+    if bot_type != "agentic" and not await _project_has_training_data(pool, req.project_id):
+        await _notify_untrained_owner(pool, req.project_id)
+
+        async def _untrained_static_stream():
+            yield f"data: {json.dumps({'type': 'token', 'content': UNTRAINED_REPLY})}\n\n"
+            yield "data: " + json.dumps({"type": "done"}) + "\n\n"
+        return StreamingResponse(
+            _untrained_static_stream(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
 
     # Downgrade safety: if the owner had handoff enabled on a paid plan and
     # has since dropped to a plan without ``allow_handoff``, force the toggle

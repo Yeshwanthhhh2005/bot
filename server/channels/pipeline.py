@@ -320,6 +320,9 @@ async def process_query(
         _get_temperature,
         _retrieve_chunks_hybrid,
         _trim_history_to_budget,
+        _project_has_training_data,
+        _notify_untrained_owner,
+        UNTRAINED_REPLY,
     )
 
     settings = get_settings()
@@ -470,6 +473,28 @@ async def process_query(
             channel_user_id=channel_user_id,
             session_id=session_id,
         ))
+
+    # ── Untrained-bot guard (no RAG, no LLM, no quota) ───────────────────────
+    # A non-agentic bot with no knowledge base must never reach the LLM, or it
+    # hallucinates. Return a fixed backend reply and nudge the owner (≤1/day) to
+    # add training data. Placed after session creation so the chat still gets a
+    # valid session_id, but before any retrieval / model call.
+    if bot_type != "agentic" and not await _project_has_training_data(pool, project_id):
+        if background_tasks is not None:
+            background_tasks.add_task(_notify_untrained_owner, pool, project_id)
+        else:
+            asyncio.create_task(_notify_untrained_owner(pool, project_id))
+        return {
+            "answer": UNTRAINED_REPLY,
+            "sources": [],
+            "confidence": 0.0,
+            "low_confidence": True,
+            "session_id": session_id,
+            "message_id": None,
+            "suggested_topics": [],
+            "action_taken": None,
+            "_skip_cache": True,
+        }
 
     # ── Load conversation history (last 10 messages = 5 turns) ──────────────
     # Bumped from 6→10 because real customer conversations often run longer
