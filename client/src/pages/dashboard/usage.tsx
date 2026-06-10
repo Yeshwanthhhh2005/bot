@@ -76,7 +76,10 @@ export default function Usage() {
   }, [token]);
 
   const balance = data?.queries;
-  const totalEver = balance ? balance.purchased + 15 : 15; // 15 = free-tier bonus
+  // Total available this cycle = top-ups purchased + the plan's base quota
+  // (current_bundle, e.g. 25 free / 1000 starter). Was hardcoded to 15, which
+  // was both stale (free is 25) and wrong for paid plans.
+  const totalEver = balance ? balance.purchased + (balance.current_bundle ?? 25) : 25;
   const percentUsed = totalEver > 0 ? Math.min(100, (balance?.used ?? 0) / totalEver * 100) : 0;
   const lowBalance = !!balance && balance.remaining > 0 && balance.remaining < 50;
   const noBalance = !!balance && balance.remaining <= 0;

@@ -232,7 +232,7 @@ function UserRow({
       </TableCell>
       <TableCell>
         <span className="tabular-nums text-sm">
-          {formatNumber(user.queries_used)} / {formatNumber(user.queries_purchased_total)}
+          {formatNumber(user.queries_used)} / {formatNumber(user.queries_used + user.queries_remaining)}
         </span>
         <div className="text-xs text-muted-foreground">{formatNumber(user.queries_remaining)} remaining</div>
       </TableCell>
