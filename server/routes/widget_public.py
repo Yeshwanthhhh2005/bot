@@ -405,21 +405,20 @@ async def _compute_bot_status(project_id: UUID) -> str:
 
 
 def _is_external_embed_request(request: Request) -> bool:
-    """True only when the request is a REAL external embed (the widget loaded on
-    a customer's site), NOT the in-dashboard preview or the dashboard's own
-    self-embed.
+    """True when the request is a REAL widget load on a public page (a customer
+    site OR our own landing page), as opposed to the in-dashboard preview.
 
-    The previous check ("server_host not in referer") was wrong behind the
-    Cloudflare Worker proxy: the server sees its own host as the run.app name,
-    which never matches the botplexus.com referer, so the dashboard preview's
-    own config/query fetch was misclassified as external and falsely flipped a
-    never-embedded project to "Active on the web". We instead compare the
-    referer/origin host against the set of OUR OWN hosts (dashboard/app/api),
-    and honour an explicit preview/test header.
+    The dashboard preview is identified by an explicit ``X-BotPlexus-Test``
+    header (sent by InlineChatPreview), which is the ONLY reliable signal —
+    earlier host-based heuristics were fragile behind the Cloudflare proxy and,
+    worse, excluded our own ``botplexus.com`` host, so the demo widget genuinely
+    live on the landing page read as "Not active". Now anything that isn't the
+    preview and isn't a localhost/dev origin counts as a real embed.
     """
     check = request.headers.get("origin") or request.headers.get("referer") or ""
     if not check:
         return False
+    # In-dashboard preview / owner test → never a real public embed.
     if (
         request.headers.get("X-BotPlexus-Test") == "1"
         or request.headers.get("X-BotBlend-Test") == "1"
@@ -427,21 +426,14 @@ def _is_external_embed_request(request: Request) -> bool:
     ):
         return False
     from urllib.parse import urlparse as _urlparse
-    import os as _os
+
     host = (_urlparse(check).hostname or "").lower()
     if not host:
         return False
-    own = {"localhost", "127.0.0.1"}
-    sh = (request.url.hostname or "").lower()
-    if sh:
-        own.add(sh)
-    for _v in (_os.getenv("PUBLIC_BASE_URL"), _os.getenv("WIDGET_BASE_URL")):
-        if _v:
-            h = (_urlparse(_v).hostname or "").lower()
-            if h:
-                own.add(h)
-                own.add("www." + h) if not h.startswith("www.") else own.add(h[4:])
-    return host not in own
+    # Dev/local origins never count as "live on the web".
+    if host in {"localhost", "127.0.0.1", "0.0.0.0", "::1"}:
+        return False
+    return True
 
 
 @router.get("/api/widget/config", response_model=WidgetConfigPublic)
