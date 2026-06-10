@@ -249,6 +249,34 @@ async def _verify_api_key(key: str) -> TokenData:
     )
 
 
+# Process-local set of user IDs whose `users` row we've already confirmed
+# exists, so _ensure_user_row upserts at most once per user per process.
+_synced_user_ids: set[UUID] = set()
+
+
+async def _ensure_user_row(user_id: UUID, email: str) -> None:
+    """Best-effort guarantee that the `users` row exists for an authenticated
+    caller, so FK-dependent inserts (subscription, default project, …) don't
+    crash when an endpoint like /api/billing/usage is hit in the brief window
+    *before* /api/auth/me has synced the user. Cached per process; never raises.
+    """
+    if user_id in _synced_user_ids or not email:
+        return
+    try:
+        from server.database import get_pool
+
+        pool = await get_pool()
+        async with pool.acquire() as conn:
+            await conn.execute(
+                """INSERT INTO users (id, email, username) VALUES ($1, $2, $3)
+                   ON CONFLICT (id) DO NOTHING""",
+                user_id, email, str(user_id),
+            )
+        _synced_user_ids.add(user_id)
+    except Exception:
+        logger.warning("ensure_user_row failed for %s", user_id, exc_info=True)
+
+
 async def get_current_user(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(_bearer),
 ) -> TokenData:
@@ -263,7 +291,11 @@ async def get_current_user(
     # D4: API key auth — sk-bg- prefix indicates a BotPlexus API key
     if token.startswith("sk-bg-"):
         return await _verify_api_key(token)
-    return await verify_token(token)
+    td = await verify_token(token)
+    # Guarantee the users row exists so FK-dependent inserts (subscription,
+    # default project) don't race the /api/auth/me sync on a brand-new account.
+    await _ensure_user_row(td.user_id, td.email)
+    return td
 
 
 async def require_dashboard_session(
