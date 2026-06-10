@@ -1213,7 +1213,9 @@ function InlineChatPreview({
   useEffect(() => {
     if (!projectId) return;
     let cancelled = false;
-    fetch(`/api/widget/config?project_id=${projectId}`)
+    // X-BotPlexus-Test marks this as the in-dashboard preview so the backend
+    // never counts it as a real external embed ("Active on the web").
+    fetch(`/api/widget/config?project_id=${projectId}`, { headers: { "X-BotPlexus-Test": "1" } })
       .then((r) => (r.ok ? r.json() : null))
       .then((cfg) => {
         if (cancelled || !cfg) return;
@@ -1346,7 +1348,7 @@ function InlineChatPreview({
 
       const res = await fetch("/api/widget/query", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "X-BotPlexus-Test": "1" },
         body: JSON.stringify(body),
       });
       const data = await res.json();
