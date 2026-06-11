@@ -352,14 +352,14 @@ function ActionModal({
               />
             </div>
             <div className="space-y-1.5">
-              <Label className="text-xs">Description (GPT reads this to decide when to call the action)</Label>
+              <Label className="text-xs">Description (the AI reads this to decide when to call the action)</Label>
               <textarea
                 className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs min-h-[80px] resize-none focus:outline-none focus:ring-1 focus:ring-ring"
                 placeholder="e.g. Create a support ticket when the user reports a bug or requests a feature. Collect the issue title and description first."
                 value={form.description}
                 onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
               />
-              <p className="text-[10px] text-muted-foreground">Be specific, this determines when and how GPT uses this action.</p>
+              <p className="text-[10px] text-muted-foreground">Be specific — this determines when and how the AI uses this action.</p>
             </div>
           </div>
         )}

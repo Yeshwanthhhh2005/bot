@@ -786,7 +786,7 @@ export default function Behavior() {
       {/* ── 5. AI Actions ────────────────────────────────────────────────────── */}
       <SectionCard
         title="AI Actions"
-        desc="Let the chatbot take smart actions during conversations using OpenAI function calling."
+        desc="Let the chatbot take smart actions during conversations to complete tasks for users."
       >
         <div className="space-y-4">
           <ToggleRow
