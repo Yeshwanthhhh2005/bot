@@ -783,14 +783,20 @@ def _widget_response(request: Request):
     if request.headers.get("if-none-match") == etag:
         return StarletteResponse(status_code=304, headers={
             "ETag": etag,
-            "Cache-Control": "no-cache",
+            # "private" tells Cloudflare (a shared cache) NOT to cache the loader,
+            # which also stops its Browser-Cache-TTL from overriding our no-cache
+            # and pinning a stale widget in visitors' browsers for hours.
+            "Cache-Control": "private, no-cache, must-revalidate",
             "Cross-Origin-Resource-Policy": "cross-origin",
         })
     return FileResponse(
         str(_widget_js_path),
         media_type="application/javascript",
         headers={
-            "Cache-Control": "no-cache, must-revalidate",
+            # See note above — "private" keeps Cloudflare from caching/overriding
+            # so widget updates reach embedded sites immediately (browser still
+            # revalidates cheaply via the ETag).
+            "Cache-Control": "private, no-cache, must-revalidate",
             "ETag": etag,
             "Cross-Origin-Resource-Policy": "cross-origin",
         },
