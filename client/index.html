@@ -33,14 +33,14 @@
   <div id="root"></div>
   <script type="module" src="/src/main.tsx"></script>
   <!--
-    Self-embedded BotPlexus widget. Dogfooding: the dashboard hosts its own
-    chatbot so we test the embed path on every page load. Uses a RELATIVE,
-    same-origin URL (no hardcoded host) so it loads from whatever domain serves
-    the app — run.app, botplexus.com, etc. — and always satisfies the strict
-    `script-src 'self'` CSP. With no data-api-base the widget calls the API on
-    the current origin. Replace data-project-id to swap which assistant appears.
+    Embedded BotPlexus chat widget. Loads on every page (SPA) and shows a
+    floating chat bubble in the bottom-right that opens the chat. Uses the
+    absolute botplexus.com URL exactly as provided — same-origin on the
+    production domain, so the strict `script-src 'self'` CSP allows it. (If you
+    ever load the app from a different origin, e.g. the raw run.app URL, switch
+    to a relative `/widget.v1.js` so the CSP still permits the script.)
   -->
-  <script src="/widget.v1.js" data-project-id="f6008c81-e43f-461f-94a9-76f6c4beabea"></script>
+  <script src="https://botplexus.com/widget.v1.js" data-project-id="7bc8ba03-d156-4a27-8ead-53e1ed08fb52" data-api-base="https://botplexus.com"></script>
 </body>
 
 </html>
