@@ -6,7 +6,7 @@ import {
   Plus, Trash2, Loader2, Wrench, ShieldAlert, KeyRound,
   ClipboardList, Play, ChevronDown, ChevronUp, CheckCircle2,
   XCircle, Clock, AlertTriangle, AlertCircle, TrendingUp, BotIcon,
-  PackageOpen, Plug, ExternalLink, Cpu, BarChart2, HelpCircle,
+  PackageOpen, Plug, ExternalLink, BarChart2, HelpCircle,
   FlaskConical, ChevronRight, Coins, Terminal, ListCheck,
 } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -333,13 +333,7 @@ function ActionPacksSection({ projectId, token }: { projectId: string | null; to
 
 interface Project { id: string; name: string; bot_type: string; agentic_model: string; per_customer_hourly_limit: number; strict_rules: boolean; }
 
-const MODEL_DESCRIPTIONS: Record<string, string> = {
-  "gpt-4o-mini":               "gpt-4o-mini, fastest/cheapest, simple lookups",
-  "gpt-4o":                    "gpt-4o, balanced OpenAI (recommended)",
-  "claude-haiku-4-5":          "Claude Haiku, fast & affordable Anthropic model",
-  "claude-sonnet-4-6":         "Claude Sonnet, balanced Anthropic (recommended)",
-  "claude-opus-4-7":           "Claude Opus, highest quality Anthropic model",
-};
+// The agentic model is managed by BotPlexus — users don't select it.
 
 interface Tool {
   id: string; project_id: string; name: string;
@@ -1915,8 +1909,6 @@ function AgentPageInner() {
   const [secretDialogOpen, setSecretDialogOpen] = useState(false);
   const [execPage, setExecPage] = useState(1);
   const [activating, setActivating] = useState(false);
-  const [selectedModel, setSelectedModel] = useState("gpt-4o");
-  const [savingModel, setSavingModel] = useState(false);
   const [customerLimit, setCustomerLimit] = useState(30);
   const [savingCustomerLimit, setSavingCustomerLimit] = useState(false);
   const [strictRules, setStrictRules] = useState(true);
@@ -1934,36 +1926,12 @@ function AgentPageInner() {
   const isAgentic = currentProject?.bot_type === "agentic";
 
   useEffect(() => {
-    setSelectedModel(currentProject?.agentic_model ?? "gpt-4o");
-  }, [currentProject?.agentic_model]);
-
-  useEffect(() => {
     setCustomerLimit(currentProject?.per_customer_hourly_limit ?? 30);
   }, [currentProject?.per_customer_hourly_limit]);
 
   useEffect(() => {
     setStrictRules(currentProject?.strict_rules ?? true);
   }, [currentProject?.strict_rules]);
-
-  const handleModelChange = async (model: string) => {
-    if (!projectId) return;
-    const prev = selectedModel;
-    setSelectedModel(model);
-    setSavingModel(true);
-    const res = await fetch(`/api/projects/${projectId}/agentic-model`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json", ...headers },
-      body: JSON.stringify({ agentic_model: model }),
-    });
-    setSavingModel(false);
-    if (!res.ok) {
-      setSelectedModel(prev);
-      const msg = await parseApiError(res);
-      toast({ title: "Failed to update model", description: msg, variant: "destructive" });
-    } else {
-      queryClient.invalidateQueries({ queryKey: ["/api/projects"] });
-    }
-  };
 
   const handleCustomerLimitSave = async () => {
     if (!projectId) return;
@@ -2259,41 +2227,6 @@ function AgentPageInner() {
           </div>
         )}
 
-        {/* ── Model selector ───────────────────────────────────────────── */}
-        {isAgentic && (
-          <div className="glass-card rounded-2xl border border-border px-5 py-4">
-            <div className="flex items-center justify-between gap-4 flex-wrap">
-              <div className="flex items-center gap-2.5">
-                <Cpu className="w-4 h-4 text-muted-foreground shrink-0" />
-                <div>
-                  <p className="text-sm font-semibold">Model</p>
-                  <p className="text-xs text-muted-foreground mt-0.5">
-                    {MODEL_DESCRIPTIONS[selectedModel] ?? selectedModel}
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <select
-                  value={selectedModel}
-                  onChange={(e) => handleModelChange(e.target.value)}
-                  disabled={savingModel}
-                  className="bg-background border border-input rounded-md px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/40 disabled:opacity-60"
-                >
-                  <optgroup label="OpenAI">
-                    <option value="gpt-4o-mini">gpt-4o-mini</option>
-                    <option value="gpt-4o">gpt-4o</option>
-                  </optgroup>
-                  <optgroup label="Anthropic Claude">
-                    <option value="claude-haiku-4-5">claude-haiku-4-5</option>
-                    <option value="claude-sonnet-4-6">claude-sonnet-4-6</option>
-                    <option value="claude-opus-4-7">claude-opus-4-7</option>
-                  </optgroup>
-                </select>
-                {savingModel && <Loader2 className="w-4 h-4 animate-spin text-muted-foreground" />}
-              </div>
-            </div>
-          </div>
-        )}
 
         {/* ── Safety ───────────────────────────────────────────────────── */}
         {isAgentic && (
