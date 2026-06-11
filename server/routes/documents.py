@@ -15,7 +15,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile
 from fastapi.responses import Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from server.auth import TokenData, get_current_user
 from server.cache import query_cache
@@ -844,6 +844,90 @@ async def delete_document(
         raise HTTPException(404, detail="Document not found")
     await get_storage().delete_prefix(f"{document_id}/")
     return Response(status_code=204)
+
+
+class ReembedIn(BaseModel):
+    text: str = Field(..., min_length=1, max_length=2_000_000)
+
+
+@router.post("/{document_id}/reembed", response_model=DocumentOut)
+async def reembed_document(
+    document_id: UUID,
+    body: ReembedIn,
+    current_user: TokenData = Depends(get_current_user),
+) -> DocumentOut:
+    """Replace a document's content with user-edited text, then re-chunk and
+    re-embed so the chatbot immediately answers from the updated content. The
+    old chunks + embeddings are deleted and regenerated from the new text. Used
+    by the in-dashboard parsed-text editor on the Training page.
+    """
+    import asyncio
+
+    try:
+        pool = await get_pool()
+    except RuntimeError:
+        raise HTTPException(503, detail=_db_unavailable_detail())
+
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            """SELECT d.id, d.filename, d.project_id, d.created_at
+               FROM documents d JOIN projects p ON p.id = d.project_id
+               WHERE d.id = $1 AND p.user_id = $2""",
+            document_id, current_user.user_id,
+        )
+    if not row:
+        raise HTTPException(404, detail="Document not found")
+    await check_project_permission(pool, current_user.user_id, row["project_id"], "manage_documents")
+
+    text = (body.text or "").strip()
+    chunks = await asyncio.to_thread(chunk_text, text)
+    if not chunks:
+        raise HTTPException(400, detail="The edited text is empty — add some content before saving.")
+
+    # Atomically swap chunks (same transaction pattern as the upload pipeline),
+    # then re-embed. DELETE + INSERT is atomic so a crash leaves the prior state.
+    chunk_rows = [(document_id, c, i) for i, c in enumerate(chunks)]
+    async with pool.acquire() as conn:
+        async with conn.transaction():
+            await conn.execute("DELETE FROM chunks WHERE document_id = $1", document_id)
+            await conn.executemany(
+                "INSERT INTO chunks (document_id, text, chunk_index) VALUES ($1, $2, $3)",
+                chunk_rows,
+            )
+            await conn.execute(
+                "UPDATE documents SET status = 'embedding', embedded_chunks = 0,"
+                " error_message = NULL, updated_at = now() WHERE id = $1",
+                document_id,
+            )
+
+    # Re-embed synchronously so this returns only once the bot is actually using
+    # the new content (the editor shows a progress state during the request).
+    await _embed_document_task(document_id)
+
+    # Invalidate cached answers so the bot serves the edited content immediately.
+    try:
+        await query_cache.adelete_prefix(f"q:{row['project_id']}:")
+        from server.semantic_cache import bump_kb_version
+        bump_kb_version(row["project_id"])
+    except Exception:
+        logger.warning("reembed: cache invalidation failed for project %s", row["project_id"])
+
+    async with pool.acquire() as conn:
+        d = await conn.fetchrow(
+            """SELECT status,
+                      (SELECT count(*) FROM chunks WHERE document_id = $1) AS total,
+                      (SELECT count(*) FROM chunks WHERE document_id = $1 AND embedding IS NOT NULL) AS embedded
+               FROM documents WHERE id = $1""",
+            document_id,
+        )
+    return DocumentOut(
+        id=row["id"],
+        name=row["filename"],
+        status=d["status"],
+        created_at=row["created_at"].isoformat() if hasattr(row["created_at"], "isoformat") else str(row["created_at"]),
+        chunks_total=int(d["total"] or 0),
+        chunks_embedded=int(d["embedded"] or 0),
+    )
 
 
 @router.post("/{document_id}/reprocess", response_model=DocumentOut)

@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import {
   UploadCloud, FileText, CheckCircle2, Trash2, AlertCircle,
   Loader2, RefreshCcw, Database, Sparkles, FileCheck, Globe, Link2,
-  RefreshCw, Clock, Eye,
+  RefreshCw, Clock, Eye, Pencil, Save, X,
 } from "lucide-react";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -15,8 +15,10 @@ import {
 } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/hooks/useAuth";
 import { usePlan } from "@/hooks/usePlan";
+import { useToast } from "@/hooks/use-toast";
 import { parseApiError } from "@/lib/api-error";
 
 const API = "/api/documents";
@@ -132,6 +134,11 @@ function DocumentPreviewDialog({
 }) {
   const [activeTab, setActiveTab] = useState<"text" | "chunks">("text");
   const [chunksPage, setChunksPage] = useState(0);
+  const [editing, setEditing] = useState(false);
+  const [editText, setEditText] = useState("");
+  const [saving, setSaving] = useState(false);
+  const { toast } = useToast();
+  const qc = useQueryClient();
 
   const { data, isLoading, isError } = useQuery<PreviewData>({
     queryKey: ["/api/documents", docId, "preview", chunksPage],
@@ -145,6 +152,33 @@ function DocumentPreviewDialog({
   });
 
   const totalChunksPages = data ? Math.ceil(data.total_chunks / 50) : 1;
+  // The preview text is capped at 50,000 chars server-side; editing a truncated
+  // doc would silently drop the tail, so we only allow editing the full text.
+  const truncated = (data?.parsed_text?.length ?? 0) >= 50_000;
+
+  function startEdit() { setEditText(data?.parsed_text ?? ""); setEditing(true); }
+  function cancelEdit() { setEditing(false); setEditText(data?.parsed_text ?? ""); }
+  async function saveEdit() {
+    setSaving(true);
+    try {
+      const res = await fetch(`/api/documents/${docId}/reembed`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify({ text: editText }),
+      });
+      if (!res.ok) throw new Error(await parseApiError(res));
+      await res.json();
+      // Refetch the preview (chunks rebuilt) and the document list (chunk counts).
+      await qc.invalidateQueries({ queryKey: ["/api/documents", docId, "preview"] });
+      qc.invalidateQueries({ queryKey: ["/api/documents"] });
+      setEditing(false);
+      toast({ title: "Training data updated", description: "Your chatbot now answers from the edited content." });
+    } catch (e) {
+      toast({ title: "Update failed", description: e instanceof Error ? e.message : "Could not update the training data.", variant: "destructive" });
+    } finally {
+      setSaving(false);
+    }
+  }
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
@@ -200,15 +234,65 @@ function DocumentPreviewDialog({
               </TabsList>
 
               {/* ── Text tab ───────────────────────────────────────────── */}
-              <TabsContent value="text" className="flex-1 min-h-0 mt-0 data-[state=active]:flex data-[state=active]:flex-col">
-                <ScrollArea className="flex-1 rounded-lg border border-border bg-muted/20">
-                  <pre className="p-4 text-xs font-mono whitespace-pre-wrap break-words leading-relaxed text-foreground/80">
-                    {data.parsed_text || "(No text was extracted from this document)"}
-                    {data.parsed_text.length >= 50_000
-                      ? "\n\n— Showing first 50,000 characters. Document may contain more content. —"
-                      : ""}
-                  </pre>
-                </ScrollArea>
+              <TabsContent value="text" className="flex-1 min-h-0 mt-0 data-[state=active]:flex data-[state=active]:flex-col gap-2">
+                {!editing ? (
+                  <>
+                    <ScrollArea className="flex-1 rounded-lg border border-border bg-muted/20">
+                      <pre className="p-4 text-xs font-mono whitespace-pre-wrap break-words leading-relaxed text-foreground/80">
+                        {data.parsed_text || "(No text was extracted from this document)"}
+                        {truncated
+                          ? "\n\n— Showing first 50,000 characters. Document may contain more content. —"
+                          : ""}
+                      </pre>
+                    </ScrollArea>
+                    <div className="flex items-center justify-between shrink-0">
+                      <p className="text-[11px] text-muted-foreground">
+                        Edit this text to correct or add content — your chatbot re-learns instantly.
+                      </p>
+                      <Button
+                        variant="outline" size="sm" className="gap-1.5"
+                        onClick={startEdit}
+                        disabled={truncated || !data.parsed_text}
+                        title={truncated ? "Editing is available for documents under 50,000 characters." : "Edit the parsed text"}
+                      >
+                        <Pencil className="w-3.5 h-3.5" /> Edit
+                      </Button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="relative flex-1 min-h-0">
+                      <Textarea
+                        value={editText}
+                        onChange={(e) => setEditText(e.target.value)}
+                        disabled={saving}
+                        spellCheck
+                        className="h-full w-full resize-none rounded-lg border-border bg-background p-4 text-sm leading-relaxed font-sans"
+                        placeholder="Edit your training content…"
+                      />
+                      {saving && (
+                        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 rounded-lg bg-background/80 backdrop-blur-sm">
+                          <Loader2 className="w-6 h-6 animate-spin text-primary" />
+                          <p className="text-sm font-medium">Updating your training data…</p>
+                          <p className="text-xs text-muted-foreground">Re-chunking and re-embedding your edits.</p>
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex items-center justify-end gap-2 shrink-0">
+                      <Button variant="ghost" size="sm" onClick={cancelEdit} disabled={saving}>
+                        <X className="w-3.5 h-3.5 mr-1" /> Cancel
+                      </Button>
+                      <Button
+                        size="sm" className="gap-1.5"
+                        onClick={saveEdit}
+                        disabled={saving || editText.trim().length === 0}
+                      >
+                        {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                        Save Changes
+                      </Button>
+                    </div>
+                  </>
+                )}
               </TabsContent>
 
               {/* ── Chunks tab ─────────────────────────────────────────── */}
@@ -350,6 +434,8 @@ export default function FileUpload() {
   const [scrapeError, setScrapeError] = useState<string | null>(null);
   const [syncInterval, setSyncInterval] = useState<number | null>(null);
   const [previewDocId, setPreviewDocId] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<{ id: string; name: string } | null>(null);
+  const { toast } = useToast();
 
   const { data, isLoading, isError } = useQuery<{
     items: DocumentRow[];
@@ -404,7 +490,13 @@ export default function FileUpload() {
       const res = await fetch(`${API}/${id}`, { method: "DELETE", headers: token ? { Authorization: `Bearer ${token}` } : {} });
       if (!res.ok) throw new Error(await parseApiError(res));
     },
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: [API] }); },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: [API] });
+      toast({ title: "File deleted", description: "The file and its trained data have been permanently removed." });
+    },
+    onError: (e) => {
+      toast({ title: "Delete failed", description: e instanceof Error ? e.message : "Could not delete the file.", variant: "destructive" });
+    },
   });
 
   const reprocessMutation = useMutation({
@@ -880,7 +972,7 @@ export default function FileUpload() {
                   <Button
                     variant="ghost" size="icon"
                     className="w-8 h-8 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
-                    onClick={() => deleteMutation.mutate(doc.id)}
+                    onClick={() => setConfirmDelete({ id: doc.id, name: doc.name })}
                     disabled={deleteMutation.isPending}
                   >
                     <Trash2 className="w-3.5 h-3.5" />
@@ -932,6 +1024,38 @@ export default function FileUpload() {
           token={token}
           onClose={() => setPreviewDocId(null)}
         />
+      )}
+
+      {/* Delete confirmation — destructive, requires explicit confirm */}
+      {confirmDelete && (
+        <Dialog open onOpenChange={(open) => { if (!open && !deleteMutation.isPending) setConfirmDelete(null); }}>
+          <DialogContent className="max-w-md">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2 text-base">
+                <AlertCircle className="w-5 h-5 text-destructive shrink-0" /> Delete this file?
+              </DialogTitle>
+            </DialogHeader>
+            <p className="text-sm text-muted-foreground leading-relaxed">
+              Are you sure you want to delete{" "}
+              <span className="font-medium text-foreground break-all">{confirmDelete.name}</span>? Your trained data will be{" "}
+              <span className="font-medium text-foreground">permanently deleted</span>, and the chatbot will no longer be
+              able to answer questions based on this content. This action cannot be undone.
+            </p>
+            <div className="flex justify-end gap-2 pt-2">
+              <Button variant="ghost" onClick={() => setConfirmDelete(null)} disabled={deleteMutation.isPending}>
+                Cancel
+              </Button>
+              <Button
+                variant="destructive" className="gap-1.5"
+                disabled={deleteMutation.isPending}
+                onClick={() => deleteMutation.mutate(confirmDelete.id, { onSettled: () => setConfirmDelete(null) })}
+              >
+                {deleteMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
+                Delete Permanently
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
       )}
     </motion.div>
   );
