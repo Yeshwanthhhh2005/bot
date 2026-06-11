@@ -21,7 +21,7 @@
   //                toggles a full-window panel for an immersive view.
   // 1.3.0 → 1.3.1 maximize hides the floating launcher (no duplicate UI);
   //                closing the panel auto-restores it.
-  const BOTGPT_WIDGET_VERSION = "1.3.1";
+  const BOTGPT_WIDGET_VERSION = "1.3.2";
   try { window.BOTGPT_WIDGET_VERSION = BOTGPT_WIDGET_VERSION; } catch (_) {}
   try { console.log("BotPlexus widget v" + BOTGPT_WIDGET_VERSION + " — voice input prewarmed; set window.BOTGPT_DEBUG_VOICE=true to log timing"); } catch (_) {}
 
@@ -334,6 +334,7 @@
       "#botgpt-root .botgpt-header{padding:12px 16px;display:flex;align-items:center;gap:10px;flex-shrink:0;margin:0}" +
       "#botgpt-root .botgpt-avatar{width:38px;height:38px;border-radius:50%;background:rgba(0,0,0,.18);display:flex;align-items:center;justify-content:center;flex-shrink:0;overflow:hidden;color:#fff;padding:0;margin:0}" +
       "#botgpt-root .botgpt-avatar img{width:100%;height:100%;object-fit:cover}" +
+      "#botgpt-root .botgpt-avatar svg{width:22px;height:22px}" +
       "#botgpt-root .botgpt-title{flex:1;min-width:0;padding:0;margin:0}" +
       "#botgpt-root .botgpt-title strong{display:block;font-size:14.5px;font-weight:700;color:#fff;letter-spacing:-.1px;line-height:1.25;margin:0;padding:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}" +
       "#botgpt-root .botgpt-title span{font-size:11.5px;color:rgba(255,255,255,.75);display:flex;align-items:center;gap:5px;margin-top:2px;padding:0;font-weight:400}" +
@@ -1329,10 +1330,12 @@
 
     var avatar = document.createElement("div");
     avatar.className = "botgpt-avatar";
-    if (config.avatar_url) {
+    if (config.icon_style === "custom" && config.avatar_url) {
       var avImg = document.createElement("img"); avImg.src = config.avatar_url; avImg.alt = ""; avatar.appendChild(avImg);
     } else {
-      avatar.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2M20 14h2M15 13v2M9 13v2"/></svg>';
+      // Match the launcher button exactly: render the configured icon, not a
+      // hardcoded robot. Falls back to the message icon if none is set.
+      avatar.innerHTML = ICONS[config.icon_style] || ICONS.message;
     }
 
     var titleDiv = document.createElement("div");
@@ -1501,10 +1504,10 @@
       if (titleStrongEl) titleStrongEl.textContent = config.bot_name || "Assistant";
       var hdrAvatar = panel.querySelector(".botgpt-avatar");
       if (hdrAvatar) {
-        if (config.avatar_url) {
+        if (config.icon_style === "custom" && config.avatar_url) {
           hdrAvatar.innerHTML = ""; var avImg2 = document.createElement("img"); avImg2.src = config.avatar_url; avImg2.alt = ""; hdrAvatar.appendChild(avImg2);
         } else {
-          hdrAvatar.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2M20 14h2M15 13v2M9 13v2"/></svg>';
+          hdrAvatar.innerHTML = ICONS[config.icon_style] || ICONS.message;
         }
       }
       if (inputEl) inputEl.placeholder = t("placeholder");

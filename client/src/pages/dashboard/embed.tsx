@@ -1199,6 +1199,11 @@ function InlineChatPreview({
   const [sessionId, setSessionId] = useState<string | null>(null);
   // Hide starter pills the moment the user sends anything.
   const [startersDismissed, setStartersDismissed] = useState(false);
+  // Quick questions read from the SAME source the live widget uses
+  // (/api/widget/config) so the preview always matches the real chatbot. Falls
+  // back to the prop if the live config hasn't loaded yet.
+  const [previewStarters, setPreviewStarters] = useState<string[]>([]);
+  const effectiveStarters = previewStarters.length > 0 ? previewStarters : starterQuestions;
   const [listening, setListening] = useState(false);
   const endRef = { current: null as HTMLDivElement | null };
 
@@ -1228,6 +1233,7 @@ function InlineChatPreview({
           input_bg_color: cfg.input_bg_color,
         }));
         setIconStyle(typeof cfg.icon_style === "string" ? cfg.icon_style : "");
+        setPreviewStarters(toStarterStrings(cfg.starter_questions));
       })
       .catch(() => { /* keep light default */ });
     return () => { cancelled = true; };
@@ -1494,12 +1500,12 @@ function InlineChatPreview({
       {/* Starter-question pills, pinned above the input. Each pill is
           content-width and left-aligned (items-start prevents the default
           flex-stretch behaviour from making them full-width). */}
-      {!startersDismissed && starterQuestions.length > 0 && (
+      {!startersDismissed && effectiveStarters.length > 0 && (
         <div
           className="px-4 pt-3 pb-1 flex flex-col items-start gap-1.5 border-t"
           style={{ maxHeight: "40vh", overflowY: "auto", background: palette.panelBg, borderColor: previewBorder }}
         >
-          {starterQuestions.slice(0, 4).map((q) => (
+          {effectiveStarters.slice(0, 4).map((q) => (
             <button
               key={q}
               type="button"

@@ -11,9 +11,46 @@ and BotPlexus turns it into a 24/7 AI assistant that answers your customers'
 questions accurately. The chatbot embeds on any website with a single line of code.
 
 BotPlexus answers using YOUR content first (a technique called Retrieval-Augmented
-Generation), so replies stay accurate, on-brand, and specific to your business —
-not generic internet answers. The underlying AI is fully managed and continuously
-upgraded by BotPlexus for the best balance of speed, accuracy, and reliability.
+Generation, or RAG), so replies stay accurate, on-brand, and specific to your
+business — not generic internet answers. The underlying AI is fully managed and
+continuously upgraded by BotPlexus for the best balance of speed, accuracy, and
+reliability.
+
+
+WHY BOTPLEXUS? — WHY BUSINESSES CHOOSE US
+-----------------------------------------
+BotPlexus gives every business an enterprise-grade AI assistant without the
+enterprise price tag or an engineering team. What makes it stand out:
+
+★ LIVE IN MINUTES, NOT WEEKS — a trained, embedded bot in under 5 minutes. If
+  you can copy-paste, you can launch a bot. No developers, servers, or AI expertise.
+★ ACCURATE ANSWERS, NOT GUESSES — answers from YOUR content; with Strict Mode it
+  never makes things up. No embarrassing hallucinations in front of customers.
+★ NEVER MISS A CUSTOMER — replies in seconds, 24/7, at any volume, deflecting
+  repetitive questions so your team focuses on what matters.
+★ AFFORDABLE & BUILT FOR INDIA — transparent ₹ pricing starting free; pay via
+  UPI, cards, net banking, or wallets.
+★ SPEAKS YOUR CUSTOMERS' LANGUAGE — English everywhere, 80+ language replies on
+  higher tiers.
+★ GROWS WITH YOU — start with a FAQ bot, scale to Agentic Bots that take actions.
+★ MEET CUSTOMERS WHERE THEY ARE — website widget, plus Slack and WhatsApp.
+★ FULLY YOURS — custom name, avatar, colors, tone; remove BotPlexus branding on
+  higher plans for a 100% white-labeled experience.
+★ PRIVATE & SECURE — every account's data is fully isolated and never shared.
+★ YOU SEE EVERYTHING — real analytics on what customers ask, response speed,
+  satisfaction, and what the bot couldn't answer.
+
+In short: BotPlexus turns your existing knowledge into a tireless, accurate,
+on-brand support agent that saves time, captures leads, and delights customers.
+
+
+WHAT MAKES BOTPLEXUS DIFFERENT
+------------------------------
+- Unlike generic AI chatbots, it answers from YOUR content — accurate and on-brand.
+- Unlike rule-based/flowchart bots, there are no decision trees to maintain.
+- Unlike developer-only tools, the whole setup is no-code from a dashboard.
+- Unlike one-size pricing, you start free and pay only for what you need, in ₹,
+  with top-ups instead of forced upgrades.
 
 
 TWO TYPES OF BOTS
@@ -22,91 +59,161 @@ TWO TYPES OF BOTS
    Answers questions from your uploaded documents and imported web pages.
    Perfect for support, product info, policies, and onboarding.
 
-2. Agentic Bot (Pro and Business plans)
-   Goes beyond answering — it can take actions and connect to tools to complete
-   tasks for the user (e.g. look things up, trigger workflows, multi-step
-   reasoning). Available on Pro (up to 10 tools per project) and Business
-   (up to 50 tools per project).
+2. Agentic Bot (Pro and Business plans) — COMING SOON (in final testing)
+   Goes beyond answering — it takes actions and connects to your tools to
+   complete tasks (look things up, book meetings, create tickets, update records,
+   multi-step reasoning). Agentic Bots are currently in final testing and will
+   roll out soon to Pro (up to 10 tools/project) and Business (up to 50 tools/project).
 
 
 WHO IS BOTPLEXUS FOR?
 ---------------------
-- Small and medium businesses that need 24/7 customer support
+- Small and medium businesses needing 24/7 customer support
 - E-commerce stores handling product and order FAQs automatically
-- SaaS companies that want to deflect repetitive support tickets
+- SaaS companies deflecting repetitive support tickets
 - HR teams letting employees self-serve policy and onboarding questions
 - Educational institutions providing always-on student support
 - Freelancers and agencies building client-facing support bots
-- Any website owner who wants to improve user experience with AI
+- Any website owner wanting to improve user experience with AI
 
 
 KEY FEATURES
 ------------
-1. Knowledge from Documents AND URLs
-   Upload PDF, DOCX, or TXT files, OR import content directly from a website
-   URL — BotPlexus reads, indexes, and uses it to answer questions. URL import
-   is available on every plan, including Free.
+1. Knowledge from Documents AND URLs — upload PDF/DOCX/TXT or import a website
+   URL. URL import is on every plan, including Free.
+2. Embeddable Widget — one line of HTML on WordPress, Shopify, Webflow, Wix,
+   plain HTML, React/Next.js/Vue.
+3. Multi-Channel — beyond the website widget, connect to Slack and WhatsApp.
+4. Real-Time Streaming Responses — answers stream word-by-word (paid plans).
+5. Agentic Integrations (Pro & Business) — COMING SOON (in final testing):
+   Calendly, Freshdesk, Zendesk, HubSpot, Jira, Shopify, Google Sheets.
+6. Lead Capture — collect visitor details in chat and save them as leads/contacts.
+7. Full Customization — themes, colors, bot name, avatar, button style.
+8. Behavior Settings — personality, response length, strict mode, custom rules.
+9. Languages — English default everywhere; 80+ language replies on Standard/Pro/
+   Business.
+10. Chatbot Roles — Support, Sales, Knowledge Base, HR, Tech Support, Ask AI,
+    Health & Wellness, Business Advisor, Tutor, or Custom.
+11. Human Handoff (Basic+) — hand a chat to your team when needed.
+12. Conversation History & Export — transcripts; CSV export on Standard/Pro/Business.
+13. Analytics & Performance — query volume, top questions, response time,
+    satisfaction, unanswered rate.
+14. Team Collaboration — invite teammates to manage bots and conversations.
+15. Notifications — alerts for new leads or human-handoff events.
+16. API Access (paid plans) — query your bot via sk-bg- API keys.
+17. Multi-Project Support — multiple separate bots from one account.
+18. Remove Branding (Pro & Business) — fully white-labeled widget.
+19. Secure & Isolated — industry-standard secure sign-in; per-account data isolation.
+20. Voice Input — visitors can speak their question using the widget's microphone
+    instead of typing.
+21. Online / Offline Status — show your bot as Online or Offline to visitors.
 
-2. Embeddable Widget
-   Add the chatbot to any website with one line of HTML. Works on WordPress,
-   Shopify, Webflow, Wix, plain HTML, and React/Next.js/Vue apps.
 
-3. Real-Time Streaming Responses
-   The bot streams its answer word-by-word so users see a reply instantly
-   (available on all paid plans).
+THE CHAT WIDGET — WHAT YOUR VISITORS EXPERIENCE
+-----------------------------------------------
+The embedded chat widget is what your website visitors interact with. They can:
+- Type a question — or SPEAK it using the built-in voice input (microphone button).
+- Watch answers stream in real time, word by word.
+- Tap suggested Quick Questions to get started fast.
+- Rate any answer with thumbs up / thumbs down (Helpful / Not helpful).
+- Copy any answer with one click.
+- Maximize / restore the chat window for a bigger view.
+- Ask to speak to a human — the bot can offer a handoff and collect their email so
+  your team follows up (Basic plan and above).
+- See whether the bot is Online or Offline.
+The widget shows a small "Powered by BotPlexus" label, which you can remove on the
+Pro and Business plans for a fully white-labeled look.
 
-4. Full Customization
-   - 14 color themes (Default, Dark, Ocean, Sunset, Forest, Rose, Midnight,
-     Purple, Teal, Amber, Slate, Neon, Sakura, Coffee)
-   - Custom bot name, welcome message, and theme color
-   - Chat button icon, shape, size, and glow
-   - Upload a custom avatar image
-   - Advanced custom colors (Pro and Business)
 
-5. Behavior Settings
-   - Personality: Friendly, Formal, Concise, or Supportive
-   - Response length: Short, Medium, or Detailed
-   - Strict Mode (answer only from your content)
-   - Topics to avoid and custom system instructions
+ALL DASHBOARD PAGES & HOW TO NAVIGATE
+-------------------------------------
+After logging in you land in the dashboard (URLs start with /app). Use the left
+sidebar to switch projects and open any page below. Here is every page, what it
+does, and how to reach it:
 
-6. Languages
-   English is the default reply language on every plan. Multi-language replies
-   (the bot answering in 80+ world languages regardless of what the user types)
-   are available on the Standard, Pro, and Business plans.
+• Embedded Widget  →  /app/widget  (sidebar: "Embedded Widget")
+  Set your bot name, welcome message, and theme; copy the embed snippet; see your
+  Project ID; and check whether the widget is live on the web ("Active"/"Not detected").
 
-7. Chatbot Roles
-   Pick a role that shapes behavior: Customer Support, Sales Assistant,
-   Knowledge Base, HR Assistant, Tech Support, Ask AI, Health & Wellness,
-   Business Advisor, Tutor/Educator, or a fully Custom Role.
+• Customization  →  /app/customization  (sidebar: "Customization")
+  Fine-tune the chat button (icon, shape, size, glow), pick a chat theme, set the
+  primary color, advanced custom colors, and upload an avatar.
 
-8. Human Handoff (Basic plan and above)
-   When the bot can't help or the user asks for a person, it can hand the
-   conversation off to your team.
+• Train (File Upload)  →  /app/upload  (sidebar: "Train (File Upload)")
+  Add knowledge — upload PDF/DOCX/TXT files or import content from a website URL.
+  View, manage, and delete your documents here. This is where you "train" your bot.
 
-9. Conversation History & Export
-   Every chat is saved. View full transcripts in the dashboard and filter by
-   date. CSV export is available on Standard, Pro, and Business plans.
+• Behavior  →  /app/behavior  (sidebar: "Behavior")
+  Set personality, response length, reply language, emoji use, Strict Mode,
+  fallback/greeting messages, topics to avoid, chatbot role, and custom instructions.
 
-10. Analytics & Performance
-    Query volume by date range, top questions, average response time,
-    satisfaction ratings (thumbs up/down), and unanswered/fallback rate.
+• Quick Questions  →  /app/quick-questions  (sidebar: "Quick Questions")
+  Define the suggested starter questions shown as clickable chips when a visitor
+  first opens the chat, to guide them to common answers.
 
-11. API Access (paid plans)
-    Create API keys (prefix sk-bg-) to query your chatbot from your own
-    backend or integrations. Key allowance scales with your plan.
+• Query Analytics  →  /app/analytics  (sidebar: "Query Analytics")
+  Total queries, daily volume chart, top questions, and average response time,
+  filtered by last 7 / 30 / 90 days.
 
-12. Multi-Project Support
-    Run multiple separate chatbots from one account — each with its own
-    documents, settings, widget, and analytics. Project allowance scales
-    with your plan.
+• Knowledge Gaps  →  /app/suggestions  (sidebar: "Knowledge Gaps")
+  See questions your bot struggled to answer, so you know exactly what content to
+  add or improve next.
 
-13. Remove Branding (Pro and Business)
-    Remove BotPlexus branding from the widget for a fully white-labeled look.
+• Agentic Bot  →  /app/agent  (sidebar: "Agentic Bot")  — COMING SOON
+  Configure your action-taking agentic bot and its tools (in final testing).
 
-14. Secure & Isolated
-    Industry-standard secure authentication (sign in with Google, GitHub, or
-    email). All data is isolated per account — your documents and conversations
-    are never shared with other users.
+• Templates  →  /app/templates  (sidebar: "Templates")
+  Start fast with pre-built bot setups for common use cases.
+
+• Integrations  →  /app/integrations  (sidebar: "Integrations")
+  Connect channels (Slack, WhatsApp) and agentic tools (Calendly, Freshdesk,
+  Zendesk, HubSpot, Jira, Shopify, Google Sheets — tools rolling out with Agentic).
+
+• Business Metrics  →  /app/business  (sidebar: "Business Metrics")
+  Higher-level business insights and trends drawn from your chatbot activity.
+
+• Performance  →  /app/performance  (sidebar: "Performance")
+  Average response time, satisfaction rate (thumbs up/down), and unanswered rate.
+
+• Usage  →  /app/usage  (sidebar: "Usage")
+  Your current plan, query balance (used / total), top-up option, and feature limits.
+
+• Conversations  →  /app/conversations  (sidebar: "Conversations")
+  Browse all chat sessions, read full transcripts, filter by date, and export CSV.
+
+• Leads  →  /app/leads  (sidebar: "Leads")
+  Leads captured by your bot during conversations, ready for follow-up.
+
+• Contacts  →  /app/contacts  (sidebar: "Contacts")
+  Your saved contacts collected through the bot.
+
+• Customers  →  /app/customers  (sidebar: "Customers")
+  Customer profiles and their interaction history.
+
+• Handoffs  →  /app/handoffs  (sidebar: "Handoffs")
+  Conversations handed off to a human, so your team can pick them up (Basic+).
+
+• Webhooks  →  /app/webhooks  (sidebar: "Webhooks")
+  Send chatbot events to your own systems in real time via webhook URLs.
+
+• Actions  →  /app/actions  (sidebar: "Actions")
+  Define custom actions your agentic bot can perform (rolling out with Agentic).
+
+• API Keys  →  /app/api-keys  (sidebar: "API Keys")
+  Create, copy, and revoke API keys (prefix sk-bg-) for programmatic access.
+
+• Team  →  /app/team  (sidebar: "Team")
+  Invite and manage teammates who help run your chatbots.
+
+• Plans & Billing  →  /app/pricing  (sidebar: "Plans & Billing")
+  View plans, upgrade/downgrade, buy a query top-up, and manage your subscription.
+
+• Settings  →  /app/settings  (sidebar: "Settings")
+  Account and project settings, rename projects, profile, support options, and
+  account deletion.
+
+Tip: switch between multiple chatbots using the project selector at the top of
+the dashboard. Each project has its own documents, settings, widget, and analytics.
 
 
 PRICING PLANS (INR, per month)
@@ -115,92 +222,68 @@ PRICING PLANS (INR, per month)
    The discounted "launch price" below is what you pay today.
 
 FREE — ₹0/month (free forever)
-  - 1 chatbot project
-  - 25 queries (one-time starter grant)
-  - Up to 3 documents
-  - URL import + document upload
-  - 1 MB max file size
-  - Community support
+  - 1 project · 25 queries (one-time starter grant) · up to 3 documents
+  - URL import + document upload · 1 MB max file · community support
 
-STARTER — ₹415/mo  →  ₹208/mo (launch price)
-  - 2 projects
-  - 1,000 queries / month
-  - Up to 20 documents
-  - Streaming responses
-  - 1 API key, 25 MB files
-  - Email support
+STARTER — ₹415/mo  →  ₹208/mo (launch)
+  - 2 projects · 1,000 queries/mo · up to 20 documents
+  - Streaming · 1 API key · 25 MB files · email support
 
-BASIC — ₹830/mo  →  ₹415/mo (launch price)
-  - 4 projects
-  - 2,500 queries / month
-  - Up to 40 documents
-  - Everything in Starter + Human Handoff
-  - 2 API keys, 25 MB files
-  - Email support
+BASIC — ₹830/mo  →  ₹415/mo (launch)
+  - 4 projects · 2,500 queries/mo · up to 40 documents
+  - Everything in Starter + Human Handoff · 2 API keys · email support
 
-STANDARD — ₹1,660/mo  →  ₹830/mo (launch price)
-  - 6 projects
-  - 6,000 queries / month
-  - Up to 80 documents
-  - Everything in Basic + Multi-language replies + CSV export
-  - 4 API keys, 50 MB files
-  - Email support
+STANDARD — ₹1,660/mo  →  ₹830/mo (launch)
+  - 6 projects · 6,000 queries/mo · up to 80 documents
+  - Everything in Basic + Multi-language replies + CSV export · 4 API keys · 50 MB
 
-PRO — ₹3,320/mo  →  ₹1,660/mo (launch price)
-  - 8 projects
-  - 15,000 queries / month
-  - Up to 150 documents
-  - Everything in Standard + Agentic Bots (10 tools/project) +
-    Remove Branding + Custom CSS
-  - 10 API keys, 100 MB files
-  - Priority email support
+PRO — ₹3,320/mo  →  ₹1,660/mo (launch)  ★ Most popular
+  - 8 projects · 15,000 queries/mo · up to 150 documents
+  - Everything in Standard + Agentic Bots (10 tools/project — coming soon) +
+    Remove Branding + Custom CSS · 10 API keys · 100 MB · priority email support
 
-BUSINESS — ₹6,640/mo  →  ₹3,320/mo (launch price)
-  - 10 projects
-  - 40,000 queries / month
-  - Up to 500 documents
-  - Everything in Pro + Agentic Bots (50 tools/project)
-  - 50 API keys, 250 MB files
-  - Priority Slack support
+BUSINESS — ₹6,640/mo  →  ₹3,320/mo (launch)
+  - 10 projects · 40,000 queries/mo · up to 500 documents
+  - Everything in Pro + Agentic Bots (50 tools/project — coming soon) ·
+    50 API keys · 250 MB · priority Slack support
 
-TOP-UP — ₹50 (one-time, paid plans)
-  - Adds 100 extra queries to your current balance when you run low,
-    without changing your plan.
+TOP-UP — ₹50 (one-time, paid plans): adds 100 extra queries to your balance
+without changing your plan.
 
-Prices are in Indian Rupees (₹). Payments are processed securely and support
-cards, UPI, net banking, and wallets. Manage or change your plan anytime from
-the Pricing / Plans & Billing page in your dashboard.
+Prices are in Indian Rupees (₹). Pay via cards, UPI, net banking, or wallets.
+Manage your plan anytime from Plans & Billing (/app/pricing).
 
 
 HOW QUERIES WORK
 ----------------
 - A "query" is one question answered by your chatbot.
-- Each plan includes a monthly query allowance that renews every billing cycle.
-- The Free plan includes a one-time 25-query starter grant.
-- If you run out before your renewal, buy a ₹50 top-up (100 queries) or upgrade.
-- You can watch your remaining balance any time on the Usage page.
+- Each paid plan includes a monthly allowance that renews every billing cycle.
+  The Free plan includes a one-time 25-query starter grant.
+- If you run out, buy a ₹50 top-up (100 queries) or upgrade.
+- Watch your balance on the Usage page, shown as used / total (e.g. "120 / 1,000").
 
 
 HOW TO GET STARTED (STEP BY STEP)
 ---------------------------------
-Step 1: Sign up and log in. Your first project is created automatically.
-Step 2: Go to "Upload" (or "Training") and add your knowledge — upload PDF/DOCX/
-        TXT files, or paste a website URL to import its content.
-Step 3: Go to "Embed" to set your bot name, welcome message, and theme.
-Step 4: (Optional) Use "Customization" and "Behavior" to fine-tune appearance,
-        personality, response length, language, and strict mode.
-Step 5: Copy the embed snippet from the Embed page and paste it into your
-        website before the closing </body> tag.
-Step 6: Your chatbot is live. Open your site to see it in action.
+Step 1: Sign up and log in. Your first project is created automatically. Rename
+        it in Settings, or add more projects from the project selector.
+Step 2: Go to Train (File Upload) → /app/upload. Upload your FAQs/docs (PDF/DOCX/
+        TXT) or paste a website URL. BotPlexus processes and indexes each source.
+Step 3: Go to Embedded Widget → /app/widget. Set bot name, welcome message, theme.
+Step 4: Go to Customization → /app/customization to fine-tune button/colors/avatar.
+Step 5: Go to Behavior → /app/behavior to set personality, length, language,
+        strict mode, topics to avoid, role, and custom instructions.
+Step 6: Copy the embed snippet from the Embedded Widget page and paste it into
+        your website's HTML just before the </body> tag.
+Step 7: Your chatbot is live — visit your site to see it in action.
 
-Note: a brand-new bot with no training will politely say information isn't
-available yet — add documents or import a URL first, and it starts answering
-immediately.
+Note: a brand-new bot with no training politely says info isn't available yet —
+add documents or import a URL first and it answers immediately.
 
 
 EMBEDDING THE WIDGET
 --------------------
-Copy the exact snippet from the Embed page in your dashboard. It looks like:
+Copy the exact snippet from the Embedded Widget page. It looks like:
 
   <script
     src="https://botplexus.com/widget.v1.js"
@@ -208,115 +291,294 @@ Copy the exact snippet from the Embed page in your dashboard. It looks like:
     data-api-base="https://botplexus.com">
   </script>
 
-Paste it just before the closing </body> tag. It works on plain HTML,
-WordPress, Shopify (theme.liquid), Webflow, Wix, and React/Next.js/Vue apps.
+Paste it just before the closing </body> tag. Works on:
+- Plain HTML / static sites
+- WordPress
+- Shopify (paste in theme.liquid)
+- Webflow (custom code embed)
+- Wix (HTML embed widget)
+- React / Next.js / Vue apps
+- Any platform that allows custom HTML/JavaScript
 
 
 UPLOADING KNOWLEDGE — TIPS & BEST PRACTICES
 -------------------------------------------
-- Supported file types: PDF, DOCX, TXT (the PDF must contain selectable text,
-  not just scanned images).
+- Supported formats: PDF, DOCX, TXT (PDFs must contain selectable text, not
+  scanned images).
 - URL import: paste a page URL and BotPlexus pulls in its text automatically.
 - Best content: FAQs, product info, how-to guides, policies, onboarding docs.
 - Keep content clear and factual; avoid vague or contradictory info.
 - Upload multiple sources — the bot searches across all of them.
 - New content is usable within seconds of processing.
-- Turn on "Strict Mode" if you want the bot to ONLY answer from your content.
+- You can delete and re-upload at any time from the Train (File Upload) page.
+- Turn on Strict Mode (Behavior) so the bot ONLY answers from your content.
+
+Document limits by plan: Free 3 · Starter 20 · Basic 40 · Standard 80 ·
+Pro 150 · Business 500.
+
+
+CUSTOMIZATION — FULL REFERENCE  (/app/customization)
+----------------------------------------------------
+Bot Name:
+  The name your chatbot introduces itself as. Shown in the chat header and as a
+  label near the chat button. Examples: "Aria", "Max", "SupportBot".
+
+Theme Color:
+  The primary accent color for the chat button, header, and user message bubbles.
+  Use any hex color code (e.g. #6366f1 for indigo).
+
+Welcome Message:
+  The first message the bot shows automatically when a user opens the chat,
+  before they type anything. Keep it friendly and inviting.
+
+Chat Themes:
+  Pre-built color combinations for the whole chat panel: Default (white/indigo),
+  Dark, Ocean, Sunset, Forest, Rose, Midnight, Purple, Teal, Amber, Slate, Neon,
+  Sakura, Coffee.
+
+Button Icon:
+  The icon on the floating chat button: Message, Robot, Sparkle, Zap, Heart, Star,
+  Help, Chat, Smile, Headphones, Shield, Rocket, Phone, Idea, Brain — or upload a
+  custom image.
+
+Button Shape:
+  Circle (default), Rounded rectangle, Square, Triangle, Blob, Teardrop, Notch,
+  or Icon-only.
+
+Button Size:
+  Small (44px), Medium (56px, default), Large (64px), X-Large (76px).
+
+Icon Glow:
+  Adds a colored glow/shadow around the chat button.
+
+Custom Colors (advanced, Pro & Business):
+  Override individual colors for user messages, bot messages, background, and text.
+
+Avatar:
+  Upload a custom image to use as the bot's icon; it's resized to 64×64 automatically.
+
+
+BEHAVIOR SETTINGS — FULL REFERENCE  (/app/behavior)
+---------------------------------------------------
+Personality:
+  Friendly — warm, conversational (default) · Formal — professional, structured ·
+  Concise — brief, direct · Supportive — empathetic, patient.
+
+Response Length:
+  Short — 1–2 sentences (quick FAQs) · Medium — one paragraph (default) ·
+  Detailed — full explanations with lists/examples.
+
+Language:
+  The language the bot replies in regardless of the user's input. English is the
+  default on every plan; selecting another language (80+ available, e.g. Spanish,
+  French, German, Hindi, Arabic, Chinese, Japanese, Korean) takes effect on the
+  Standard, Pro, and Business plans.
+
+Use Emojis:
+  On — occasional emojis · Off (default) — plain text only.
+
+Strict Mode:
+  On — the bot ONLY answers from your content and says so when an answer isn't
+  found (best for factual/compliance use). Off (default) — may also use general
+  AI knowledge.
+
+Fallback Answer:
+  The message shown when no relevant answer is found (with Strict Mode on) or AI
+  is unavailable. Customize it to your brand and point users to another channel.
+
+Greeting Message:
+  What the bot says when a user greets it ("hi", "hello"). The AI keeps the intent
+  while adapting the wording.
+
+Topics to Avoid:
+  Comma-separated topics the bot never discusses; it politely declines and
+  redirects. Example: "politics, religion, competitor products".
+
+Custom Instructions:
+  Free-text rules added to the AI's system prompt — highest priority, overrides
+  other settings on conflict. Up to 2000 characters. Examples:
+  - "Always end responses with a follow-up question."
+  - "Never mention pricing unless the user explicitly asks."
+  - "If a user seems frustrated, offer to connect them with a human agent."
+
+Chatbot Role:
+  Pick a role (Customer Support, Sales Assistant, Knowledge Base, HR Assistant,
+  Tech Support, Ask AI, Health & Wellness, Business Advisor, Tutor/Educator, or
+  Custom) to shape the bot's overall behavior.
+
+
+ANALYTICS — UNDERSTANDING YOUR DATA  (/app/analytics)
+-----------------------------------------------------
+Total Queries: total questions sent to your bot in the selected date range.
+Average Response Time: average seconds from question to finished answer (lower is better).
+Query Volume Chart: queries per day over the period — spot traffic patterns.
+Top Questions: most frequently asked questions — use them to improve your content.
+Date Ranges: filter by last 7, 30, or 90 days.
+
+
+PERFORMANCE METRICS  (/app/performance)
+---------------------------------------
+Average Response Time: how fast the AI replies on average.
+Satisfaction Rate: % of thumbs-up out of all rated messages.
+Unanswered Rate: % of messages that used the fallback (no relevant answer found).
+These show whether your content is sufficient and where to improve.
+
+
+CONVERSATIONS — VIEWING TRANSCRIPTS  (/app/conversations)
+---------------------------------------------------------
+- Filter by date: last 7, 30, or 90 days.
+- Click any session to read the full transcript.
+- See timestamps, response times, and satisfaction ratings.
+- Export a conversation as CSV (Standard, Pro, Business).
+- Each session shows the last message preview, message count, source, and date.
+
+
+API KEYS — PROGRAMMATIC ACCESS  (/app/api-keys)
+-----------------------------------------------
+Use API keys to query your chatbot from your own backend, scripts, or integrations.
+Creating a key: API Keys page → enter a name → Create. Copy it immediately — it's
+shown only once.
+Using a key: send it as a Bearer token —  Authorization: Bearer sk-bg-your-key-here
+Revoking a key: click the trash icon; revoked keys stop working immediately.
+Key prefix: sk-bg-  · Key allowance scales with your plan (1 → 50).
 
 
 FREQUENTLY ASKED QUESTIONS
 --------------------------
+GETTING STARTED & GENERAL
 Q: Do I need coding skills?
-A: No. Adding knowledge and embedding the widget is fully no-code from the
-   dashboard.
+A: No — adding knowledge and embedding the widget is fully no-code.
 
-Q: What does it cost? Is there a free plan?
-A: The Free plan is free forever (1 project, 25 starter queries, 3 documents).
-   Paid plans start at ₹415/mo (₹208/mo during the 50%-off launch offer through
-   June 30, 2026). See the Pricing section above for all tiers.
+Q: How fast can I go live?
+A: Most users have a trained, embedded bot in under 5 minutes.
 
-Q: What payment methods do you accept?
-A: Payments are in Indian Rupees and support cards, UPI, net banking, and
-   wallets through a secure payment gateway.
+Q: How do I find a specific feature/page?
+A: Use the left sidebar — see "All Dashboard Pages & How to Navigate" above for
+   every page and its purpose.
 
-Q: Do my queries reset every month?
-A: Yes — on paid plans your monthly query allowance renews each billing cycle.
-   The Free plan's 25 queries are a one-time starter grant.
+PRICING & BILLING
+Q: Is there really a free plan?
+A: Yes — free forever: 1 project, 25 starter queries, 3 documents, URL import.
 
-Q: What happens if I run out of queries?
-A: Buy a ₹50 top-up (100 extra queries) or upgrade to a higher plan. You can
-   do either instantly from the dashboard.
+Q: What do paid plans cost?
+A: From ₹415/mo (₹208/mo during the 50%-off launch through June 30, 2026).
 
-Q: Can I change or cancel my plan?
-A: Yes. Upgrade, downgrade, or cancel anytime from the Plans & Billing page.
+Q: What payment methods are accepted?
+A: ₹ payments via cards, UPI, net banking, and wallets through a secure gateway.
 
-Q: What languages does the bot support?
-A: English is the default on every plan. Multi-language replies (80+ languages,
-   answering in your chosen language no matter what the user types) are
-   included on the Standard, Pro, and Business plans.
+Q: How does billing/renewal work?
+A: Paid plans are monthly; the query allowance renews each cycle. Upgrade,
+   downgrade, or cancel anytime from Plans & Billing.
 
-Q: What file types can I upload, and can I import a website?
-A: PDF, DOCX, and TXT files, plus direct URL import — both available on every
-   plan, including Free.
+Q: What happens when I run out of queries?
+A: Buy a ₹50 top-up (100 queries) or upgrade — both instant from the dashboard.
 
-Q: How long until uploaded content is ready?
-A: Usually a few seconds to a minute depending on size. The bot uses it
-   immediately after processing.
+Q: Can I get a refund?
+A: For billing/refund questions, contact support from Settings and the team will help.
 
-Q: What happens if a user asks something not in my content?
-A: With Strict Mode on, the bot uses your configured fallback message and does
-   not guess. With Strict Mode off, it can also use general knowledge to help.
+FEATURES & USAGE
+Q: What languages are supported?
+A: English by default on every plan; multi-language replies (80+) on Standard,
+   Pro, and Business.
 
-Q: Can I use one bot on multiple websites / multiple bots?
-A: Yes. The same snippet works on any number of pages, and you can run multiple
-   separate chatbots — project allowance scales from 1 (Free) up to 10 (Business).
+Q: Can I import from a website instead of uploading files?
+A: Yes — URL import is on every plan, including Free.
 
-Q: What are "Agentic Bots"?
-A: Agentic bots can take actions and use connected tools to complete multi-step
-   tasks, not just answer questions. They're available on the Pro and Business
-   plans.
+Q: Can the bot do more than answer questions (Agentic Bots)?
+A: Yes — Agentic Bots take actions and connect to tools like Calendly, Freshdesk,
+   Zendesk, HubSpot, Jira, Shopify, and Google Sheets. This is a Pro & Business
+   feature currently in final testing and rolling out soon.
 
-Q: Is the chat history stored, and can I export it?
-A: Yes, all conversations are saved and viewable in the dashboard. CSV export
-   is available on Standard, Pro, and Business plans.
+Q: Why isn't the Agentic Bot / agentic feature available yet?
+A: Agentic Bots are still under testing to make sure they're reliable and secure,
+   and they will be available soon. Pro and Business plans get access first.
+   Everything else — FAQ/knowledge bots, all channels, customization, analytics —
+   is fully available today.
 
-Q: Is my data secure?
-A: Yes. Data is stored securely with per-account isolation — your documents and
-   conversations are never shared with other users. Sign-in uses industry-
-   standard secure authentication.
+Q: Can I put the bot on Slack or WhatsApp?
+A: Yes — in addition to the website widget, connect it to Slack and WhatsApp.
 
-Q: Can I white-label / remove BotPlexus branding?
-A: Branding removal is available on the Pro and Business plans. On every plan
-   you can set a custom bot name, avatar, colors, and welcome message.
+Q: Can the bot capture leads?
+A: Yes — it collects visitor details during a chat and saves them under Leads/Contacts.
+
+Q: Can a human take over a conversation?
+A: Yes — Human Handoff (Basic+) passes a chat to your team; see the Handoffs page.
+
+Q: Can I add teammates?
+A: Yes — invite team members from the Team page.
+
+Q: How accurate is it? Will it make things up?
+A: It answers from your content first. Turn on Strict Mode and it never guesses —
+   if the answer isn't in your content it uses your fallback message.
+
+Q: Can I see what the bot couldn't answer?
+A: Yes — the Performance page shows your unanswered rate, and Knowledge Gaps shows
+   the specific questions to address.
+
+Q: Does it work on mobile?
+A: Yes — the widget is fully responsive on phones, tablets, and desktops.
+
+Q: Can visitors talk to the bot by voice?
+A: Yes — the widget has a built-in microphone, so visitors can speak their question
+   instead of typing it.
+
+Q: Can I show the bot as offline when I'm not available?
+A: Yes — the bot can display an Online or Offline status to visitors.
+
+Q: Can visitors rate or copy the bot's answers?
+A: Yes — every answer has thumbs up / thumbs down rating and a one-click copy
+   button, and visitors can maximize the chat window for a bigger view.
+
+Q: How many websites/bots can I run?
+A: One snippet works on unlimited pages, and you can run multiple bots — from 1
+   (Free) up to 10 projects (Business).
+
+DATA, SECURITY & PRIVACY
+Q: Is my data secure and private?
+A: Yes — each account's data is fully isolated; documents and conversations are
+   never shared. Sign-in uses industry-standard secure authentication.
+
+Q: Is my content used to train shared AI models?
+A: No — your content only powers your own bot's answers.
+
+Q: Can I delete my data or account?
+A: Yes — delete documents/conversations anytime; account deletion is in Settings.
 
 Q: What AI does BotPlexus use?
-A: BotPlexus uses advanced, enterprise-grade AI language models combined with
-   retrieval over your own content. We fully manage and continuously upgrade the
-   underlying models so you always get the best speed and accuracy — your
-   content is always the primary source of answers.
+A: Advanced, enterprise-grade AI language models combined with retrieval over your
+   own content. We fully manage and continuously upgrade the underlying models —
+   your content is always the primary source of answers.
 
-Q: Does the bot remember the conversation?
-A: Yes, within a single chat session it keeps full context. Separate visits
-   start fresh unless a session ID is passed via the API.
+CUSTOMIZATION & CONTROL
+Q: Can I match the bot to my brand?
+A: Yes — custom name, avatar, colors, themes, welcome message, personality, tone.
+   Pro & Business can remove BotPlexus branding entirely.
 
-Q: How do I let users reach a human?
-A: Human Handoff is built in from the Basic plan upward. You can also add a
-   custom instruction with your support email for any plan.
+Q: Can I control what the bot won't talk about?
+A: Yes — "Topics to avoid" and custom instructions in Behavior settings.
 
-Q: The widget isn't appearing on my site — what should I check?
-A: 1) The snippet is before </body>; 2) data-project-id matches your project;
-   3) the snippet is copied exactly from the Embed page; 4) check the browser
-   console for errors; 5) ensure no Content Security Policy is blocking scripts.
+Q: Can I change settings after it's live?
+A: Yes — all settings (behavior, appearance, documents) update instantly.
+
+TROUBLESHOOTING
+Q: The widget isn't appearing — what should I check?
+A: 1) snippet before </body>; 2) data-project-id matches your project; 3) snippet
+   copied exactly from the Embedded Widget page; 4) check the browser console;
+   5) ensure no Content Security Policy is blocking scripts.
 
 Q: How do I test before going live?
-A: Use the live preview on the Embed page, or place the widget on a staging
-   page first.
+A: Use the live preview on the Embedded Widget page, or place the widget on a
+   staging page first.
+
+Q: My documents aren't answering — why?
+A: Ensure processing finished, the PDF has selectable text (not a scanned image),
+   and your content actually covers the question. Add more content if needed.
 
 
 CONTACT & SUPPORT
 -----------------
 For technical issues, feature requests, or billing questions, use the support
-options on your dashboard Settings page. Support level scales with your plan
+options on your dashboard Settings page. Support scales with your plan
 (community → email → priority email → priority Slack).
 
 ================================================================
