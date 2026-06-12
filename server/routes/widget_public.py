@@ -337,6 +337,10 @@ async def _translate_welcome(message: str, lang_code: str) -> str:
         )
         translated = (resp.choices[0].message.content or "").strip()
         if translated:
+            # Bound the in-memory cache (keyed by message+lang) so a project that
+            # frequently edits its welcome message can't grow it without limit.
+            if len(_welcome_translation_cache) >= 1000:
+                _welcome_translation_cache.clear()
             _welcome_translation_cache[cache_key] = translated
             return translated
     except Exception:
@@ -2123,8 +2127,8 @@ async def widget_query_stream(request: Request, req: WidgetStreamIn) -> Streamin
             )
 
     # ── Tier-aware RAG breadth ────────────────────────────────────────────────
-    # Higher tiers (pro/business/scale/enterprise) get top_k=50 + 100K context;
-    # lower tiers get top_k=10 + 15K context to keep their answers cheap.
+    # Higher tiers (pro/business) get top_k=12 + ~12K context; lower tiers get
+    # top_k=8 + ~6K context to keep their answers cheap. See usage.RAG_TIER_PROFILES.
     _plan = await get_plan_for_user(pool, owner_id)
     rag_profile = get_rag_profile(_plan.get("id"))
 

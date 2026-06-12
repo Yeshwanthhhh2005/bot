@@ -54,21 +54,44 @@ _PENDING_TTL_SECONDS = 5 * 60             # 5 minutes — must finish 2FA quickl
 def _admin_secret() -> str:
     """Resolve the admin JWT signing secret. Lazy so tests can patch env."""
     s = os.environ.get("ADMIN_JWT_SECRET", "").strip()
-    if not s:
-        # In dev, fall back to a process-local random key so a fresh boot at
-        # least works. In production this is dangerous (tokens reset on
-        # restart) so we surface a clear warning.
-        global _DEV_FALLBACK_SECRET
-        try:
-            return _DEV_FALLBACK_SECRET  # type: ignore[name-defined]
-        except NameError:
-            _DEV_FALLBACK_SECRET = secrets.token_urlsafe(48)
+    if s:
+        return s
+
+    # ADMIN_JWT_SECRET not set. Derive a STABLE secret from SUPABASE_JWT_SECRET
+    # so every uvicorn worker (WEB_CONCURRENCY>1) and every restart agree on the
+    # same signing key. Without this, each worker minted its own random key, so
+    # an access token issued by worker A failed validation on worker B ~half the
+    # time behind the load balancer — the intermittent "fetch failed" that
+    # plagued the admin console. SUPABASE_JWT_SECRET is required + validated in
+    # production (see config.validate_production_config), so this path is always
+    # deterministic there.
+    base = (os.environ.get("SUPABASE_JWT_SECRET", "") or "").strip()
+    if base:
+        import hashlib as _hl
+        import hmac as _hm
+        if not getattr(_admin_secret, "_warned_derived", False):
             logger.warning(
-                "ADMIN_JWT_SECRET is not set; using a random in-process fallback. "
-                "Set ADMIN_JWT_SECRET in .env for stable sessions across restarts."
+                "ADMIN_JWT_SECRET is not set; deriving a stable admin signing key "
+                "from SUPABASE_JWT_SECRET. Set a dedicated ADMIN_JWT_SECRET in the "
+                "environment for clean key separation."
             )
-            return _DEV_FALLBACK_SECRET
-    return s
+            _admin_secret._warned_derived = True  # type: ignore[attr-defined]
+        return _hm.new(base.encode(), b"botplexus-admin-jwt-v1", _hl.sha256).hexdigest()
+
+    # Dev-only last resort: a process-local random key. This is NOT stable across
+    # workers or restarts; only reached when neither ADMIN_JWT_SECRET nor
+    # SUPABASE_JWT_SECRET is configured (i.e. local dev).
+    global _DEV_FALLBACK_SECRET
+    try:
+        return _DEV_FALLBACK_SECRET  # type: ignore[name-defined]
+    except NameError:
+        _DEV_FALLBACK_SECRET = secrets.token_urlsafe(48)
+        logger.warning(
+            "Neither ADMIN_JWT_SECRET nor SUPABASE_JWT_SECRET is set; using a "
+            "random in-process admin key. Admin sessions won't survive restarts "
+            "or span multiple workers. Set ADMIN_JWT_SECRET in .env."
+        )
+        return _DEV_FALLBACK_SECRET
 
 
 # ── password hashing ──────────────────────────────────────────────────────────

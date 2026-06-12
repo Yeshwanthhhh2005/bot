@@ -21,10 +21,38 @@ from server.admin_auth import (
     verify_totp,
 )
 from server.database import get_pool
+from server.middleware.rate_limit import SlidingWindowLimiter
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/admin/auth", tags=["admin-auth"])
+
+# Brute-force protection for the highest-privilege surface in the system.
+# Keyed by client IP over a 5-minute window. The admin console is low-traffic
+# (a handful of operators) so a tight cap is safe and still defeats credential
+# / TOTP guessing — neither endpoint is covered by the global RateLimitMiddleware.
+_ADMIN_AUTH_WINDOW_SECONDS = 300
+_ADMIN_LOGIN_MAX_PER_WINDOW = 10
+_ADMIN_2FA_MAX_PER_WINDOW = 10
+_admin_login_limiter = SlidingWindowLimiter(
+    window_secs=_ADMIN_AUTH_WINDOW_SECONDS, key_prefix="rl:admin-login"
+)
+_admin_2fa_limiter = SlidingWindowLimiter(
+    window_secs=_ADMIN_AUTH_WINDOW_SECONDS, key_prefix="rl:admin-2fa"
+)
+
+
+async def _enforce_admin_auth_rate_limit(
+    limiter: SlidingWindowLimiter, bucket: str, limit: int
+) -> None:
+    """Raise 429 when the per-IP attempt limit for an admin auth step is hit."""
+    allowed, retry_after = await limiter.is_allowed(bucket, limit)
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many attempts. Please wait and try again.",
+            headers={"Retry-After": str(retry_after)},
+        )
 
 
 class LoginIn(BaseModel):
@@ -64,6 +92,9 @@ async def login(body: LoginIn, request: Request) -> dict:
 
     Same 401 response for every credential failure to avoid email enumeration.
     """
+    await _enforce_admin_auth_rate_limit(
+        _admin_login_limiter, f"ip:{client_ip(request)}", _ADMIN_LOGIN_MAX_PER_WINDOW
+    )
     pool = await get_pool()
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
@@ -119,6 +150,9 @@ async def login(body: LoginIn, request: Request) -> dict:
 @router.post("/verify-2fa")
 async def verify_2fa(body: Verify2FAIn, request: Request) -> dict:
     """Step 2: exchange pending_token + TOTP code for an access token."""
+    await _enforce_admin_auth_rate_limit(
+        _admin_2fa_limiter, f"ip:{client_ip(request)}", _ADMIN_2FA_MAX_PER_WINDOW
+    )
     payload = decode_token(body.pending_token, expect_kind="pending")
     try:
         admin_id = UUID(payload["sub"])

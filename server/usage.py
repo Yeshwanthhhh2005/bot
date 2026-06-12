@@ -80,15 +80,17 @@ _FREE_PLAN: dict = {
 # stay on the conservative settings — both to control cost and as a real
 # product differentiator.
 #
-# Plans not listed here fall through to the "lower" profile.
-HIGHER_TIER_PLAN_IDS: set[str] = {"pro", "business", "scale", "enterprise"}
+# Plans not listed here fall through to the "lower" profile. Only real, seeded
+# plan ids appear here — the old "scale"/"enterprise" entries were never created
+# in schema.sql, so they matched no rows and were dead weight.
+HIGHER_TIER_PLAN_IDS: set[str] = {"pro", "business"}
 
 # Conversation memory (last-5-pairs history) is a Standard-and-above feature.
-HISTORY_PLAN_IDS: set[str] = {"standard", "pro", "business", "scale", "enterprise"}
+HISTORY_PLAN_IDS: set[str] = {"standard", "pro", "business"}
 
-# Non-English bot reply language is a top-tier feature (the 3 biggest plans).
+# Non-English bot reply language is a Standard-and-above feature.
 # Everyone else's bot defaults to English regardless of the saved language.
-MULTILANG_PLAN_IDS: set[str] = {"standard", "pro", "business", "scale", "enterprise"}
+MULTILANG_PLAN_IDS: set[str] = {"standard", "pro", "business"}
 
 
 async def plan_includes_multilang(pool, user_id: UUID) -> bool:
@@ -384,8 +386,8 @@ async def check_query_limit(pool, user_id: UUID) -> None:
     """Raise HTTP 402 if the user has 0 queries remaining (admins exempt).
 
     On the query-pack model queries are a lifetime balance: ``remaining_queries``
-    on the user's subscriptions row. We auto-create a row with the 15-query
-    free-tier bonus on first call so new signups can ask 15 things before
+    on the user's subscriptions row. We auto-create a row with the 25-query
+    free-tier grant on first call so new signups can ask 25 things before
     being asked to pay.
 
     Admin bypass: users flagged ``is_admin = TRUE`` are never rejected. The
@@ -713,7 +715,8 @@ async def check_agentic_model_allowed(pool, user_id: UUID, model: str) -> None:
         )
     if model == "gpt-5":
         plan = await get_plan_for_user(pool, user_id)
-        if plan.get("name", "Free").lower() != _GPT5_REQUIRED_PLAN:
+        # Gate on the plan id (stable) rather than the display name.
+        if (plan.get("id") or "free").lower() != _GPT5_REQUIRED_PLAN:
             raise _upgrade_error(
                 plan.get("id", "free"),
                 "gpt-5 is only available on the Business plan. Upgrade to use it.",

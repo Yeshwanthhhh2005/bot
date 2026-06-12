@@ -377,6 +377,11 @@ class Settings(BaseSettings):
     # Falls back to the request's base URL when not set — fine for local dev.
     base_url: str = ""
 
+    # Optional bearer token guarding the Prometheus /metrics endpoint. When set,
+    # callers must send it as `Authorization: Bearer <token>` or `?token=<token>`.
+    # Leave empty to keep /metrics open (back-compat with existing scrapers).
+    metrics_token: str = ""
+
     # Production safety toggles
     mock_billing: bool = False
     allow_debug_endpoints: bool = False

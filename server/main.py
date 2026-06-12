@@ -20,6 +20,7 @@ if True:
 
 import asyncio
 import hashlib
+import hmac
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -211,6 +212,19 @@ async def lifespan(_app: FastAPI):
             bool(supabase_url),
         )
 
+    # ── Admin console signing key ─────────────────────────────────────────────
+    # When ADMIN_JWT_SECRET is unset the admin auth layer derives a STABLE key
+    # from SUPABASE_JWT_SECRET (see server.admin_auth._admin_secret), so admin
+    # sessions stay valid across workers/restarts. We still nudge operators to
+    # set a dedicated secret in production for clean key separation.
+    if s.environment == "production" and not (os.getenv("ADMIN_JWT_SECRET", "") or "").strip():
+        logger.warning(
+            "STARTUP_CONFIG_WARNING: ADMIN_JWT_SECRET is not set. Admin tokens will "
+            "be signed with a key derived from SUPABASE_JWT_SECRET (stable, but "
+            "shared with the user JWT secret). Set a dedicated ADMIN_JWT_SECRET for "
+            "clean separation."
+        )
+
     # ── Validate storage backend ──────────────────────────────────────────────
     storage_backend = (getattr(s, "storage_backend", "") or "local").lower()
     if s.environment == "production" and storage_backend == "local":
@@ -267,19 +281,40 @@ async def lifespan(_app: FastAPI):
         logger.info("Database pool closed")
 
 
+def _docs_urls() -> dict:
+    """Expose interactive API docs + the OpenAPI schema in dev/staging only.
+
+    In production, ``/docs``, ``/redoc`` and ``/openapi.json`` leak the entire
+    internal API surface to anyone, so we disable them (override with
+    ALLOW_DEBUG_ENDPOINTS=true if you really need them on a prod box). The
+    production CSP also blocks the Swagger CDN scripts, so /docs wouldn't render
+    there anyway.
+    """
+    try:
+        from server.config import get_settings as _gs
+        _s = _gs()
+        _expose = _s.environment != "production" or bool(
+            getattr(_s, "allow_debug_endpoints", False)
+        )
+    except Exception:
+        _expose = False
+    if _expose:
+        return {"docs_url": "/docs", "redoc_url": "/redoc", "openapi_url": "/openapi.json"}
+    return {"docs_url": None, "redoc_url": None, "openapi_url": None}
+
+
 app = FastAPI(
     title="BotPlexus API",
     description=(
         "AI-powered customer support chatbot platform built on RAG. "
         "Upload documents and get a ready-to-embed chatbot. "
-        "\n\n**Quickstart:** Upload docs → embed → query with GPT-4o → copy the widget embed code."
+        "\n\n**Quickstart:** Upload docs → embed → query → copy the widget embed code."
         "\n\n**Auth:** All `/api/*` endpoints (except `/widget-public/*`) require a Supabase JWT "
         "in the `Authorization: Bearer <token>` header."
     ),
     version="1.0.0",
-    docs_url="/docs",
-    redoc_url="/redoc",
     lifespan=lifespan,
+    **_docs_urls(),
 )
 
 
@@ -650,8 +685,24 @@ def _project_root() -> Path:
 # ----- Phase 7: Prometheus /metrics -----
 
 @app.get("/metrics")
-def metrics():
-    """Phase 7: Prometheus metrics (request count, latency). Scrape this endpoint for monitoring."""
+def metrics(request: Request):
+    """Phase 7: Prometheus metrics (request count, latency). Scrape this endpoint for monitoring.
+
+    When ``METRICS_TOKEN`` is set, the caller must present it as
+    ``Authorization: Bearer <token>`` or ``?token=<token>`` — otherwise the
+    endpoint stays open for back-compat with existing scrapers.
+    """
+    from server.config import get_settings as _gs
+    token = (getattr(_gs(), "metrics_token", "") or "").strip()
+    if token:
+        auth = request.headers.get("authorization", "")
+        provided = (
+            auth[7:].strip()
+            if auth.lower().startswith("bearer ")
+            else request.query_params.get("token", "")
+        )
+        if not provided or not hmac.compare_digest(provided, token):
+            return JSONResponse({"detail": "Unauthorized"}, status_code=401)
     body, content_type = get_metrics()
     from fastapi.responses import Response
     return Response(content=body, media_type=content_type)

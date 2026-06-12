@@ -840,9 +840,9 @@ DO $$ BEGIN
 EXCEPTION WHEN duplicate_column THEN NULL;
 END $$;
 
--- Pro, Business, Scale, Enterprise can create agentic bots
+-- Pro and Business can create agentic bots (scale/enterprise are not seeded)
 UPDATE plans SET allow_agentic = TRUE
-    WHERE id IN ('pro', 'business', 'scale', 'enterprise');
+    WHERE id IN ('pro', 'business');
 
 -- 3. Workspace tools — LLM-callable tool definitions per project
 CREATE TABLE IF NOT EXISTS workspace_tools (
@@ -1273,7 +1273,7 @@ UPDATE plans SET max_agentic_tools_per_project = 0,  max_agentic_calls_per_month
 UPDATE plans SET max_agentic_tools_per_project = 10, max_agentic_calls_per_month = 5000
     WHERE id = 'pro';
 UPDATE plans SET max_agentic_tools_per_project = 50, max_agentic_calls_per_month = 50000
-    WHERE id IN ('business', 'scale', 'enterprise');
+    WHERE id = 'business';
 
 -- =============================================================================
 -- Phase Customer Identity: customers, customer_memory, identity_secret

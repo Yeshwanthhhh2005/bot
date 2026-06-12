@@ -1210,7 +1210,10 @@ async def razorpay_webhook(request: Request) -> dict:
         user_id = await _user_from_razorpay_subscription(pool, sub_entity)
         if user_id:
             await cancel_subscription(pool, user_id)
-            logger.info("razorpay subscription.cancelled: reverted %s to free", user_id)
+            logger.info(
+                "razorpay subscription.cancelled: stopped renewals for %s "
+                "(paid access retained until the query balance runs out)", user_id,
+            )
     elif etype == "subscription.halted":
         user_id = await _user_from_razorpay_subscription(pool, sub_entity)
         if user_id:
@@ -1439,7 +1442,10 @@ async def _handle_subscription_deleted(pool, sub: dict) -> None:
             user_id = None
     if user_id:
         await cancel_subscription(pool, user_id)
-        logger.info("customer.subscription.deleted: reverted %s to free (sub=%s)", user_id, sub_id)
+        logger.info(
+            "customer.subscription.deleted: stopped renewals for %s "
+            "(paid access retained until balance runs out, sub=%s)", user_id, sub_id,
+        )
 
 
 async def _link_session_to_payment_intent(pool, session: dict) -> None:

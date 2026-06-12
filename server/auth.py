@@ -272,6 +272,11 @@ async def _ensure_user_row(user_id: UUID, email: str) -> None:
                    ON CONFLICT (id) DO NOTHING""",
                 user_id, email, str(user_id),
             )
+        # Bound the process-local set so it can't grow without limit over a
+        # long-running worker's lifetime. Re-syncing a dropped id is a cheap,
+        # idempotent no-op (ON CONFLICT DO NOTHING).
+        if len(_synced_user_ids) >= 50_000:
+            _synced_user_ids.clear()
         _synced_user_ids.add(user_id)
     except Exception:
         logger.warning("ensure_user_row failed for %s", user_id, exc_info=True)

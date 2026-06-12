@@ -68,8 +68,27 @@ async function handleUnauthorized(): Promise<string | null> {
 
 async function throwIfResNotOk(res: Response) {
   if (!res.ok) {
-    const text = (await res.text()) || res.statusText;
-    throw new Error(`${res.status}: ${text}`);
+    // Prefer a clean human message from the JSON body's `detail` field; never
+    // surface a raw HTML page or stack trace to the UI. Cap length as a backstop.
+    let message = res.statusText || `Request failed (${res.status})`;
+    try {
+      const text = await res.text();
+      if (text) {
+        try {
+          const body = JSON.parse(text);
+          const detail = body?.detail;
+          if (typeof detail === "string") message = detail;
+          else if (typeof detail?.detail === "string") message = detail.detail;
+          else if (typeof body?.message === "string") message = body.message;
+        } catch {
+          // Non-JSON body (e.g. an HTML error page): use a short, trimmed snippet.
+          message = text.slice(0, 200);
+        }
+      }
+    } catch {
+      // Body already consumed / unreadable — fall back to the status text.
+    }
+    throw new Error(`${res.status}: ${message}`);
   }
 }
 
