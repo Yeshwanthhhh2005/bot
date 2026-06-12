@@ -21,7 +21,7 @@
   //                toggles a full-window panel for an immersive view.
   // 1.3.0 → 1.3.1 maximize hides the floating launcher (no duplicate UI);
   //                closing the panel auto-restores it.
-  const BOTGPT_WIDGET_VERSION = "1.3.2";
+  const BOTGPT_WIDGET_VERSION = "1.3.3";
   try { window.BOTGPT_WIDGET_VERSION = BOTGPT_WIDGET_VERSION; } catch (_) {}
   try { console.log("BotPlexus widget v" + BOTGPT_WIDGET_VERSION + " — voice input prewarmed; set window.BOTGPT_DEBUG_VOICE=true to log timing"); } catch (_) {}
 
@@ -309,17 +309,27 @@
       "#botgpt-root .botgpt-panel.animating-in{animation:botgpt-in .28s cubic-bezier(.22,1,.36,1) both}" +
       "#botgpt-root .botgpt-panel.animating-out{animation:botgpt-out .2s ease-in both}" +
 
-      /* ── MOBILE FULL SCREEN ──
-         Breakpoint bumped from 500 → 768 to cover phones + small tablets.
+      /* ── MOBILE + TABLET FULL SCREEN ──
+         The panel opens edge-to-edge on phones AND tablets, never as the small
+         floating card. Two conditions, OR'd via the media-query comma:
+           1. max-width:768px            → all phones (and ≤768 in general),
+                                            so small desktop windows that were
+                                            already fullscreen keep that behavior.
+           2. max-width:1024px AND
+              pointer:coarse             → tablets (touch devices up to 1024px,
+                                            e.g. iPad portrait at 768–1024). The
+                                            coarse-pointer check keeps narrow
+                                            *desktop* windows (mouse) windowed —
+                                            fullscreen is for mobile/tablet only.
          100dvh (dynamic viewport height) is critical on iOS Safari — using
          100vh leaves the input area trapped behind the URL bar / keyboard.
          Safe-area insets respect the notch and home indicator. */
-      "@media(max-width:768px){" +
+      "@media(max-width:768px),(max-width:1024px) and (pointer:coarse){" +
         "#botgpt-root .botgpt-btn-wrap{bottom:16px;right:16px}" +
         "#botgpt-root .botgpt-panel{top:0;bottom:0;right:0;left:0;width:100vw;max-width:100vw;height:100dvh;max-height:100dvh;border-radius:0;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom);padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right);box-sizing:border-box}" +
         // Spec fix: hide the floating launcher button when the chat panel is
-        // open. Without this, on mobile the launcher floats over the chat UI
-        // because the panel is positioned full-screen. The botgpt-panel-open
+        // open. Without this, on mobile/tablet the launcher floats over the chat
+        // UI because the panel is positioned full-screen. The botgpt-panel-open
         // class is added to root when the panel opens (see open/close toggle).
         "#botgpt-root.botgpt-panel-open .botgpt-btn-wrap{display:none}" +
       "}" +
@@ -357,9 +367,10 @@
       "#botgpt-root .botgpt-maximize:hover{background:rgba(0,0,0,.32);transform:scale(1.08)}" +
       "#botgpt-root .botgpt-maximize:active{transform:scale(.9)}" +
       // Hide the maximize button when the panel is already fullscreen — on
-      // small screens (mobile breakpoint) and on the explicit /embed/<id>
-      // fullscreen mode, there's nothing larger to maximize to.
-      "@media(max-width:500px){#botgpt-root .botgpt-maximize{display:none}}" +
+      // mobile + tablet (same breakpoints as the fullscreen panel above) and on
+      // the explicit /embed/<id> fullscreen mode, there's nothing larger to
+      // maximize to.
+      "@media(max-width:768px),(max-width:1024px) and (pointer:coarse){#botgpt-root .botgpt-maximize{display:none}}" +
       "#botgpt-root.botgpt-fullscreen .botgpt-maximize{display:none}" +
       // Maximized state — same visual treatment as explicit fullscreen, but
       // toggleable. The class lives on `#botgpt-root` so we can use it to
