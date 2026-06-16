@@ -355,9 +355,11 @@ class Settings(BaseSettings):
     # BOTH empty to disable sending (emails are logged/skipped instead).
     brevo_api_key: str = ""
     resend_api_key: str = ""
-    # MUST be an address on a domain you have verified with your email provider
-    # (e.g. noreply@botplexus.com once botplexus.com is verified in Brevo).
-    from_email: str = "BotPlexus <noreply@botplexus.com>"
+    # MUST be a sender verified with your email provider. Currently the Brevo
+    # single-sender-verified address (botplexus@gmail.com). Switch back to
+    # noreply@botplexus.com once botplexus.com is domain-authenticated in Brevo
+    # (DKIM/SPF/DMARC) — that gives far better deliverability for bulk mail.
+    from_email: str = "BotPlexus <botplexus@gmail.com>"
 
     # Trusted proxy IPs for X-Forwarded-Proto inspection (comma-separated).
     # Leave empty to trust all proxies — correct for single-proxy setups like Cloudflare or Railway.
