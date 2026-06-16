@@ -515,6 +515,10 @@ export function listSuppression() {
 export function addSuppression(email: string) {
   return request("POST", "/api/admin/marketing/suppression", { email });
 }
+export function removeSuppression(email: string) {
+  // email is in the path; encode so the '@' and '.' survive routing
+  return request("DELETE", `/api/admin/marketing/suppression/${encodeURIComponent(email)}`);
+}
 
 // ── legacy no-ops kept for API parity with the old mock layer ────────────────
 export function resetDatabase() {
