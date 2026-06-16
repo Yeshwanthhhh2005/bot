@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Plus, Mail, Send, Pause, Upload, FlaskConical, Trash2, ArrowLeft,
-  AlertTriangle, Loader2, ShieldX,
+  AlertTriangle, Loader2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { AdminLayout } from "@/components/layout/AdminLayout";
@@ -20,7 +20,6 @@ import {
   type BatchResult, type Campaign, type CampaignInput,
   listCampaigns, createCampaign, getCampaign, updateCampaign, deleteCampaign,
   importRecipients, startCampaign, pauseCampaign, sendBatch, testCampaign,
-  listSuppression, addSuppression, removeSuppression,
 } from "@/lib/api";
 
 const STATUS_COLOR: Record<string, string> = {
@@ -101,83 +100,7 @@ function MarketingImpl() {
           </CardContent>
         </Card>
       )}
-
-      <SuppressionPanel />
     </AdminLayout>
-  );
-}
-
-// Suppression list: addresses here are SKIPPED by every campaign (they
-// unsubscribed, bounced, or were blocked manually). Removing an address lets
-// it receive campaigns again — handy when a test inbox got auto-suppressed.
-function SuppressionPanel() {
-  const qc = useQueryClient();
-  const { data, isLoading } = useQuery({ queryKey: ["suppression"], queryFn: listSuppression });
-  const [email, setEmail] = useState("");
-
-  const add = useMutation({
-    mutationFn: () => addSuppression(email.trim()),
-    onSuccess: () => { setEmail(""); qc.invalidateQueries({ queryKey: ["suppression"] }); toast.success("Added to suppression list"); },
-    onError: (e) => toast.error((e as Error).message || "Could not add"),
-  });
-  const remove = useMutation({
-    mutationFn: (addr: string) => removeSuppression(addr),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["suppression"] }); toast.success("Removed — this address can receive campaigns again"); },
-    onError: (e) => toast.error((e as Error).message || "Could not remove"),
-  });
-
-  const rows = data?.suppression ?? [];
-
-  return (
-    <Card className="mt-4">
-      <CardContent className="p-5 space-y-3">
-        <div className="flex items-center gap-2">
-          <ShieldX className="h-4 w-4 text-amber-500" />
-          <h3 className="font-semibold text-sm">Suppression list</h3>
-          {data && <Badge variant="secondary" className="text-[10px]">{data.total} blocked</Badge>}
-        </div>
-        <p className="text-[11px] text-muted-foreground">
-          Addresses here are <b>skipped by every campaign</b> (unsubscribed, bounced, or blocked manually).
-          Remove one to let it receive emails again — useful if a test inbox got auto-suppressed.
-        </p>
-
-        <div className="flex gap-2">
-          <Input
-            className="h-9 max-w-xs" placeholder="block an email…" value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter" && email.trim()) add.mutate(); }}
-          />
-          <Button size="sm" variant="outline" onClick={() => add.mutate()} disabled={!email.trim() || add.isPending}>Block</Button>
-        </div>
-
-        <div className="max-h-[260px] overflow-y-auto">
-          <Table>
-            <TableHeader><TableRow><TableHead>Email</TableHead><TableHead>Reason</TableHead><TableHead className="text-right">Action</TableHead></TableRow></TableHeader>
-            <TableBody>
-              {isLoading ? (
-                <TableRow><TableCell colSpan={3} className="text-center py-6"><Loader2 className="h-4 w-4 animate-spin inline" /></TableCell></TableRow>
-              ) : rows.length === 0 ? (
-                <TableRow><TableCell colSpan={3} className="text-center text-muted-foreground py-6 text-sm">No suppressed addresses</TableCell></TableRow>
-              ) : rows.map((r) => (
-                <TableRow key={r.email}>
-                  <TableCell className="text-xs truncate max-w-[220px]">{r.email}</TableCell>
-                  <TableCell><Badge variant="secondary" className="text-[10px]">{r.reason}</Badge></TableCell>
-                  <TableCell className="text-right">
-                    <Button
-                      variant="ghost" size="sm" className="gap-1 text-red-500 h-7"
-                      onClick={() => remove.mutate(r.email)}
-                      disabled={remove.isPending}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" /> Remove
-                    </Button>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-      </CardContent>
-    </Card>
   );
 }
 
@@ -243,7 +166,7 @@ function CampaignDetail({ id, onBack }: { id: string; onBack: () => void }) {
   });
   const imp = useMutation({
     mutationFn: () => importRecipients(id, raw),
-    onSuccess: (r) => { setRaw(""); refetch(); toast.success(`Added ${r.added} · ${r.duplicates} dup · ${r.invalid} invalid · ${r.suppressed} suppressed`); },
+    onSuccess: (r) => { setRaw(""); refetch(); toast.success(`Added ${r.added} · ${r.duplicates} dup · ${r.invalid} invalid`); },
     onError: () => toast.error("Import failed"),
   });
   const test = useMutation({

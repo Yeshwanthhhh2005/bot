@@ -222,14 +222,12 @@ async def import_recipients(cid: UUID, body: RecipientsIn, _c: AdminCaller = Dep
         if not await conn.fetchval("SELECT 1 FROM email_campaigns WHERE id = $1", cid):
             raise HTTPException(404, "Campaign not found")
         parsed, invalid, dups = _parse_recipients(body.raw)
-        added = suppressed_skip = existing_skip = 0
+        added = existing_skip = 0
         if parsed:
             emails = [e for e, _ in parsed]
-            suppressed = {
-                r["email"] for r in await conn.fetch(
-                    "SELECT email FROM email_suppression WHERE email = ANY($1::text[])", emails
-                )
-            }
+            # Only de-dupe WITHIN this campaign. There is no global suppression
+            # list: the same address used in a previous (or deleted) campaign is
+            # treated as brand-new here and will be sent to right away.
             existing = {
                 r["email"] for r in await conn.fetch(
                     "SELECT email FROM email_recipients WHERE campaign_id=$1 AND email = ANY($2::text[])", cid, emails
@@ -237,9 +235,6 @@ async def import_recipients(cid: UUID, body: RecipientsIn, _c: AdminCaller = Dep
             }
             rows = []
             for email, name in parsed:
-                if email in suppressed:
-                    suppressed_skip += 1
-                    continue
                 if email in existing:
                     existing_skip += 1
                     continue
@@ -256,7 +251,7 @@ async def import_recipients(cid: UUID, body: RecipientsIn, _c: AdminCaller = Dep
         "added": added,
         "duplicates": dups + existing_skip,
         "invalid": invalid,
-        "suppressed": suppressed_skip,
+        "suppressed": 0,  # suppression list removed — kept for response shape compat
         "total_now": int(total_now),
     }
 
@@ -345,12 +340,6 @@ async def send_batch(cid: UUID, _c: AdminCaller = Depends(require_roles("super_a
             still = await conn.fetchval("SELECT status FROM email_campaigns WHERE id=$1", cid)
             if still != "sending":
                 break
-            if await conn.fetchval("SELECT 1 FROM email_suppression WHERE email=$1", r["email"]):
-                await conn.execute(
-                    "UPDATE email_recipients SET status='skipped', error='suppressed' WHERE id=$1", r["id"]
-                )
-                skipped += 1
-                continue
             unsub = f"{_base_url()}/api/marketing/unsubscribe?token={r['unsub_token']}"
             html = render_marketing_email(_merge(row["body_html"], r["name"], r["email"]), unsub)
             subject = _merge(row["subject"], r["name"], r["email"])
@@ -407,41 +396,6 @@ async def test_send(cid: UUID, body: TestIn, _c: AdminCaller = Depends(require_r
     return {"ok": True}
 
 
-# ── suppression list ─────────────────────────────────────────────────────────
-@router.get("/suppression")
-async def list_suppression(_c: AdminCaller = Depends(require_roles("super_admin"))) -> dict:
-    pool = await get_pool()
-    async with pool.acquire() as conn:
-        rows = await conn.fetch(
-            "SELECT email, reason, created_at FROM email_suppression ORDER BY created_at DESC LIMIT 500"
-        )
-        total = await conn.fetchval("SELECT count(*) FROM email_suppression")
-    return {"suppression": [dict(r) for r in rows], "total": int(total)}
-
-
-class SuppressIn(BaseModel):
-    email: EmailStr
-
-
-@router.post("/suppression")
-async def add_suppression(body: SuppressIn, _c: AdminCaller = Depends(require_roles("super_admin"))) -> dict:
-    pool = await get_pool()
-    async with pool.acquire() as conn:
-        await conn.execute(
-            "INSERT INTO email_suppression (email, reason) VALUES ($1, 'manual') ON CONFLICT (email) DO NOTHING",
-            str(body.email).lower(),
-        )
-    return {"ok": True}
-
-
-@router.delete("/suppression/{email}")
-async def remove_suppression(email: str, _c: AdminCaller = Depends(require_roles("super_admin"))) -> dict:
-    pool = await get_pool()
-    async with pool.acquire() as conn:
-        await conn.execute("DELETE FROM email_suppression WHERE email = $1", email.lower())
-    return {"ok": True}
-
-
 # ── public unsubscribe ───────────────────────────────────────────────────────
 def _unsub_page(message: str) -> str:
     return (
@@ -465,15 +419,11 @@ async def unsubscribe(token: str = Query(..., min_length=4, max_length=128)) -> 
     async with pool.acquire() as conn:
         rec = await conn.fetchrow("SELECT email FROM email_recipients WHERE unsub_token = $1", token)
         if rec:
-            async with conn.transaction():
-                await conn.execute(
-                    "UPDATE email_recipients SET status='unsubscribed' WHERE unsub_token=$1", token
-                )
-                await conn.execute(
-                    "INSERT INTO email_suppression (email, reason) VALUES ($1, 'unsubscribed') "
-                    "ON CONFLICT (email) DO NOTHING",
-                    rec["email"].lower(),
-                )
+            # No global suppression list anymore — just opt this recipient out of
+            # THIS campaign. A future campaign treats the address as new.
+            await conn.execute(
+                "UPDATE email_recipients SET status='unsubscribed' WHERE unsub_token=$1", token
+            )
         else:
             message = "This unsubscribe link is invalid or has already been processed."
     return HTMLResponse(_unsub_page(message))
