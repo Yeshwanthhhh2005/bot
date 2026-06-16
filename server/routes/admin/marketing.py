@@ -46,7 +46,12 @@ def _base_url() -> str:
 
 def _email_enabled() -> bool:
     from server.config import get_settings
-    return bool((get_settings().resend_api_key or "").strip())
+    s = get_settings()
+    # Brevo is the live provider; Resend is the legacy fallback. Either one being
+    # configured means we can send. (Previously this only checked RESEND_API_KEY,
+    # so after the switch to Brevo the Marketing panel wrongly reported email as
+    # OFF and disabled the Send button even though sending worked via Brevo.)
+    return bool((s.brevo_api_key or "").strip() or (s.resend_api_key or "").strip())
 
 
 def _merge(text: str, name: str, email: str) -> str:
@@ -397,7 +402,7 @@ async def test_send(cid: UUID, body: TestIn, _c: AdminCaller = Depends(require_r
     subject = "[TEST] " + _merge(c["subject"], "there", str(body.email))
     ok, detail = await send_email_tracked(str(body.email), subject, html, from_name=c["from_name"])
     if not ok:
-        msg = "Email is not configured (set RESEND_API_KEY)" if detail == "email_disabled" else detail
+        msg = "Email is not configured (set BREVO_API_KEY)" if detail == "email_disabled" else detail
         raise HTTPException(400, f"Test send failed: {msg}")
     return {"ok": True}
 
