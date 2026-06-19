@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 from datetime import datetime, timezone
 from uuid import UUID
 
@@ -26,7 +27,11 @@ logger = logging.getLogger(__name__)
 _MAX_ATTEMPTS = 3
 # Delay in seconds before retry N (index = attempts count immediately after failure)
 _BACKOFF_SECONDS = [30, 120, 600]
-_POLL_INTERVAL = 30          # seconds between worker wake-ups
+# Seconds between delivery-worker wake-ups. Raised 30 → 1800 (30 min) so an
+# idle database can auto-suspend (Neon free tier sleeps after ~5 min idle); the
+# old 30s poll pinned the DB awake 24/7 and exhausted the monthly compute
+# allowance. Override via WEBHOOK_POLL_SECONDS when real webhook latency matters.
+_POLL_INTERVAL = int(os.getenv("WEBHOOK_POLL_SECONDS", "1800"))
 _ADVISORY_LOCK_ID = 748329158  # unique int for this worker
 
 

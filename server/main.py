@@ -238,11 +238,14 @@ async def lifespan(_app: FastAPI):
 
     # ── Background cleanup: expired pending_turns ─────────────────────────────
     # The dedicated retention worker (below) also evicts expired pending_turns
-    # every hour, but we keep this 5-minute sweep so paused turns can be
-    # recovered/expired more responsively.
+    # every hour. This sweep was every 5 min, but a frequent poll kept the DB
+    # awake 24/7 and burned Neon's monthly compute allowance, so it's now hourly
+    # (override via PENDING_TURNS_SWEEP_SECONDS). The hourly retention worker
+    # covers responsiveness.
+    _pending_sweep_secs = int(os.getenv("PENDING_TURNS_SWEEP_SECONDS", "3600"))
     async def _cleanup_pending_turns() -> None:
         while True:
-            await asyncio.sleep(300)  # every 5 minutes
+            await asyncio.sleep(_pending_sweep_secs)
             try:
                 from server.database import get_pool as _gp
                 _pool = await _gp()

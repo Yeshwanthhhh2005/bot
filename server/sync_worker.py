@@ -7,11 +7,15 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import os
 
 logger = logging.getLogger(__name__)
 
-_POLL_INTERVAL = 300  # auto-sync (URL re-scrape) — every 5 minutes
-_RECOVERY_POLL_INTERVAL = 60  # stuck-doc recovery — every 60s for responsiveness
+# Intervals raised so an idle database can auto-suspend (Neon free tier sleeps
+# after ~5 min idle). The old 300s/60s polls kept the DB awake 24/7 and
+# exhausted the monthly compute allowance. Override via env for faster reaction.
+_POLL_INTERVAL = int(os.getenv("AUTOSYNC_POLL_SECONDS", "1800"))            # 30 min
+_RECOVERY_POLL_INTERVAL = int(os.getenv("RECOVERY_POLL_SECONDS", "1800"))   # 30 min
 _ADVISORY_LOCK_ID = 748329156  # arbitrary unique int for BotPlexus sync worker
 _RECOVERY_LOCK_ID = 748329157  # distinct lock for the recovery worker
 
