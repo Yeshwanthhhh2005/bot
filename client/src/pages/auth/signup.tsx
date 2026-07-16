@@ -10,7 +10,9 @@ import { OAuthButtons } from "@/components/OAuthButtons";
 import { supabase } from "@/lib/supabase";
 import { friendlyAuthError } from "@/lib/authErrors";
 
-const RESEND_SECONDS = 60;
+// Code lifetime shown as a countdown. Must match Supabase's Email OTP
+// expiry (Authentication → Emails), currently 5 minutes.
+const CODE_TTL_SECONDS = 300;
 
 type Errors = Partial<Record<"name" | "business" | "email" | "password" | "confirm" | "terms", string>>;
 
@@ -36,12 +38,14 @@ export default function Signup() {
   const [verifying, setVerifying] = useState(false);
   const [otpError, setOtpError] = useState<string | null>(null);
   const [otpInfo, setOtpInfo] = useState<string | null>(null);
-  const [resendIn, setResendIn] = useState(RESEND_SECONDS);
+  const [resending, setResending] = useState(false);
+  // Seconds left before the emailed code expires — drives the m:ss countdown.
+  const [expiresIn, setExpiresIn] = useState(CODE_TTL_SECONDS);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
     if (mode !== "otp") return;
-    timerRef.current = setInterval(() => setResendIn((s) => (s <= 1 ? 0 : s - 1)), 1000);
+    timerRef.current = setInterval(() => setExpiresIn((s) => (s <= 1 ? 0 : s - 1)), 1000);
     return () => { if (timerRef.current) clearInterval(timerRef.current); };
   }, [mode]);
 
@@ -52,7 +56,7 @@ export default function Signup() {
     if (params.get("preview") === "otp") {
       setEmail((e) => e || "you@example.com");
       setMode("otp");
-      setResendIn(RESEND_SECONDS);
+      setExpiresIn(CODE_TTL_SECONDS);
     }
   }, []);
 
@@ -101,7 +105,7 @@ export default function Signup() {
         return;
       }
       setMode("otp");
-      setResendIn(RESEND_SECONDS);
+      setExpiresIn(CODE_TTL_SECONDS);
       setOtpInfo(`We've sent a 6-digit verification code to ${email.trim()}. It expires in 5 minutes.`);
     } catch (err) {
       setFormError(friendlyAuthError(err));
@@ -136,15 +140,18 @@ export default function Signup() {
   };
 
   const handleResend = async () => {
-    if (resendIn > 0) return;
+    if (resending) return; // guard against double-clicks while the request is in flight
+    setResending(true);
     setOtpError(null); setOtpInfo(null);
     try {
       const { error: rErr } = await supabase.auth.resend({ type: "signup", email: email.trim() });
       if (rErr) throw rErr;
-      setResendIn(RESEND_SECONDS);
+      setExpiresIn(CODE_TTL_SECONDS);
       setOtpInfo("A new code is on its way. It expires in 5 minutes.");
     } catch (err) {
       setOtpError(friendlyAuthError(err));
+    } finally {
+      setResending(false);
     }
   };
 
@@ -269,11 +276,17 @@ export default function Signup() {
                   {verifying ? "Verifying..." : "Verify Email"}
                 </Button>
               </form>
-              <p className="mt-4 text-center text-xs text-muted-foreground">The code stays valid for 5 minutes.</p>
+              <p className="mt-4 text-center text-xs text-muted-foreground">
+                {expiresIn > 0
+                  ? `Your code expires in ${Math.floor(expiresIn / 60)}:${String(expiresIn % 60).padStart(2, "0")}`
+                  : "Your code has expired — request a new one below."}
+              </p>
               <div className="mt-2 text-center text-sm">
-                {resendIn > 0
-                  ? <span className="text-muted-foreground">Didn't get it? You can request a new code in {resendIn}s</span>
-                  : <button type="button" onClick={handleResend} className="font-medium text-primary hover:text-primary/80 transition-colors">Resend Code</button>}
+                <span className="text-muted-foreground">Didn't get it? </span>
+                <button type="button" onClick={handleResend} disabled={resending}
+                  className="font-medium text-primary hover:text-primary/80 transition-colors disabled:opacity-50">
+                  {resending ? "Sending…" : "Resend Code"}
+                </button>
               </div>
               <div className="mt-3 text-center text-sm">
                 <button type="button" onClick={() => { setMode("form"); setOtp(""); setOtpError(null); setOtpInfo(null); }}
