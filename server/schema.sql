@@ -142,7 +142,24 @@ DO $$ BEGIN
     ALTER TABLE users ALTER COLUMN email SET NOT NULL;
 EXCEPTION WHEN others THEN NULL;
 END $$;
-CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email);
+-- email is intentionally NOT unique. One person may hold several Supabase
+-- identities that all carry the same address but have distinct Supabase user
+-- ids (email/password signup + "Continue with Google" + "Continue with GitHub").
+-- We key every user on their Supabase id (the PK), never on email, so a plain
+-- lookup index is all that's needed. A UNIQUE(email) index instead makes the
+-- second such sign-in 500 in /api/auth/me with a duplicate-key violation.
+-- Drop any pre-existing UNIQUE version of this index (from older schemas), then
+-- (re)create it non-unique. Idempotent: a no-op once it's already non-unique.
+DO $$ BEGIN
+    IF EXISTS (
+        SELECT 1 FROM pg_index i
+        JOIN pg_class c ON c.oid = i.indexrelid
+        WHERE c.relname = 'idx_users_email' AND i.indisunique
+    ) THEN
+        DROP INDEX idx_users_email;
+    END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
 
 -- Phase 8: Multi-tenancy - bind projects to users (nullable: default project has user_id = NULL)
 DO $$ BEGIN
