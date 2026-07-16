@@ -119,9 +119,12 @@ export default function Signup() {
     try {
       const { error: vErr } = await supabase.auth.verifyOtp({ email: email.trim(), token: code, type: "signup" });
       if (vErr) {
-        setOtpError(vErr.message.toLowerCase().includes("expired")
-          ? "Your code has expired. Please request a new one."
-          : "Invalid code. Please try again.");
+        // Supabase returns the same error (error_code: otp_expired, "Token has
+        // expired or is invalid") for a *mistyped* code as for a genuinely
+        // expired one — they're indistinguishable by design. So we don't claim
+        // the code "expired" (which pushed users to resend when they'd simply
+        // fat-fingered a digit); we state both possibilities plainly.
+        setOtpError("That code didn't work — it may be mistyped or expired. Re-check the digits, or request a new code below.");
         return;
       }
       setLocation("/app/widget");
@@ -266,10 +269,10 @@ export default function Signup() {
                   {verifying ? "Verifying..." : "Verify Email"}
                 </Button>
               </form>
-              <p className="mt-4 text-center text-xs text-muted-foreground">Your code expires in 5 minutes.</p>
+              <p className="mt-4 text-center text-xs text-muted-foreground">The code stays valid for 5 minutes.</p>
               <div className="mt-2 text-center text-sm">
                 {resendIn > 0
-                  ? <span className="text-muted-foreground">Resend code in {resendIn}s</span>
+                  ? <span className="text-muted-foreground">Didn't get it? You can request a new code in {resendIn}s</span>
                   : <button type="button" onClick={handleResend} className="font-medium text-primary hover:text-primary/80 transition-colors">Resend Code</button>}
               </div>
               <div className="mt-3 text-center text-sm">
