@@ -8,6 +8,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { CHAT_THEMES, MORE_THEMES, getChatTheme } from "@/lib/chat-themes";
+import { parseApiError } from "@/lib/api-error";
 import { FormPageSkeleton } from "@/components/skeletons";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
@@ -367,8 +368,12 @@ export default function Customization() {
         if (data) setAppearance(mergeAppearance(data));
         toast({ title: "Saved", description: "Customizations saved successfully." });
       } else {
-        const errBody = await res.json().catch(() => ({}));
-        toast({ title: "Error", description: (errBody as { detail?: string }).detail || "Failed to save", variant: "destructive" });
+        // Use the shared parser: a 422's `detail` is an array of objects, and
+        // passing that straight to toast() rendered objects as React children
+        // and white-screened the page (hit when saving a premium "More Themes"
+        // theme the backend didn't recognise).
+        const message = await parseApiError(res);
+        toast({ title: "Error", description: message, variant: "destructive" });
       }
     } catch {
       toast({ title: "Error", description: "Failed to save", variant: "destructive" });

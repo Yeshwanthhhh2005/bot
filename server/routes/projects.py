@@ -32,9 +32,34 @@ _AVATAR_URL_RE = re.compile(r"^(?:|https://[^\s]+|data:image/(?:png|jpeg|jpg|gif
 _MAX_AVATAR_LEN = 100_000
 
 # Bug 7 fix: only the supported tokens for these enums are accepted.
+# MUST stay in sync with client/src/lib/chat-themes.ts (CHAT_THEMES + MORE_THEMES).
+# When these drifted, every "More Themes" (premium) id was rejected by the
+# chat_theme validator with a 422, which the dashboard couldn't render — so
+# selecting a premium theme and saving crashed the Customization page.
 ALLOWED_THEMES = {
+    # Base themes (client CHAT_THEMES)
     "default", "dark", "ocean", "sunset", "forest", "rose", "midnight",
     "purple", "teal", "amber", "slate", "neon", "sakura", "coffee",
+    # Premium themes (client MORE_THEMES) — professional / corporate
+    "corporate-navy", "graphite", "royal-blue", "emerald-pro", "burgundy",
+    "steel-blue", "charcoal-gold", "oxford",
+    # dark / moody
+    "obsidian", "carbon", "dracula", "nord", "deep-sea", "wine-noir",
+    "emerald-night", "plum-noir", "midnight-blue", "onyx-rose",
+    # cyan / teal
+    "cyan-pop", "lagoon", "seafoam", "sky-blue", "aqua-mint",
+    # green / nature
+    "sage", "moss", "mint-fresh", "olive", "fern", "jungle",
+    # warm / amber
+    "honey", "citrus", "butter", "caramel", "clay", "cocoa",
+    # orange / red
+    "tangerine", "cherry", "crimson", "coral",
+    # pink / magenta
+    "bubblegum", "blush", "magenta", "flamingo", "fuchsia",
+    # purple / violet
+    "lavender", "violet-pop", "indigo", "grape",
+    # pastel / soft
+    "peach-soft", "periwinkle",
 }
 ALLOWED_ICON_STYLES = {
     "message", "bot", "sparkle", "zap", "heart", "star", "help", "square",
