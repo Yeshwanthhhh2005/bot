@@ -242,9 +242,29 @@ async def get_plan_for_user(pool, user_id: UUID) -> dict:
                           COALESCE(p.max_agentic_tools_per_project, 0) AS max_agentic_tools_per_project,
                           COALESCE(p.max_agentic_calls_per_month, 0) AS max_agentic_calls_per_month
                    FROM subscriptions s
-                   JOIN plans p ON p.id = COALESCE(s.last_paid_plan_id, s.plan_id)
+                   -- Read-time safety net for recurring subscriptions: every
+                   -- successful charge (first + renewals) pushes
+                   -- current_period_end forward, so if it has lapsed and no
+                   -- renewal arrived, the paid plan is over — resolve features
+                   -- against 'free'. The grace window absorbs webhook / dunning
+                   -- lag so an in-flight renewal never downgrades a live payer.
+                   -- NULL period_end (e.g. free tier) is left untouched. The
+                   -- expiry worker + the dashboard endpoints also MATERIALIZE
+                   -- this downgrade (see expire_lapsed_subscription) so the
+                   -- stored row stays consistent for every other reader; this
+                   -- CASE just guarantees correct gating in the window before
+                   -- that write lands.
+                   JOIN plans p ON p.id = CASE
+                        WHEN s.current_period_end IS NOT NULL
+                             AND s.current_period_end < now() - ($2::int * INTERVAL '1 day')
+                             AND NOT s.is_unlimited
+                             AND NOT s.custom_plan
+                             AND NOT s.payg_enabled
+                        THEN 'free'
+                        ELSE COALESCE(s.last_paid_plan_id, s.plan_id)
+                   END
                    WHERE s.user_id = $1""",
-                user_id,
+                user_id, _lapse_grace_days(),
             )
         if not row:
             plan = dict(_FREE_PLAN)
@@ -312,6 +332,110 @@ async def get_query_balance(pool, user_id: UUID) -> dict:
 def invalidate_plan_cache(user_id: UUID) -> None:
     """Remove a user's plan from the cache (call after subscription changes)."""
     _get_plan_cache().delete(str(user_id))
+
+
+def _lapse_grace_days() -> int:
+    """Grace period (days) after current_period_end before a lapsed paid
+    subscription is treated as expired. Configurable; defaults to 3."""
+    try:
+        from server.config import get_settings
+        return max(0, int(getattr(get_settings(), "subscription_lapse_grace_days", 3) or 0))
+    except Exception:
+        return 3
+
+
+# Predicate shared by the single-user self-heal and the bulk sweep. A row is
+# "lapsed" when it's a real paid tier (not free / not the top-up SKU), its
+# billing period ended more than the grace window ago, and it isn't one of the
+# admin-granted open-ended arrangements (unlimited / custom / pay-as-you-go).
+# Rows already marked 'expired' are skipped so the UPDATE is a no-op once done.
+_LAPSED_SUBSCRIPTION_PREDICATE = """
+    plan_id NOT IN ('free', 'topup')
+    AND current_period_end IS NOT NULL
+    AND current_period_end < now() - ($1::int * INTERVAL '1 day')
+    AND NOT is_unlimited
+    AND NOT custom_plan
+    AND NOT payg_enabled
+    AND status <> 'expired'
+"""
+
+# Columns written when a subscription is expired. Downgrade to free, drop the
+# gateway subscription ids (the mandate is no longer charging us), and forfeit
+# the leftover cycle balance — same use-it-or-lose-it rule as a renewal reset,
+# and it avoids the "Free plan with 900 queries" dashboard inconsistency that a
+# plan_id-only downgrade would create. last_paid_plan_id is cleared so feature
+# gating (get_plan_for_user's COALESCE) resolves to free; the full purchase
+# history is still preserved in the transactions table.
+_EXPIRE_SET_CLAUSE = """
+    SET plan_id = 'free',
+        last_paid_plan_id = NULL,
+        status = 'expired',
+        remaining_queries = 0,
+        razorpay_subscription_id = NULL,
+        stripe_subscription_id = NULL,
+        updated_at = now()
+"""
+
+
+async def expire_lapsed_subscription(pool, user_id: UUID) -> bool:
+    """Self-heal one user: if their paid billing period lapsed past the grace
+    window without a renewal, materialize the downgrade to free.
+
+    Idempotent (the ``status <> 'expired'`` guard makes a repeat call a no-op)
+    and safe to call on the read path — non-lapsed users match zero rows. Call
+    this from the dashboard endpoints so the very next page load reflects the
+    real state; the hourly sweep covers users who never open the dashboard.
+    Returns True when a row was actually expired.
+    """
+    grace = _lapse_grace_days()
+    try:
+        async with pool.acquire() as conn:
+            row = await conn.fetchrow(
+                f"""UPDATE subscriptions
+                    {_EXPIRE_SET_CLAUSE}
+                    WHERE user_id = $2
+                      AND ({_LAPSED_SUBSCRIPTION_PREDICATE})
+                    RETURNING user_id""",
+                grace, user_id,
+            )
+    except Exception as e:
+        logger.warning("expire_lapsed_subscription: failed for %s: %s", user_id, e)
+        return False
+    if row is not None:
+        invalidate_plan_cache(user_id)
+        logger.info("expire_lapsed_subscription: downgraded %s to free (billing period lapsed)", user_id)
+        return True
+    return False
+
+
+async def expire_all_lapsed_subscriptions(pool) -> int:
+    """Bulk sweep: downgrade every paid subscription whose billing period has
+    lapsed past the grace window. Runs from the hourly retention worker so
+    subscriptions expire even for users who never revisit the dashboard.
+
+    Returns the number of rows expired. Invalidates each affected user's plan
+    cache so a freshly-expired account doesn't serve a stale paid plan.
+    """
+    grace = _lapse_grace_days()
+    try:
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(
+                f"""UPDATE subscriptions
+                    {_EXPIRE_SET_CLAUSE}
+                    WHERE ({_LAPSED_SUBSCRIPTION_PREDICATE})
+                    RETURNING user_id""",
+                grace,
+            )
+    except Exception as e:
+        logger.warning("expire_all_lapsed_subscriptions: sweep failed: %s", e)
+        return 0
+    for r in rows:
+        invalidate_plan_cache(r["user_id"])
+    if rows:
+        logger.info(
+            "expire_all_lapsed_subscriptions: downgraded %d lapsed subscription(s) to free", len(rows)
+        )
+    return len(rows)
 
 
 async def _has_unlimited_access(pool, user_id: UUID) -> bool:

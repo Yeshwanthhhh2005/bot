@@ -41,7 +41,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import Literal
 from uuid import UUID
 
@@ -75,6 +75,7 @@ from server.usage import (
     credit_payg_wallet,
     credit_queries,
     credit_topup,
+    expire_lapsed_subscription,
     get_plan_for_user,
     get_query_balance,
     mark_subscription_past_due,
@@ -431,6 +432,9 @@ async def get_usage(current_user: TokenData = Depends(get_current_user)) -> dict
     except RuntimeError:
         raise HTTPException(503, detail="Database not available")
 
+    # Self-heal a lapsed subscription before reading, so status / balance /
+    # feature flags below all reflect the downgrade in the same response.
+    await expire_lapsed_subscription(pool, current_user.user_id)
     sub_row = await _get_or_create_subscription(pool, current_user.user_id)
     plan = await get_plan_for_user(pool, current_user.user_id)
     balance = await get_query_balance(pool, current_user.user_id)
@@ -489,6 +493,10 @@ async def get_subscription(current_user: TokenData = Depends(get_current_user)) 
         pool = await get_pool()
     except RuntimeError:
         raise HTTPException(503, detail="Database not available")
+    # Self-heal: if this user's paid billing period has lapsed past the grace
+    # window, materialize the downgrade to free NOW so the row is consistent for
+    # this response and every other reader (quota checks, analytics, the widget).
+    await expire_lapsed_subscription(pool, current_user.user_id)
     sub_row = await _get_or_create_subscription(pool, current_user.user_id)
     if not sub_row:
         return {
@@ -499,7 +507,25 @@ async def get_subscription(current_user: TokenData = Depends(get_current_user)) 
 
     plan_id = sub_row["plan_id"]
     status = sub_row["status"]
+    plan_name = sub_row["plan_name"]
     period_end = sub_row["current_period_end"]
+    remaining_queries = int(sub_row["remaining_queries"])
+
+    # Defence-in-depth mirror of expire_lapsed_subscription: if the materializing
+    # UPDATE above didn't land (e.g. a transient DB error on that call), still
+    # report a lapsed paid subscription as expired/free — and zero the displayed
+    # balance so we never render the "Free plan with 900 queries" inconsistency.
+    grace_days = int(getattr(get_settings(), "subscription_lapse_grace_days", 3) or 0)
+    if (
+        plan_id not in ("free", TOPUP_PLAN_ID)
+        and period_end is not None
+        and period_end < datetime.now(timezone.utc) - timedelta(days=grace_days)
+        and not sub_row["is_unlimited"]
+        and not sub_row["custom_plan"]
+        and not sub_row["payg_enabled"]
+    ):
+        plan_id, plan_name, status, remaining_queries = "free", "Free", "expired", 0
+
     # An active paid subscription is anything that isn't the free trial.
     is_subscription = plan_id != "free" and plan_id != TOPUP_PLAN_ID and status == "active"
 
@@ -516,12 +542,12 @@ async def get_subscription(current_user: TokenData = Depends(get_current_user)) 
     )
 
     return {
-        "plan": sub_row["plan_name"],
+        "plan": plan_name,
         "plan_id": plan_id,
         "status": status,
         "is_subscription": is_subscription,
         "stripe_customer_id": sub_row["stripe_customer_id"],
-        "remaining_queries": int(sub_row["remaining_queries"]),
+        "remaining_queries": remaining_queries,
         "total_queries_purchased": int(sub_row["total_queries_purchased"]),
         "current_period_end": period_end.isoformat() if period_end else None,
         "days_until_renewal": days_until_renewal,
@@ -1149,10 +1175,19 @@ async def _grant_subscription_cycle(pool, sub: dict, *, payment_id: str, amount:
         logger.info("razorpay charge %s already processed — skipping reset (idempotent)", payment_id)
         return False
 
+    period_start = _ts_to_dt(sub.get("current_start"))
+    period_end = _ts_to_dt(sub.get("current_end"))
+    if period_end is None:
+        # Razorpay occasionally omits current_end on the first-charge payload.
+        # Without a period anchor the lapse/expiry logic could never fire, so
+        # fall back to ~one month from the cycle start (31 days, so we never
+        # expire a live payer early). A later renewal charge overwrites this
+        # with the gateway's real current_end.
+        period_end = (period_start or datetime.now(timezone.utc)) + timedelta(days=31)
     await activate_subscription(
         pool, user_id, plan_id, queries,
-        period_start=_ts_to_dt(sub.get("current_start")),
-        period_end=_ts_to_dt(sub.get("current_end")),
+        period_start=period_start,
+        period_end=period_end,
         stripe_subscription_id=None,
     )
     # Persist the Razorpay subscription id so cancel/past-due lookups resolve.

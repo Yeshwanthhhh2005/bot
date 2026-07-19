@@ -398,6 +398,12 @@ class Settings(BaseSettings):
     # Forces ES256 / RS256 / Supabase JWKS path — recommended for production.
     require_asymmetric_jwt: bool = False
 
+    # Days past current_period_end before a lapsed paid subscription (one whose
+    # renewal charge never arrived) is downgraded to free. The grace absorbs
+    # webhook / dunning lag so an in-flight renewal never briefly downgrades a
+    # live payer. 0 = expire exactly at period end (no grace).
+    subscription_lapse_grace_days: int = 3
+
 
 class ConfigValidationError(RuntimeError):
     """Raised at startup when production config is unsafe to launch with."""

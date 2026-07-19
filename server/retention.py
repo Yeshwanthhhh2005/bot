@@ -111,6 +111,18 @@ async def _run_once(pool) -> None:
             except Exception:
                 pass
 
+            # Downgrade paid subscriptions whose billing period lapsed without a
+            # renewal. Runs here (under the advisory lock, hourly) so it catches
+            # users who never revisit the dashboard; the billing endpoints
+            # self-heal on demand for everyone else.
+            try:
+                from server.usage import expire_all_lapsed_subscriptions
+                expired = await expire_all_lapsed_subscriptions(pool)
+                if expired:
+                    total["subscriptions_expired"] = expired
+            except Exception:
+                logger.exception("retention: subscription expiry sweep failed")
+
             if total:
                 logger.info(
                     "retention: purge completed at %s — %s",
