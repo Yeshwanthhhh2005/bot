@@ -26,6 +26,19 @@ export function friendlyAuthError(err: unknown): string {
   if (raw.includes("for security purposes") || raw.includes("rate limit") ||
       raw.includes("too many") || raw.includes("over_email_send_rate_limit"))
     return "Too many attempts. Please wait a minute and try again.";
+  // Reused / breached passwords (Supabase leaked-password protection via
+  // HaveIBeenPwned — enabled by default on newer projects). These come back as
+  // "Password is known to be weak and easy to guess" / a pwned-password error
+  // and must NOT collapse to the generic fallback, or the user has no idea why
+  // their reset "just fails".
+  if (raw.includes("known to be weak") || raw.includes("easy to guess") ||
+      raw.includes("pwned") || raw.includes("data breach") || raw.includes("leaked") ||
+      raw.includes("weak_password"))
+    return "That password showed up in a known data breach. Please choose a stronger, more unique password.";
+  // Recovery: Supabase rejects reusing the current password.
+  if (raw.includes("should be different") || raw.includes("different from the old") ||
+      raw.includes("same as the old") || raw.includes("same_password"))
+    return "Your new password must be different from your current one.";
   if (raw.includes("password should be") || raw.includes("password must") || raw.includes("weak password"))
     return "Password must be at least 8 characters.";
   if (raw.includes("unable to validate email") || raw.includes("invalid email") || raw.includes("invalid format"))

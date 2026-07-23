@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { Link, useLocation } from "wouter";
 import { motion } from "framer-motion";
-import { ArrowRight, KeyRound, CheckCircle2 } from "lucide-react";
+import { ArrowRight, KeyRound, CheckCircle2, Eye, EyeOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -20,6 +20,7 @@ export default function ResetPassword() {
   const [hasSession, setHasSession] = useState<boolean | null>(null); // null = still checking
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
+  const [showPw, setShowPw] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [done, setDone] = useState(false);
@@ -51,8 +52,12 @@ export default function ResetPassword() {
       setDone(true);
       setTimeout(() => setLocation("/app/widget"), 1600);
     } catch (err) {
+      // Surface the real reason in the console so a "something went wrong" is
+      // actually diagnosable (leaked-password, same-password, expired link…).
+      console.error("reset-password: updateUser failed:", err);
       const raw = (err instanceof Error ? err.message : "").toLowerCase();
-      if (raw.includes("session") || raw.includes("missing") || raw.includes("expired")) {
+      if (raw.includes("session") || raw.includes("missing") || raw.includes("expired") ||
+          raw.includes("not authenticated") || raw.includes("jwt")) {
         setError("This reset link is invalid or has expired. Request a new one from the login page.");
       } else {
         setError(friendlyAuthError(err));
@@ -113,18 +118,28 @@ export default function ResetPassword() {
               <form className="space-y-5" onSubmit={handleSubmit}>
                 <div>
                   <Label htmlFor="password" className="text-muted-foreground">New password</Label>
-                  <div className="mt-1">
-                    <Input id="password" type="password" required minLength={8} value={password}
+                  <div className="mt-1 relative">
+                    <Input id="password" type={showPw ? "text" : "password"} required minLength={8} value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      className="bg-background border-input h-11 rounded-lg focus-visible:ring-primary/50" placeholder="••••••••" autoFocus />
+                      className="bg-background border-input h-11 rounded-lg focus-visible:ring-primary/50 pr-10" placeholder="••••••••" autoFocus />
+                    <button type="button" onClick={() => setShowPw((v) => !v)} tabIndex={-1}
+                      aria-label={showPw ? "Hide password" : "Show password"}
+                      className="absolute inset-y-0 right-0 flex items-center pr-3 text-muted-foreground hover:text-foreground transition-colors">
+                      {showPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
                   </div>
                 </div>
                 <div>
                   <Label htmlFor="confirm" className="text-muted-foreground">Confirm new password</Label>
-                  <div className="mt-1">
-                    <Input id="confirm" type="password" required minLength={8} value={confirm}
+                  <div className="mt-1 relative">
+                    <Input id="confirm" type={showPw ? "text" : "password"} required minLength={8} value={confirm}
                       onChange={(e) => setConfirm(e.target.value)}
-                      className="bg-background border-input h-11 rounded-lg focus-visible:ring-primary/50" placeholder="••••••••" />
+                      className="bg-background border-input h-11 rounded-lg focus-visible:ring-primary/50 pr-10" placeholder="••••••••" />
+                    <button type="button" onClick={() => setShowPw((v) => !v)} tabIndex={-1}
+                      aria-label={showPw ? "Hide password" : "Show password"}
+                      className="absolute inset-y-0 right-0 flex items-center pr-3 text-muted-foreground hover:text-foreground transition-colors">
+                      {showPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
                   </div>
                 </div>
 
