@@ -143,7 +143,8 @@ async def _fetch_plan(pool, plan_id: str) -> dict | None:
         row = await conn.fetchrow(
             """SELECT id, name, queries_included, price_usd_cents, price_inr_paise,
                       stripe_price_id_usd, stripe_price_id_inr, is_one_time, is_addon,
-                      razorpay_plan_id, discount_percent, discount_label, discount_until
+                      razorpay_plan_id, razorpay_plan_amount_paise,
+                      discount_percent, discount_label, discount_until
                FROM plans WHERE id = $1 AND active = TRUE""",
             plan_id,
         )
@@ -842,21 +843,43 @@ async def _assert_topup_eligible(pool, user_id: UUID) -> dict:
 # ── Razorpay: subscription checkout + top-up order + verify ────────────────────
 
 async def _ensure_razorpay_plan(pool, plan: dict) -> str:
-    """Return the Razorpay Plan id for a tier, creating + caching it on first use."""
-    existing = plan.get("razorpay_plan_id")
-    if existing:
-        return existing
+    """Return the Razorpay Plan id for a tier at its CURRENT effective price.
+
+    Razorpay subscription Plans are immutable — the amount is baked in at
+    creation. So we cache the plan id together with the amount it was minted for
+    (``razorpay_plan_amount_paise``) and reuse it ONLY while that amount still
+    matches what we'd charge today. The effective amount is derived live from
+    ``price_inr_paise`` + the plan's discount (``_discounted`` → ``_disc_pct``,
+    which auto-zeros an expired ``discount_until``). The moment the effective
+    price changes — a discount is enabled, edited, or auto-expires — the cached
+    amount stops matching and we mint a fresh plan at the new price.
+
+    This is what keeps Razorpay in lock-step with the pricing shown everywhere
+    else: without the amount check, a plan created while a 50%-off offer was live
+    kept charging the discounted amount long after the offer ended.
+    """
     amount_paise = _discounted(int(plan["price_inr_paise"] or 0), plan)
     if amount_paise <= 0:
         raise HTTPException(400, detail="Plan has no INR price configured")
+
+    existing_id = plan.get("razorpay_plan_id")
+    existing_amount = plan.get("razorpay_plan_amount_paise")
+    if existing_id and existing_amount is not None and int(existing_amount) == amount_paise:
+        return existing_id
+
     rzp_plan_id = await razorpay_client.create_plan(
         name=f"{plan['name']} (monthly)",
         amount_paise=amount_paise,
-        notes={"plan_id": plan["id"], "queries_included": str(plan["queries_included"])},
+        notes={
+            "plan_id": plan["id"],
+            "queries_included": str(plan["queries_included"]),
+            "amount_paise": str(amount_paise),
+        },
     )
     async with pool.acquire() as conn:
         await conn.execute(
-            "UPDATE plans SET razorpay_plan_id = $1 WHERE id = $2", rzp_plan_id, plan["id"]
+            "UPDATE plans SET razorpay_plan_id = $1, razorpay_plan_amount_paise = $2 WHERE id = $3",
+            rzp_plan_id, amount_paise, plan["id"],
         )
     return rzp_plan_id
 

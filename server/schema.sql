@@ -571,6 +571,13 @@ DO $$ BEGIN ALTER TABLE plans ADD COLUMN discount_label TEXT; EXCEPTION WHEN dup
 -- Optional discount expiry date (inclusive). When set and past, the discount
 -- auto-disables everywhere (charges + display) via _disc_pct().
 DO $$ BEGIN ALTER TABLE plans ADD COLUMN discount_until DATE; EXCEPTION WHEN duplicate_column THEN NULL; END $$;
+-- The exact amount (paise) the cached razorpay_plan_id was created for. Razorpay
+-- subscription Plans are immutable, so we key the cache on the charged amount:
+-- when the effective price changes (a discount is enabled OR auto-expires when
+-- discount_until passes), this stops matching and _ensure_razorpay_plan() creates
+-- a fresh plan at the new amount. Without it, a plan minted during a now-ended
+-- offer kept charging the discounted price. NULL = unknown → always recreate.
+DO $$ BEGIN ALTER TABLE plans ADD COLUMN razorpay_plan_amount_paise INT; EXCEPTION WHEN duplicate_column THEN NULL; END $$;
 
 -- Recreate subscriptions FK to new plans table
 DO $$ BEGIN

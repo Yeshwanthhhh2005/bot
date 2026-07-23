@@ -218,10 +218,13 @@ async def update_plan(
     if not sets:
         raise HTTPException(400, "Nothing to update")
 
-    # Razorpay subscription plans are immutable. Clearing the cached id forces
-    # the next subscriber's checkout to create a fresh plan at the new amount.
+    # Razorpay subscription plans are immutable. Clearing the cached id + amount
+    # forces the next subscriber's checkout to mint a fresh plan at the new price.
+    # (_ensure_razorpay_plan also self-heals via the amount check, so this is the
+    # belt to that suspenders — an immediate reset the instant pricing changes.)
     if pricing_changed:
         sets.append("razorpay_plan_id = NULL")
+        sets.append("razorpay_plan_amount_paise = NULL")
 
     params.append(plan_id)
     sql = f"UPDATE plans SET {', '.join(sets)} WHERE id = ${len(params)} RETURNING name"
