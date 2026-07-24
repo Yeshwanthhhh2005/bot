@@ -29,14 +29,37 @@ export default function ResetPassword() {
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === "PASSWORD_RECOVERY" || session) setHasSession(true);
     });
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      if (session) setHasSession(true);
-      else {
-        // Give detectSessionInUrl a moment to parse the recovery token from the
-        // URL; if no session appears, the link is invalid/expired.
-        setTimeout(() => setHasSession((v) => (v === null ? false : v)), 1800);
-      }
-    });
+
+    // Recovery links can arrive in three shapes — handle all so a reset never
+    // silently dead-ends:
+    //   1. ?token_hash=…&type=recovery → verifyOtp. The reliable path: it needs
+    //      NO PKCE verifier from localStorage, so it works even when the link is
+    //      opened on a different device/browser or after a cross-origin redirect.
+    //   2. ?code=…                     → PKCE, exchanged by detectSessionInUrl
+    //      (only works in the same browser that requested the reset).
+    //   3. #access_token=…             → implicit, parsed by detectSessionInUrl.
+    const params = new URLSearchParams(window.location.search);
+    const tokenHash = params.get("token_hash");
+    const linkErr = params.get("error_description") || params.get("error");
+
+    if (linkErr) {
+      console.error("reset-password: link error:", linkErr);
+      setHasSession(false);
+    } else if (tokenHash) {
+      supabase.auth
+        .verifyOtp({ token_hash: tokenHash, type: "recovery" })
+        .then(({ error: vErr }) => {
+          if (vErr) { console.error("reset-password: verifyOtp failed:", vErr); setHasSession(false); }
+          else setHasSession(true);
+        });
+    } else {
+      supabase.auth.getSession().then(({ data: { session } }) => {
+        if (session) setHasSession(true);
+        // Give detectSessionInUrl a moment to parse a ?code= / #access_token
+        // recovery token; if no session appears, the link is invalid/expired.
+        else setTimeout(() => setHasSession((v) => (v === null ? false : v)), 1800);
+      });
+    }
     return () => subscription.unsubscribe();
   }, []);
 
