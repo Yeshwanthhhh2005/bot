@@ -9,12 +9,45 @@ import NotFound from "@/pages/not-found";
 import { AuthProvider } from "@/hooks/useAuth";
 import { ProtectedRoute } from "@/components/ProtectedRoute";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { supabase } from "@/lib/supabase";
 
 function RedirectToWidget() {
   const [, setLocation] = useLocation();
   useEffect(() => {
     setLocation("/app/widget");
   }, [setLocation]);
+  return null;
+}
+
+/**
+ * Catch a password-recovery token that Supabase dropped on the wrong route.
+ * When the "Reset Password" email's redirect isn't in Supabase's allowlist it
+ * falls back to the Site URL (the home page) — so the token lands on "/" instead
+ * of "/reset-password" and the user just sees the landing page. This forwards
+ * any recovery token (token_hash in the query, or a PASSWORD_RECOVERY session
+ * parsed from the URL) to the reset page so the flow completes regardless of the
+ * Supabase URL configuration.
+ */
+function RecoveryRedirect() {
+  const [location, setLocation] = useLocation();
+  useEffect(() => {
+    if (location.startsWith("/reset-password")) return;
+    // A token_hash recovery link that landed off-route: forward it verbatim
+    // (query preserved) so the reset page can verify it. No session exists yet
+    // for this shape, so it's safe to navigate immediately.
+    const q = new URLSearchParams(window.location.search);
+    if (q.get("type") === "recovery" && q.get("token_hash")) {
+      setLocation("/reset-password" + window.location.search);
+      return;
+    }
+    // Implicit (#access_token) and PKCE (?code=) recovery: Supabase parses the
+    // URL and fires PASSWORD_RECOVERY once the session is established — forward
+    // then, so we don't race detectSessionInUrl and drop the token.
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
+      if (event === "PASSWORD_RECOVERY") setLocation("/reset-password");
+    });
+    return () => subscription.unsubscribe();
+  }, [location, setLocation]);
   return null;
 }
 
@@ -85,6 +118,7 @@ function PageSkeleton() {
 function Router() {
   return (
     <ErrorBoundary>
+    <RecoveryRedirect />
     <Switch>
       <Route path="/" component={Landing} />
       <Route path="/pricing" component={Pricing} />
