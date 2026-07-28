@@ -2,9 +2,12 @@
  * Map raw Supabase auth errors to clear, user-friendly messages.
  * Never surface raw codes/strings to end users.
  */
-export function friendlyAuthError(err: unknown): string {
+export function friendlyAuthError(
+  err: unknown,
+  fallback = "Something went wrong. Please try again.",
+): string {
   const raw = (err instanceof Error ? err.message : String(err ?? "")).toLowerCase();
-  if (!raw) return "Something went wrong. Please try again.";
+  if (!raw) return fallback;
 
   // Email send failures (SMTP misconfigured / provider rejecting) — Supabase
   // returns "Error sending confirmation email" / "...recovery email".
@@ -39,8 +42,12 @@ export function friendlyAuthError(err: unknown): string {
   if (raw.includes("should be different") || raw.includes("different from the old") ||
       raw.includes("same as the old") || raw.includes("same_password"))
     return "Your new password must be different from your current one.";
+  // Supabase character-class policy: "Password should contain at least one
+  // character of each: [letters], [digits]" → we require a letter + a number.
+  if (raw.includes("should contain at least one character") || raw.includes("one character of each"))
+    return "Password must include at least one letter and one number.";
   if (raw.includes("password should be") || raw.includes("password must") || raw.includes("weak password"))
-    return "Password must be at least 8 characters.";
+    return "Password must be at least 8 characters, including a letter and a number.";
   if (raw.includes("unable to validate email") || raw.includes("invalid email") || raw.includes("invalid format"))
     return "Please enter a valid email address.";
   if (raw.includes("provider is not enabled") || raw.includes("not enabled"))
@@ -50,5 +57,5 @@ export function friendlyAuthError(err: unknown): string {
   if (raw.includes("email link is invalid"))
     return "That verification link is invalid or expired. Please request a new code.";
 
-  return "Something went wrong. Please try again.";
+  return fallback;
 }

@@ -67,6 +67,10 @@ export default function ResetPassword() {
     e.preventDefault();
     setError(null);
     if (password.length < 8) { setError("Password must be at least 8 characters."); return; }
+    if (!/[a-zA-Z]/.test(password) || !/[0-9]/.test(password)) {
+      setError("Password must include at least one letter and one number.");
+      return;
+    }
     if (password !== confirm) { setError("Passwords don't match."); return; }
     setSaving(true);
     try {
@@ -82,7 +86,14 @@ export default function ResetPassword() {
           raw.includes("not authenticated") || raw.includes("jwt")) {
         setError("This reset link is invalid or has expired. Request a new one from the login page.");
       } else {
-        setError(friendlyAuthError(err));
+        // In the reset flow an unexplained failure is almost always the new
+        // password itself — guide the user to a valid one instead of a vague
+        // "something went wrong". Specific reasons (leaked, same-as-old, too
+        // short) still come through friendlyAuthError's own mappings.
+        setError(friendlyAuthError(
+          err,
+          "We couldn't update your password. Use at least 8 characters with at least one letter and one number, then try again.",
+        ));
       }
     } finally {
       setSaving(false);
@@ -150,6 +161,9 @@ export default function ResetPassword() {
                       {showPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>
                   </div>
+                  <p className="text-xs text-muted-foreground mt-1.5">
+                    At least 8 characters, including one letter and one number.
+                  </p>
                 </div>
                 <div>
                   <Label htmlFor="confirm" className="text-muted-foreground">Confirm new password</Label>
