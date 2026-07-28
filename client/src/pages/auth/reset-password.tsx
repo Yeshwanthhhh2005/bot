@@ -70,20 +70,30 @@ export default function ResetPassword() {
     if (password !== confirm) { setError("Passwords don't match."); return; }
     setSaving(true);
     try {
+      // Diagnostic: capture the session actually backing this update so an
+      // on-screen error tells us whether we're on a real recovery session.
+      let preSess = "none";
+      try {
+        const { data } = await supabase.auth.getSession();
+        preSess = data.session ? `yes(${data.session.user?.email ?? "?"})` : "none";
+      } catch { preSess = "err"; }
+
       const { error: uErr } = await supabase.auth.updateUser({ password });
-      if (uErr) throw uErr;
+      if (uErr) throw Object.assign(uErr, { __preSess: preSess });
       setDone(true);
       setTimeout(() => setLocation("/app/widget"), 1600);
     } catch (err) {
-      // Surface the real reason in the console so a "something went wrong" is
-      // actually diagnosable (leaked-password, same-password, expired link…).
       console.error("reset-password: updateUser failed:", err);
-      const raw = (err instanceof Error ? err.message : "").toLowerCase();
+      const e = err as { message?: string; status?: number; code?: string; name?: string; __preSess?: string };
+      const rawMsg = e?.message ?? String(err);
+      const raw = String(rawMsg).toLowerCase();
+      // TEMP on-screen diagnostic (mobile-friendly): status + code + session.
+      const detail = `[status:${e?.status ?? "?"} code:${e?.code ?? "?"} sess:${e?.__preSess ?? "?"} msg:${rawMsg}]`;
       if (raw.includes("session") || raw.includes("missing") || raw.includes("expired") ||
           raw.includes("not authenticated") || raw.includes("jwt")) {
-        setError("This reset link is invalid or has expired. Request a new one from the login page.");
+        setError(`This reset link is invalid or has expired. Request a new one from the login page. ${detail}`);
       } else {
-        setError(friendlyAuthError(err));
+        setError(`${friendlyAuthError(err)} ${detail}`);
       }
     } finally {
       setSaving(false);
