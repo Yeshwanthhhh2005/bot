@@ -1029,8 +1029,21 @@ if _serve_spa:
         if full_path.startswith("api/"):
             return JSONResponse({"detail": "Not Found"}, status_code=404)
         candidate = _dist_public / full_path
-        if candidate.is_file():
-            return FileResponse(str(candidate))
+        # Guard against path traversal before touching the filesystem.
+        _root = _dist_public.resolve()
+        try:
+            _resolved = candidate.resolve()
+            _safe = _resolved == _root or _root in _resolved.parents
+        except Exception:
+            _safe = False
+        if _safe:
+            if candidate.is_file():
+                return FileResponse(str(candidate))
+            # Prerendered per-route marketing page: dist/public/<route>/index.html.
+            # Non-JS crawlers get real HTML; the SPA still re-renders on the client.
+            route_index = candidate / "index.html"
+            if route_index.is_file():
+                return FileResponse(str(route_index), media_type="text/html")
         index = _dist_public / "index.html"
         if index.exists():
             return FileResponse(str(index), media_type="text/html")

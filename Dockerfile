@@ -33,6 +33,8 @@ COPY client/ ./client/
 COPY vite.config.ts tsconfig.json components.json postcss.config.js ./
 # vite-plugin-meta-images is imported by vite.config.ts
 COPY vite-plugin-meta-images.ts ./
+# Build orchestrator + SSR prerender of public marketing routes (best-effort).
+COPY scripts/build.mjs scripts/vite.ssr.config.mjs scripts/prerender.mjs ./scripts/
 
 RUN npm run build
 
