@@ -1,0 +1,18 @@
+# BotPlexus — robots.txt
+# Public marketing pages are open to all search + AI crawlers.
+# The authenticated app, the API, and auth routes are kept out of the index.
+#
+# NOTE: Cloudflare's "Managed robots.txt / Block AI bots" feature, if enabled,
+# prepends its own Disallow rules for GPTBot/ClaudeBot/etc. at the edge and
+# overrides this file. Disable that Cloudflare toggle for the rules below to
+# take effect for AI crawlers.
+
+User-agent: *
+Allow: /
+Disallow: /app/
+Disallow: /api/
+Disallow: /login
+Disallow: /signup
+Disallow: /reset-password
+
+Sitemap: https://botplexus.com/sitemap.xml

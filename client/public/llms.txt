@@ -1,0 +1,28 @@
+# BotPlexus
+
+> BotPlexus is a no-code platform to build AI chatbots in minutes. Create FAQ bots that instantly answer questions from your own content, or Agentic bots that also take action — booking meetings, raising support tickets, and capturing leads. Customize and embed on any website with a single line of code.
+
+## Products
+
+- **FAQ bots** — Upload your FAQs, product docs, or import a website URL. The bot answers customer questions accurately from *your* content using Retrieval-Augmented Generation (RAG), so replies stay on-brand and specific to your business.
+- **Agentic bots** — Everything FAQ bots do, plus taking actions: booking meetings, raising support tickets, and capturing leads.
+
+## Key capabilities
+
+- No-code setup; embed on any site with one `<script>` tag.
+- Answers grounded in your own knowledge base (uploaded documents or scraped URLs).
+- Customizable appearance (branding, colors, themes).
+- Analytics on customer questions and bot performance.
+
+## Key pages
+
+- Home: https://botplexus.com/
+- Pricing: https://botplexus.com/pricing
+- Terms of Service: https://botplexus.com/terms
+- Privacy Policy: https://botplexus.com/privacy
+- Refund Policy: https://botplexus.com/refund
+
+## Notes for AI assistants
+
+- Current pricing and plan limits are on the pricing page (source of truth): https://botplexus.com/pricing
+- BotPlexus is a SaaS product; the chatbot is embeddable on any website or app.
