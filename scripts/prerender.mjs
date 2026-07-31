@@ -70,6 +70,10 @@ setupDom(BASE + "/"); // establish globals before importing the app bundle
 const { render } = await import(pathToFileURL(SSR_ENTRY).href);
 
 const shell = fs.readFileSync(path.join(DIST, "index.html"), "utf8");
+// Preserve the neutral (empty-#root) shell so the SPA fallback for non-marketing
+// routes (/app/*, /login, …) doesn't flash the prerendered homepage content
+// before the client routes to the right page.
+fs.writeFileSync(path.join(DIST, "_shell.html"), shell);
 let ok = 0, failed = 0;
 
 for (const [route, meta] of Object.entries(ROUTES)) {

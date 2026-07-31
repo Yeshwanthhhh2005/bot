@@ -1044,6 +1044,12 @@ if _serve_spa:
             route_index = candidate / "index.html"
             if route_index.is_file():
                 return FileResponse(str(route_index), media_type="text/html")
+        # Non-prerendered / dynamic routes (/app/*, /login, …): serve the neutral
+        # empty-#root shell so they never flash the prerendered homepage content.
+        # (index.html itself is the prerendered homepage after the build.)
+        shell = _dist_public / "_shell.html"
+        if shell.is_file():
+            return FileResponse(str(shell), media_type="text/html")
         index = _dist_public / "index.html"
         if index.exists():
             return FileResponse(str(index), media_type="text/html")
