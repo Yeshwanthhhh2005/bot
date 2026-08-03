@@ -1187,3 +1187,186 @@ async def put_handoff_settings(
         triggers=triggers,
         fallback_message=row["handoff_fallback_message"],
     )
+
+
+# ── Voice agent settings ────────────────────────────────────────────────────
+#
+# The voice agent is a *delivery layer* on top of the shared RAG brain
+# (process_query): answers always come from the project's own knowledge, so
+# voice minutes stay inside quota/billing. This endpoint just manages the
+# per-project config (voice_config JSONB) the read-aloud widget + dashboard
+# use. Available to all plans (metering/caps come later).
+
+# Tones borrowed from the ElevenLabs handoff prototype's prompt templates —
+# they shape how spoken answers read.
+VOICE_TONES = frozenset({"friendly", "professional", "concise", "empathetic"})
+VOICE_PROVIDERS = frozenset({"openai", "elevenlabs"})  # elevenlabs is Phase 2
+
+
+class VoiceSettingsIn(BaseModel):
+    enabled: bool = False
+    # Whether the speaker control appears inside the chat widget. When False the
+    # voice agent is still usable from its own dashboard/standalone surface but
+    # is not embedded in the bubble — the "embed in chatbot" toggle.
+    embed_in_widget: bool = True
+    provider: str = "openai"
+    voice: str = "alloy"
+    language: str = "en"
+    tone: str = "friendly"
+    first_message: str = Field(default="", max_length=500)
+
+    @field_validator("provider")
+    @classmethod
+    def _clean_provider(cls, v: str) -> str:
+        v = (v or "openai").strip().lower()
+        return v if v in VOICE_PROVIDERS else "openai"
+
+    @field_validator("voice")
+    @classmethod
+    def _clean_voice(cls, v: str) -> str:
+        from server.voice.tts import OPENAI_VOICES, DEFAULT_VOICE
+        v = (v or "").strip()
+        # Only OpenAI voices are validated here; ElevenLabs voice ids are opaque
+        # strings, so accept any non-empty value (Phase 2).
+        return v if v in OPENAI_VOICES else (v or DEFAULT_VOICE)
+
+    @field_validator("tone")
+    @classmethod
+    def _clean_tone(cls, v: str) -> str:
+        v = (v or "friendly").strip().lower()
+        return v if v in VOICE_TONES else "friendly"
+
+    @field_validator("language")
+    @classmethod
+    def _clean_language(cls, v: str) -> str:
+        v = (v or "en").strip().lower()[:16]
+        return v or "en"
+
+
+class VoiceSettingsOut(BaseModel):
+    enabled: bool
+    embed_in_widget: bool
+    provider: str
+    voice: str
+    language: str
+    tone: str
+    first_message: str
+
+
+def _voice_out(raw) -> VoiceSettingsOut:
+    """Coerce the voice_config JSONB (dict or str) into the response model."""
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except json.JSONDecodeError:
+            raw = {}
+    vc = raw or {}
+    return VoiceSettingsOut(
+        enabled=bool(vc.get("enabled", False)),
+        embed_in_widget=bool(vc.get("embed_in_widget", True)),
+        provider=str(vc.get("provider", "openai") or "openai"),
+        voice=str(vc.get("voice", "alloy") or "alloy"),
+        language=str(vc.get("language", "en") or "en"),
+        tone=str(vc.get("tone", "friendly") or "friendly"),
+        first_message=str(vc.get("first_message", "") or ""),
+    )
+
+
+@router.get("/{project_id}/voice-settings", response_model=VoiceSettingsOut)
+async def get_voice_settings(
+    project_id: UUID,
+    current_user: TokenData = Depends(get_current_user),
+) -> VoiceSettingsOut:
+    try:
+        pool = await get_pool()
+    except RuntimeError:
+        raise HTTPException(503, detail="Database not available")
+    await check_project_permission(pool, current_user.user_id, project_id, "manage_config")
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT voice_config FROM projects WHERE id = $1", project_id
+        )
+    if not row:
+        raise HTTPException(404, detail="Project not found")
+    return _voice_out(row["voice_config"])
+
+
+@router.put("/{project_id}/voice-settings", response_model=VoiceSettingsOut)
+async def put_voice_settings(
+    project_id: UUID,
+    body: VoiceSettingsIn,
+    current_user: TokenData = Depends(get_current_user),
+) -> VoiceSettingsOut:
+    try:
+        pool = await get_pool()
+    except RuntimeError:
+        raise HTTPException(503, detail="Database not available")
+    await check_project_permission(pool, current_user.user_id, project_id, "manage_config")
+
+    payload = {
+        "enabled": body.enabled,
+        "embed_in_widget": body.embed_in_widget,
+        "provider": body.provider,
+        "voice": body.voice,
+        "language": body.language,
+        "tone": body.tone,
+        "first_message": body.first_message,
+    }
+    async with pool.acquire() as conn:
+        # Merge so any future keys (e.g. an ElevenLabs agent_id) survive a save
+        # from the read-aloud UI, which doesn't know about them.
+        await conn.execute(
+            """UPDATE projects
+               SET voice_config = COALESCE(voice_config, '{}'::jsonb) || $1::jsonb,
+                   updated_at = now()
+               WHERE id = $2""",
+            json.dumps(payload),
+            project_id,
+        )
+        row = await conn.fetchrow(
+            "SELECT voice_config FROM projects WHERE id = $1", project_id
+        )
+    if not row:
+        raise HTTPException(404, detail="Project not found")
+    # The widget config payload carries voice_enabled/voice, so bust its cache.
+    await widget_config_cache.adelete(str(project_id))
+    return _voice_out(row["voice_config"])
+
+
+class VoicePreviewIn(BaseModel):
+    voice: str = "alloy"
+    text: str = Field(default="", max_length=300)
+
+
+@router.post("/{project_id}/voice-preview")
+async def voice_preview(
+    project_id: UUID,
+    body: VoicePreviewIn,
+    current_user: TokenData = Depends(get_current_user),
+) -> Response:
+    """Audition a voice from the dashboard before enabling it.
+
+    Authenticated + permission-scoped (not gated on voice_config.enabled) so an
+    operator can hear each voice while deciding. Returns MP3 audio.
+    """
+    from server.voice.tts import synthesize_openai, TTSError
+
+    try:
+        pool = await get_pool()
+    except RuntimeError:
+        raise HTTPException(503, detail="Database not available")
+    await check_project_permission(pool, current_user.user_id, project_id, "manage_config")
+
+    sample = (body.text or "").strip() or (
+        "Hi! I'm your voice assistant. I can answer questions about your "
+        "business out loud, using your uploaded knowledge."
+    )
+    try:
+        audio = await synthesize_openai(sample, voice=body.voice)
+    except TTSError as e:
+        raise HTTPException(502, detail=f"Speech synthesis failed: {e}")
+    return Response(
+        content=audio,
+        media_type="audio/mpeg",
+        headers={"Cache-Control": "no-store"},
+    )

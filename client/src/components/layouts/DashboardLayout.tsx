@@ -1,7 +1,7 @@
 import { Link, useLocation } from "wouter";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import {
-  Code, UploadCloud, BarChart, Zap, Palette, Brain,
+  Code, UploadCloud, BarChart, Zap, Palette, Brain, Mic,
   CreditCard, Settings as SettingsIcon, Settings, LogOut, Menu,
   MessageSquare, Key, PhoneForwarded, ChevronDown, Plus, Check,
   HelpCircle, BarChart2, User, Users, Webhook, LayoutTemplate, Plug,
@@ -38,6 +38,7 @@ const BASE_NAV_ITEMS = [
   { name: "Customization",     href: "/app/customization",    icon: Palette },
   { name: "Train (File Upload)", href: "/app/upload",         icon: UploadCloud },
   { name: "Behavior",          href: "/app/behavior",         icon: Brain },
+  { name: "Voice Agent",       href: "/app/voice",            icon: Mic },
   { name: "Quick Questions",   href: "/app/quick-questions",  icon: MessageCircleQuestion },
   { name: "Query Analytics",   href: "/app/analytics",        icon: BarChart },
   { name: "Knowledge Gaps",    href: "/app/suggestions",      icon: Lightbulb },

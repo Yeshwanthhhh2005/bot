@@ -206,6 +206,9 @@
     // what stops the "Talk to a human?" prompt from appearing on free-trial
     // projects when a turn happens to be low-confidence.
     handoff_available: false,
+    // Voice agent (read-aloud). Off until the server config says otherwise.
+    voice_enabled: false,
+    voice: "alloy",
   };
 
   // Flag mirroring config.bot_status. Single source of truth used by the
@@ -681,6 +684,75 @@
     msgParts.wrap.insertBefore(btn, msgParts.tsEl);
   }
 
+  // ── Speak (read aloud) button ────────────────────────────────────────────────
+  // Only one clip plays at a time across the whole widget.
+  var _ttsAudio = null;
+  var _SPEAK_ICON = '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
+  var _STOP_ICON  = '<svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>';
+  // SMIL spinner — no CSS dependency, works standalone in the injected DOM.
+  var _SPIN_ICON  = '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M12 3a9 9 0 1 1-9 9"><animateTransform attributeName="transform" type="rotate" from="0 12 12" to="360 12 12" dur="0.7s" repeatCount="indefinite"/></path></svg>';
+
+  function stopTts() {
+    if (_ttsAudio) { try { _ttsAudio.pause(); } catch (e) {} }
+    _ttsAudio = null;
+  }
+
+  function addSpeakButton(msgParts) {
+    // Gated on the server flag (enabled AND embedded in widget).
+    if (!config.voice_enabled) return;
+    var btn = document.createElement("button");
+    btn.className = "botgpt-copy botgpt-speak";
+    btn.setAttribute("aria-label", "Read aloud");
+    btn.title = "Read aloud";
+    btn.innerHTML = _SPEAK_ICON;
+    var state = "idle"; // idle | loading | playing
+    var myAudio = null;
+
+    function reset() {
+      state = "idle";
+      btn.innerHTML = _SPEAK_ICON;
+      btn.classList.remove("playing");
+      if (myAudio) { try { myAudio.pause(); } catch (e) {} myAudio = null; }
+    }
+
+    btn.addEventListener("click", function () {
+      // Second click on the active button (or while loading) = stop.
+      if (state === "playing" || state === "loading") { stopTts(); reset(); return; }
+      // Stop whatever else might be playing on another message.
+      stopTts();
+      var text = (msgParts.bubble.textContent || "").trim();
+      if (!text) return;
+      state = "loading";
+      btn.innerHTML = _SPIN_ICON;
+      fetch(apiBase + "/api/widget/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          project_id: projectId,
+          text: text.slice(0, 4000),
+          voice: config.voice,
+        }),
+      }).then(function (r) {
+        if (!r.ok) throw new Error("tts " + r.status);
+        return r.blob();
+      }).then(function (blob) {
+        // A newer click may have reset us while the request was in flight.
+        if (state !== "loading") { return; }
+        var url = URL.createObjectURL(blob);
+        myAudio = new Audio(url);
+        _ttsAudio = myAudio;
+        state = "playing";
+        btn.innerHTML = _STOP_ICON;
+        btn.classList.add("playing");
+        myAudio.onended = function () { URL.revokeObjectURL(url); if (_ttsAudio === myAudio) _ttsAudio = null; reset(); };
+        myAudio.onerror = function () { URL.revokeObjectURL(url); reset(); };
+        myAudio.play().catch(function () { reset(); });
+      }).catch(function () { reset(); });
+    });
+
+    msgParts.wrap.insertBefore(btn, msgParts.tsEl);
+  }
+
   // ── Feedback buttons ─────────────────────────────────────────────────────────
   var _thumbUp   = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/></svg>';
   var _thumbDown = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/></svg>';
@@ -926,6 +998,7 @@
                   if (fullAnswer) renderText(botParts.bubble, fullAnswer);
                   botParts.tsEl.textContent = formatTime(Date.now());
                   addCopyButton(botParts);
+                  addSpeakButton(botParts);
                   if (lastMessageId) addFeedbackButtons(botParts, lastMessageId);
                 }
                 if (inputEl) { inputEl.disabled = false; inputEl.focus(); }
@@ -1104,6 +1177,7 @@
         var botParts = appendMessage("bot", answer, false);
         if (botParts) {
           addCopyButton(botParts);
+          addSpeakButton(botParts);
           if (data && data.message_id) addFeedbackButtons(botParts, data.message_id);
         }
         if (data && data.low_confidence) showHandoffPrompt();
@@ -1599,6 +1673,10 @@
           // Default OFF on any missing / non-boolean value. Server is the
           // single source of truth — it already ANDs plan + toggle + triggers.
           config.handoff_available = data.handoff_available === true;
+          // Voice agent (read-aloud). Server ANDs enabled + embed_in_widget,
+          // so a single true here means "show the speaker control".
+          config.voice_enabled     = data.voice_enabled === true;
+          config.voice             = data.voice || "alloy";
           // Bug 1: bot_status drives the Online/Offline indicator and the
           // input lock. Apply it after the panel is mounted so the DOM is
           // ready — applied here for the initial-config case via the cb,

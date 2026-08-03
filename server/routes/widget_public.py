@@ -383,6 +383,11 @@ class WidgetConfigPublic(BaseModel):
     # turn, click Yes, and hit a 402 from /api/widget/handoff. Single source
     # of truth so the UI and the submit endpoint stay in lock-step.
     handoff_available: bool = False
+    # Voice agent (read-aloud tier): whether the operator enabled spoken
+    # answers, and which voice to synthesize with. When False the widget must
+    # not render a speaker control — /api/widget/tts would 403 anyway.
+    voice_enabled: bool = False
+    voice: str = "alloy"
 
 
 async def _compute_bot_status(project_id: UUID) -> str:
@@ -494,7 +499,7 @@ async def get_widget_config_public(
         raise HTTPException(503, detail="Service unavailable")
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
-            "SELECT widget_config, chatbot_config,"
+            "SELECT widget_config, chatbot_config, voice_config,"
             "       handoff_enabled, handoff_triggers"
             "  FROM projects WHERE id = $1",
             project_id,
@@ -507,6 +512,13 @@ async def get_widget_config_public(
     raw_cc = row["chatbot_config"]
     cc = json.loads(raw_cc) if isinstance(raw_cc, str) else (raw_cc or {})
     lang = (cc.get("language") or "en").strip() or "en"
+
+    # Voice config (JSONB). Only surfaced to the widget when the operator has
+    # both enabled voice AND chosen to embed it in the chat widget.
+    raw_vc = row["voice_config"]
+    vc = json.loads(raw_vc) if isinstance(raw_vc, str) else (raw_vc or {})
+    _voice_enabled = bool(vc.get("enabled", False)) and bool(vc.get("embed_in_widget", True))
+    _voice = (vc.get("voice") or "alloy").strip() or "alloy"
 
     # Toggle + triggers, normalised for the handoff_available computation below.
     # The triggers column is JSONB; asyncpg may hand back either a list or the
@@ -604,6 +616,8 @@ async def get_widget_config_public(
         handoff_available=bool(
             _plan_allows_handoff and _ho_enabled and _ho_has_triggers
         ),
+        voice_enabled=_voice_enabled,
+        voice=_voice,
     )
     widget_config_cache.set(cache_key, result)
     # Compute live status AFTER cache write so cached responses stay light

@@ -75,6 +75,7 @@ const DashboardPricing = React.lazy(() => import("./pages/dashboard/pricing"));
 const Conversations  = React.lazy(() => import("./pages/dashboard/conversations"));
 const ApiKeys        = React.lazy(() => import("./pages/dashboard/api-keys"));
 const Handoffs       = React.lazy(() => import("./pages/dashboard/handoffs"));
+const VoiceAgent     = React.lazy(() => import("./pages/dashboard/voice"));
 const Help           = React.lazy(() => import("./pages/dashboard/help"));
 const Usage          = React.lazy(() => import("./pages/dashboard/usage"));
 const Leads          = React.lazy(() => import("./pages/dashboard/leads"));
@@ -148,6 +149,7 @@ function Router() {
                 <Route path="/app/webhooks"      component={Webhooks} />
                 <Route path="/app/templates"     component={Templates} />
                 <Route path="/app/handoffs"      component={Handoffs} />
+                <Route path="/app/voice"         component={VoiceAgent} />
                 <Route path="/app/settings"      component={Settings} />
                 <Route path="/app/pricing"       component={DashboardPricing} />
                 <Route path="/app/usage"         component={Usage} />
