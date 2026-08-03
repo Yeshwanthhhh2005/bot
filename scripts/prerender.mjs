@@ -28,6 +28,41 @@ const ROUTES = {
   "/refund": { title: "Refund Policy — BotPlexus", desc: "BotPlexus Refund Policy." },
 };
 
+// Structured data (JSON-LD) so Google/AI understand the "BotPlexus" ENTITY —
+// what it is, not just its pages. This is what feeds a correct knowledge
+// panel / AI Overview for "what is BotPlexus". Emitted server-side into the
+// prerendered <head>; uses the site's own approved description (no invented
+// claims or pricing).
+const ORG_DESC = ROUTES["/"].desc;
+function jsonLdFor(route) {
+  const blocks = [{
+    "@context": "https://schema.org",
+    "@type": "Organization",
+    name: "BotPlexus",
+    url: BASE,
+    logo: `${BASE}/favicon.png`,
+    description: ORG_DESC,
+  }];
+  if (route === "/") {
+    blocks.push({
+      "@context": "https://schema.org",
+      "@type": "WebSite",
+      name: "BotPlexus",
+      url: BASE,
+    });
+    blocks.push({
+      "@context": "https://schema.org",
+      "@type": "SoftwareApplication",
+      name: "BotPlexus",
+      applicationCategory: "BusinessApplication",
+      operatingSystem: "Web",
+      url: BASE,
+      description: ORG_DESC,
+    });
+  }
+  return blocks;
+}
+
 function setupDom(url) {
   const dom = new JSDOM("<!DOCTYPE html><html><head></head><body></body></html>", {
     url,
@@ -94,7 +129,11 @@ for (const [route, meta] of Object.entries(ROUTES)) {
       `<meta name="description" content="${meta.desc}" />`
     );
     // self-referencing canonical for this route
-    html = html.replace("</head>", `  <link rel="canonical" href="${BASE}${route}" />\n</head>`);
+    const ld = `<script type="application/ld+json">${JSON.stringify(jsonLdFor(route))}</script>`;
+    html = html.replace(
+      "</head>",
+      `  <link rel="canonical" href="${BASE}${route}" />\n  ${ld}\n</head>`
+    );
 
     const outDir = route === "/" ? DIST : path.join(DIST, route.replace(/^\//, ""));
     fs.mkdirSync(outDir, { recursive: true });
