@@ -566,7 +566,12 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         # because some legacy scanners check for its presence.
         response.headers["X-XSS-Protection"] = "0"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+        # microphone=(self): allow our own pages (widget on botplexus.com, the
+        # /embed page, the dashboard) to request the mic for the voice agent —
+        # the browser still shows its permission prompt. camera + geolocation
+        # stay fully disabled. Widgets embedded on customer sites are governed
+        # by that site's own policy, not this header.
+        response.headers["Permissions-Policy"] = "camera=(), microphone=(self), geolocation=()"
         # Cross-origin isolation hardening for the dashboard origin.
         response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
         response.headers.setdefault("Cross-Origin-Resource-Policy", "same-origin")
