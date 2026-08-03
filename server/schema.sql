@@ -130,6 +130,14 @@ DO $$ BEGIN
 EXCEPTION WHEN duplicate_column THEN NULL;
 END $$;
 
+-- Voice agent: per-project voice settings (enabled, provider, voice, model,
+-- language, speaking rate, phone …). Managed from the dashboard Voice Agent
+-- page; read by the widget + the /api/widget/tts endpoint.
+DO $$ BEGIN
+    ALTER TABLE projects ADD COLUMN voice_config JSONB NOT NULL DEFAULT '{}'::jsonb;
+EXCEPTION WHEN duplicate_column THEN NULL;
+END $$;
+
 -- Phase 8: Auth - add email column to users for login identity
 DO $$ BEGIN
     ALTER TABLE users ADD COLUMN email TEXT;
