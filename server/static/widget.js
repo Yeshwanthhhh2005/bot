@@ -160,6 +160,13 @@
   var userIdentity = null; // set via BotPlexus.identify()
   var messages = [];
   var open = false;
+  // Set by setupCallMode; lets the close/toggle logic tear down an in-progress
+  // voice call (stop audio + recognition) so it doesn't keep running hidden.
+  var _endActiveCall = null;
+  // True while the voice call screen is open — suppresses the auto-focus of the
+  // (hidden) text input on turn completion so the mobile keyboard doesn't pop
+  // up behind the call screen.
+  var _voiceCallActive = false;
   var btn = null;
   var panel = null;
   var messagesEl = null;
@@ -450,6 +457,41 @@
       "@keyframes botgpt-mic-pulse{0%{box-shadow:0 0 0 0 currentColor}70%{box-shadow:0 0 0 8px transparent}100%{box-shadow:0 0 0 0 transparent}}" +
       "#botgpt-root .botgpt-mic.listening{color:#fff!important;opacity:1;animation:botgpt-mic-pulse 1.4s ease-out infinite;border-color:transparent}" +
       "#botgpt-root .botgpt-send:disabled{opacity:.35;cursor:not-allowed;transform:none;box-shadow:none}" +
+
+      /* ── VOICE CALL ── */
+      /* Header call button — matches the maximize/close buttons. */
+      "#botgpt-root .botgpt-callbtn{width:30px;height:30px;border:none;border-radius:50%;background:rgba(0,0,0,.18);cursor:pointer;display:flex;align-items:center;justify-content:center;color:#fff;transition:background .15s,transform .12s;flex-shrink:0;padding:0;margin:0}" +
+      "#botgpt-root .botgpt-callbtn:hover{background:rgba(0,0,0,.32);transform:scale(1.08)}" +
+      "#botgpt-root .botgpt-callbtn:active{transform:scale(.9)}" +
+      /* Full-panel call screen. */
+      "#botgpt-root .botgpt-call{position:absolute;inset:0;z-index:6;display:none;flex-direction:column;background:inherit;color:inherit}" +
+      "#botgpt-root .botgpt-call.active{display:flex}" +
+      "#botgpt-root .botgpt-call-top{display:flex;align-items:center;gap:10px;padding:12px 16px;flex-shrink:0}" +
+      "#botgpt-root .botgpt-call-top .botgpt-avatar{width:30px;height:30px}" +
+      "#botgpt-root .botgpt-call-top strong{font-size:14px;font-weight:600}" +
+      "#botgpt-root .botgpt-call-top small{display:block;font-size:11px;opacity:.6;margin-top:1px}" +
+      "#botgpt-root .botgpt-call-back{margin-left:auto;width:30px;height:30px;border:none;border-radius:50%;background:rgba(0,0,0,.08);cursor:pointer;display:flex;align-items:center;justify-content:center;color:inherit;flex-shrink:0;padding:0}" +
+      "#botgpt-root .botgpt-call-back:hover{background:rgba(0,0,0,.16)}" +
+      "#botgpt-root .botgpt-call-body{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:16px 24px;text-align:center;min-height:0}" +
+      "#botgpt-root .botgpt-call-orb{width:110px;height:110px;border-radius:50%;flex-shrink:0;display:flex;align-items:center;justify-content:center;color:#fff;box-shadow:0 8px 30px rgba(0,0,0,.18);transition:transform .2s}" +
+      "#botgpt-root .botgpt-call-orb svg{width:44px;height:44px;opacity:.95}" +
+      "@keyframes botgpt-orb-listen{0%{box-shadow:0 0 0 0 rgba(99,102,241,.45)}70%{box-shadow:0 0 0 22px rgba(99,102,241,0)}100%{box-shadow:0 0 0 0 rgba(99,102,241,0)}}" +
+      "@keyframes botgpt-orb-speak{0%,100%{transform:scale(1)}50%{transform:scale(1.06)}}" +
+      "#botgpt-root .botgpt-call-orb.listening{animation:botgpt-orb-listen 1.5s ease-out infinite}" +
+      "#botgpt-root .botgpt-call-orb.speaking{animation:botgpt-orb-speak 1s ease-in-out infinite}" +
+      "#botgpt-root .botgpt-call-orb.thinking{opacity:.7}" +
+      "#botgpt-root .botgpt-call-status{font-size:16px;font-weight:600}" +
+      "#botgpt-root .botgpt-call-caption{font-size:13px;line-height:1.5;opacity:.7;max-width:280px;max-height:96px;overflow:hidden}" +
+      "#botgpt-root .botgpt-call-controls{display:flex;align-items:center;justify-content:center;gap:22px;padding:12px 16px 22px;flex-shrink:0}" +
+      "#botgpt-root .botgpt-call-talk{width:66px;height:66px;border-radius:50%;border:none;cursor:pointer;color:#fff;display:flex;align-items:center;justify-content:center;box-shadow:0 6px 18px rgba(0,0,0,.2);transition:transform .12s,filter .15s}" +
+      "#botgpt-root .botgpt-call-talk:hover{filter:brightness(1.06)}" +
+      "#botgpt-root .botgpt-call-talk:active{transform:scale(.94)}" +
+      "#botgpt-root .botgpt-call-talk svg{width:26px;height:26px}" +
+      "#botgpt-root .botgpt-call-talk:disabled{opacity:.45;cursor:not-allowed;filter:none}" +
+      "#botgpt-root .botgpt-call-hangup{width:54px;height:54px;border-radius:50%;border:none;cursor:pointer;background:#ef4444;color:#fff;display:flex;align-items:center;justify-content:center;box-shadow:0 6px 18px rgba(239,68,68,.3);transition:transform .12s,filter .15s}" +
+      "#botgpt-root .botgpt-call-hangup:hover{filter:brightness(1.06)}" +
+      "#botgpt-root .botgpt-call-hangup:active{transform:scale(.94)}" +
+      "#botgpt-root .botgpt-call-hangup svg{width:22px;height:22px}" +
 
       /* ── FOOTER ── */
       "#botgpt-root .botgpt-footer{text-align:center;font-size:11px;padding:6px 0 12px;flex-shrink:0;letter-spacing:.3px;user-select:none;margin:0}" +
@@ -893,13 +935,18 @@
   }
 
   // ── Streaming send ───────────────────────────────────────────────────────────
-  function sendMessage(question) {
+  // onAnswer (optional): invoked with the final answer text once a turn
+  // completes (streaming or not). Voice call mode uses it to speak the reply.
+  function sendMessage(question, onAnswer) {
     // Bug 1: hard guard against sending when the project owner is over
     // quota. The input + send button are already disabled, but starter
     // pills and programmatic callers (sendBtn click handler) can still
     // reach this path — refuse here and let the existing Offline UI
     // explain why.
-    if (isOffline) return;
+    // onAnswer is only a callback in voice-call mode. Other callers pass a
+    // second arg that isn't a function (tool-approval opts) — ignore those.
+    var _ans = (typeof onAnswer === "function") ? onAnswer : null;
+    if (isOffline) { if (_ans) try { _ans(null); } catch (_) {} return; }
 
     messages.push({ role: "user", content: question });
 
@@ -1001,7 +1048,8 @@
                   addSpeakButton(botParts);
                   if (lastMessageId) addFeedbackButtons(botParts, lastMessageId);
                 }
-                if (inputEl) { inputEl.disabled = false; inputEl.focus(); }
+                if (_ans) { try { _ans(fullAnswer || ""); } catch (_) {} }
+                if (inputEl) { inputEl.disabled = false; if (!_voiceCallActive) inputEl.focus(); }
                 if (messagesEl) messagesEl.scrollTop = messagesEl.scrollHeight;
                 if (lowConfidence) showHandoffPrompt();
                 return;
@@ -1145,14 +1193,14 @@
             if (messagesEl) messagesEl.scrollTop = messagesEl.scrollHeight;
             return;
           }
-          _sendNonStreaming(body, typingParts);
+          _sendNonStreaming(body, typingParts, _ans);
         });
     } else {
-      _sendNonStreaming(body, typingParts);
+      _sendNonStreaming(body, typingParts, _ans);
     }
   }
 
-  function _sendNonStreaming(body, existingTypingParts) {
+  function _sendNonStreaming(body, existingTypingParts, onAnswer) {
     if (!existingTypingParts) appendMessage("bot", null, true);
     fetch(apiBase + "/api/widget/query", {
       method: "POST",
@@ -1180,16 +1228,18 @@
           addSpeakButton(botParts);
           if (data && data.message_id) addFeedbackButtons(botParts, data.message_id);
         }
+        if (onAnswer) { try { onAnswer(answer); } catch (_) {} }
         if (data && data.low_confidence) showHandoffPrompt();
         // Bug 1: non-streaming quota signal — mirror the SSE done.quota_exhausted path.
         if (data && data.quota_exhausted) setBotStatus("offline");
       })
       .catch(function (err) {
+        if (onAnswer) { try { onAnswer(null); } catch (_) {} }
         removeTypingIndicator();
         var errParts = appendMessage("bot", (err && err.message) ? err.message : "Something went wrong.", false);
         if (errParts) errParts.bubble.classList.add("error-msg");
       })
-      .finally(function () { if (inputEl) { inputEl.disabled = false; inputEl.focus(); } });
+      .finally(function () { if (inputEl) { inputEl.disabled = false; if (!_voiceCallActive) inputEl.focus(); } });
   }
 
   // ── Starter questions ────────────────────────────────────────────────────────
@@ -1394,12 +1444,182 @@
     renderStarterQuestions();
   }
 
+  // ── Voice call controller ─────────────────────────────────────────────────
+  // Press-to-talk voice conversation, built on the shared brain: the browser
+  // transcribes speech (Web Speech API) -> sendMessage() runs it through the
+  // normal query pipeline -> the answer is spoken back via /api/widget/tts.
+  // Turn-based on purpose (the "real-time, interruptible" experience is the
+  // ElevenLabs tier). Refs are the DOM nodes built in createPanel.
+  function setupCallMode(refs) {
+    var SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec) return;
+
+    var active = false;     // call screen open
+    var state = "idle";     // idle | ready | listening | thinking | speaking
+    var rec = null;
+    var callAudio = null;
+
+    function setState(s) {
+      state = s;
+      refs.orb.classList.remove("listening", "speaking", "thinking");
+      if (s === "listening") {
+        refs.orb.classList.add("listening");
+        refs.statusEl.textContent = "Listening…";
+        refs.talkBtn.disabled = false;
+      } else if (s === "thinking") {
+        refs.orb.classList.add("thinking");
+        refs.statusEl.textContent = "Thinking…";
+        refs.talkBtn.disabled = true;
+      } else if (s === "speaking") {
+        refs.orb.classList.add("speaking");
+        refs.statusEl.textContent = "Speaking…";
+        refs.talkBtn.disabled = false;
+      } else { // ready
+        refs.statusEl.textContent = "Tap to speak";
+        refs.talkBtn.disabled = false;
+      }
+    }
+
+    function stopAudio() {
+      if (callAudio) { try { callAudio.pause(); } catch (_) {} callAudio = null; }
+    }
+
+    function buildRec() {
+      var r = new SpeechRec();
+      try { r.lang = _SPEECH_LOCALE[lang] || _SPEECH_LOCALE.en; } catch (_) {}
+      r.continuous = false;      // native auto-stop on ~1-2s silence
+      r.interimResults = true;
+      r.maxAlternatives = 1;
+      var finalText = "";
+      r.addEventListener("result", function (ev) {
+        var interim = "";
+        for (var i = ev.resultIndex; i < ev.results.length; i++) {
+          var res = ev.results[i];
+          if (res.isFinal) finalText += res[0].transcript;
+          else interim += res[0].transcript;
+        }
+        refs.captionEl.textContent = (finalText + interim) || "";
+      });
+      r.addEventListener("end", function () {
+        if (!active || state !== "listening") return;
+        var text = (finalText || "").trim();
+        if (text) handleUtterance(text);
+        else setState("ready");
+      });
+      r.addEventListener("error", function (ev) {
+        if (!active) return;
+        if (ev.error === "not-allowed" || ev.error === "service-not-allowed") {
+          refs.captionEl.textContent = "Microphone access is blocked. Allow it in your browser, then try again.";
+          setState("ready");
+        } else if (state === "listening" && ev.error !== "aborted" && ev.error !== "no-speech") {
+          setState("ready");
+        }
+      });
+      return r;
+    }
+
+    function startListening() {
+      stopAudio();
+      refs.captionEl.textContent = "";
+      rec = buildRec();
+      try { rec.start(); setState("listening"); } catch (_) { setState("ready"); }
+    }
+
+    function stopListening() {
+      if (rec) { try { rec.stop(); } catch (_) {} }
+    }
+
+    function handleUtterance(text) {
+      refs.captionEl.textContent = "“" + text + "”";
+      setState("thinking");
+      // Safety net: never leave the call stuck on "Thinking…" if a turn errors
+      // on a path that doesn't invoke the callback.
+      var done = false;
+      var guard = setTimeout(function () {
+        if (!done && active && state === "thinking") setState("ready");
+      }, 25000);
+      sendMessage(text, function (answer) {
+        done = true; clearTimeout(guard);
+        if (!active) return;
+        if (!answer) { setState("ready"); return; }
+        speak(answer);
+      });
+    }
+
+    function speak(text) {
+      setState("speaking");
+      var shown = String(text);
+      refs.captionEl.textContent = shown.length > 240 ? shown.slice(0, 240) + "…" : shown;
+      fetch(apiBase + "/api/widget/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ project_id: projectId, text: shown.slice(0, 4000), voice: config.voice }),
+      }).then(function (r) {
+        if (!r.ok) throw new Error("tts " + r.status);
+        return r.blob();
+      }).then(function (blob) {
+        if (!active) return;
+        var url = URL.createObjectURL(blob);
+        callAudio = new Audio(url);
+        callAudio.onended = function () { URL.revokeObjectURL(url); callAudio = null; if (active) setState("ready"); };
+        callAudio.onerror = function () { URL.revokeObjectURL(url); callAudio = null; if (active) setState("ready"); };
+        callAudio.play().catch(function () { if (active) setState("ready"); });
+      }).catch(function () { if (active) setState("ready"); });
+    }
+
+    function startCall() {
+      active = true;
+      _voiceCallActive = true;
+      refs.screen.classList.add("active");
+      refs.captionEl.textContent = isOffline
+        ? "The assistant is offline right now."
+        : "Tap the mic and ask your question.";
+      setState("ready");
+      // Pre-warm mic permission so the first utterance isn't clipped.
+      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+        navigator.mediaDevices.getUserMedia({ audio: true })
+          .then(function (s) { s.getTracks().forEach(function (t) { try { t.stop(); } catch (_) {} }); })
+          .catch(function () {});
+      }
+    }
+
+    function endCall() {
+      active = false;
+      _voiceCallActive = false;
+      stopListening();
+      stopAudio();
+      refs.orb.classList.remove("listening", "speaking", "thinking");
+      refs.screen.classList.remove("active");
+      state = "idle";
+    }
+    // Expose teardown so closing the whole widget ends the call too.
+    _endActiveCall = endCall;
+
+    refs.callBtn.addEventListener("click", startCall);
+    refs.backBtn.addEventListener("click", endCall);
+    refs.hangupBtn.addEventListener("click", endCall);
+    refs.talkBtn.addEventListener("click", function () {
+      if (isOffline) return;
+      if (state === "ready") startListening();
+      else if (state === "listening") stopListening();
+      else if (state === "speaking") { stopAudio(); setState("ready"); }
+      // thinking: button is disabled, ignore
+    });
+  }
+
   // ── Build panel ──────────────────────────────────────────────────────────────
   function createPanel() {
     var th = (config.chat_theme && config.chat_theme !== "default") ? THEMES[config.chat_theme] : null;
     var hdrColor = config.theme_color || (th ? th.headerBg : "#6366f1");
     var panelBg  = th ? th.panelBg : "#ffffff";
     var panelTxt = th ? th.panelText : "#1f2937";
+
+    // Voice call is offered only when the operator enabled voice AND the
+    // browser can transcribe speech (Chrome/Edge/Safari; not Firefox). When
+    // unsupported the header call button is simply omitted — the text mic
+    // and read-aloud still work.
+    var _callSupported = !!config.voice_enabled &&
+      !!(window.SpeechRecognition || window.webkitSpeechRecognition);
 
     var wrap = document.createElement("div");
     wrap.className = "botgpt-panel hidden";
@@ -1453,8 +1673,20 @@
     closeBtn.setAttribute("aria-label", "Close");
     closeBtn.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
 
+    // Voice call button (top-right, before maximize/close).
+    var callBtn = null;
+    if (_callSupported) {
+      callBtn = document.createElement("button");
+      callBtn.type = "button";
+      callBtn.className = "botgpt-callbtn";
+      callBtn.setAttribute("aria-label", "Voice call");
+      callBtn.setAttribute("title", "Voice call");
+      callBtn.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>';
+    }
+
     header.appendChild(avatar);
     header.appendChild(titleDiv);
+    if (callBtn) header.appendChild(callBtn);
     header.appendChild(maxBtn);
     header.appendChild(closeBtn);
 
@@ -1567,6 +1799,71 @@
       sendMessage(q);
     });
 
+    // ── Voice call screen (overlay over the whole panel) ──────────────────
+    if (_callSupported && callBtn) {
+      var _MIC_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="11" rx="3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/><line x1="8" y1="22" x2="16" y2="22"/></svg>';
+
+      var callScreen = document.createElement("div");
+      callScreen.className = "botgpt-call";
+      callScreen.style.background = panelBg;
+      callScreen.style.color = panelTxt;
+
+      var callTop = document.createElement("div");
+      callTop.className = "botgpt-call-top";
+      var callAvatar = document.createElement("div");
+      callAvatar.className = "botgpt-avatar";
+      if (config.icon_style === "custom" && config.avatar_url) {
+        var cav = document.createElement("img"); cav.src = config.avatar_url; cav.alt = ""; callAvatar.appendChild(cav);
+      } else {
+        callAvatar.innerHTML = ICONS[config.icon_style] || ICONS.message;
+      }
+      var callTitle = document.createElement("div");
+      var cName = document.createElement("strong"); cName.textContent = config.bot_name || "Assistant";
+      var cSub = document.createElement("small"); cSub.textContent = "Voice call";
+      callTitle.appendChild(cName); callTitle.appendChild(cSub);
+      var callBack = document.createElement("button");
+      callBack.type = "button"; callBack.className = "botgpt-call-back";
+      callBack.setAttribute("aria-label", "Back to chat"); callBack.setAttribute("title", "Back to chat");
+      callBack.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>';
+      callTop.appendChild(callAvatar); callTop.appendChild(callTitle); callTop.appendChild(callBack);
+
+      var callBody = document.createElement("div");
+      callBody.className = "botgpt-call-body";
+      var orb = document.createElement("div");
+      orb.className = "botgpt-call-orb";
+      orb.style.background = hdrColor;
+      orb.innerHTML = _MIC_SVG;
+      var statusEl = document.createElement("div");
+      statusEl.className = "botgpt-call-status";
+      statusEl.textContent = "Tap to speak";
+      var captionEl = document.createElement("div");
+      captionEl.className = "botgpt-call-caption";
+      callBody.appendChild(orb); callBody.appendChild(statusEl); callBody.appendChild(captionEl);
+
+      var callControls = document.createElement("div");
+      callControls.className = "botgpt-call-controls";
+      var talkBtn = document.createElement("button");
+      talkBtn.type = "button"; talkBtn.className = "botgpt-call-talk";
+      talkBtn.style.background = hdrColor;
+      talkBtn.setAttribute("aria-label", "Talk"); talkBtn.setAttribute("title", "Talk");
+      talkBtn.innerHTML = _MIC_SVG;
+      var hangupBtn = document.createElement("button");
+      hangupBtn.type = "button"; hangupBtn.className = "botgpt-call-hangup";
+      hangupBtn.setAttribute("aria-label", "End call"); hangupBtn.setAttribute("title", "End call");
+      hangupBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-3.33-2.67m-2.67-3.34a19.79 19.79 0 0 1-3.07-8.63A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91"/><line x1="23" y1="1" x2="1" y2="23"/></svg>';
+      callControls.appendChild(talkBtn); callControls.appendChild(hangupBtn);
+
+      callScreen.appendChild(callTop);
+      callScreen.appendChild(callBody);
+      callScreen.appendChild(callControls);
+      wrap.appendChild(callScreen);
+
+      setupCallMode({
+        callBtn: callBtn, screen: callScreen, orb: orb, statusEl: statusEl,
+        captionEl: captionEl, talkBtn: talkBtn, hangupBtn: hangupBtn, backBtn: callBack,
+      });
+    }
+
     return wrap;
   }
 
@@ -1605,6 +1902,8 @@
   function toggle() {
     if (open) {
       open = false;
+      // Tear down any live voice call so audio/mic don't keep running hidden.
+      if (_endActiveCall) { try { _endActiveCall(); } catch (_) {} }
       // Exit the maximized state on close so the floating launcher button
       // reappears in its original position (instead of staying hidden) and
       // the panel returns to its embedded size for the next open.
