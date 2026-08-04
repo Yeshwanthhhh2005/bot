@@ -56,6 +56,7 @@ from server.routes import email_integration as email_routes
 from server.routes.account import router as account_router
 from server.routes import tools as tools_routes
 from server.routes import voice as voice_routes
+from server.routes import phone as phone_routes
 from server.routes import secrets as secrets_routes
 from server.routes import tool_executions as tool_executions_routes
 from server.routes import guardrails as guardrails_routes
@@ -765,6 +766,7 @@ app.include_router(account_router)
 # Agentic tools + secrets (Phase Agentic)
 app.include_router(tools_routes.router)
 app.include_router(voice_routes.router)
+app.include_router(phone_routes.router)
 app.include_router(secrets_routes.router)
 app.include_router(tool_executions_routes.router)
 app.include_router(guardrails_routes.router)
