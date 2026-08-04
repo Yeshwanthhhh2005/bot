@@ -632,6 +632,7 @@ class WidgetQueryIn(BaseModel):
     question: str = Field(..., min_length=1, max_length=1000)
     project_id: UUID
     session_id: UUID | None = None  # B3: optional session for multi-turn history
+    voice: bool = False             # answer will be spoken (voice call)
 
 
 class WidgetQueryOut(BaseModel):
@@ -1964,6 +1965,7 @@ async def widget_query(request: Request, req: WidgetQueryIn, background_tasks: B
             session_id=req.session_id,
             channel="widget",
             background_tasks=background_tasks,
+            voice_mode=bool(req.voice),
         )
     except ValueError as e:
         raise HTTPException(404, detail=str(e))
@@ -2005,6 +2007,7 @@ class WidgetStreamIn(BaseModel):
     pending_turn_id: Optional[UUID] = None  # resume a paused agentic turn
     approved: Optional[bool] = None         # True=approved, False=denied
     user_identity: Optional[UserIdentity] = None  # customer identification
+    voice: bool = False                     # answer will be spoken (voice call)
 
     @model_validator(mode="after")
     def _check_payload(self) -> "WidgetStreamIn":
@@ -2151,6 +2154,7 @@ async def widget_query_stream(request: Request, req: WidgetStreamIn) -> Streamin
     max_tokens = max_tokens_for(rag_profile, "medium")
     bot_name = "Assistant"
     cfg: dict = {}
+    vc: dict = {}
     bot_type = "rag_faq"
     agentic_model = "gpt-4o"
     handoff_enabled: bool = False
@@ -2159,7 +2163,7 @@ async def widget_query_stream(request: Request, req: WidgetStreamIn) -> Streamin
     try:
         async with pool.acquire() as conn:
             proj = await conn.fetchrow(
-                "SELECT widget_config, chatbot_config, bot_type, agentic_model,"
+                "SELECT widget_config, chatbot_config, voice_config, bot_type, agentic_model,"
                 " per_customer_hourly_limit, strict_rules,"
                 " handoff_enabled, handoff_triggers, handoff_fallback_message"
                 " FROM projects WHERE id = $1",
@@ -2171,6 +2175,8 @@ async def widget_query_stream(request: Request, req: WidgetStreamIn) -> Streamin
             bot_name = (wc.get("bot_name") or "Assistant").strip() or "Assistant"
             raw_cc = proj.get("chatbot_config")
             cfg = json.loads(raw_cc) if isinstance(raw_cc, str) else (raw_cc or {})
+            raw_vc = proj.get("voice_config")
+            vc = json.loads(raw_vc) if isinstance(raw_vc, str) else (raw_vc or {})
             # Non-English reply language is a top-tier feature; force English otherwise.
             if (cfg.get("language") or "en") != "en" and not await plan_includes_multilang(pool, owner_id):
                 cfg["language"] = "en"
@@ -2272,6 +2278,11 @@ async def widget_query_stream(request: Request, req: WidgetStreamIn) -> Streamin
             handoff_enabled=handoff_enabled,
             handoff_triggers=handoff_triggers,
         )
+
+    # Voice call: steer toward short, spoken replies in the operator's tone.
+    if getattr(req, "voice", False):
+        from server.channels.pipeline import _voice_directive
+        system_prompt = system_prompt + _voice_directive(vc.get("tone"))
 
     # ── Customer identity resolution ──────────────────────────────────────────
     customer_id: UUID | None = None

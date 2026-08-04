@@ -250,6 +250,26 @@ async def get_or_create_channel_session(
         return session_id
 
 
+_VOICE_TONE_LINE = {
+    "friendly": "Speak warmly and conversationally.",
+    "professional": "Speak with calm, polished professionalism.",
+    "concise": "Answer in as few words as the question allows; lead with the answer.",
+    "empathetic": "Acknowledge how the customer feels before helping.",
+}
+
+
+def _voice_directive(tone: Optional[str]) -> str:
+    """Extra system-prompt lines when the answer will be spoken on a call."""
+    line = _VOICE_TONE_LINE.get((tone or "friendly").lower(), _VOICE_TONE_LINE["friendly"])
+    return (
+        "\n\nVOICE MODE — your reply is spoken aloud on a phone-style call:\n"
+        "- Keep it to 1-3 short sentences. Lead with the answer.\n"
+        "- Plain spoken language only: no markdown, no bullet lists, no code, no URLs.\n"
+        "- If the answer needs a link or long detail, say so briefly and offer to send it in chat.\n"
+        f"- {line}"
+    )
+
+
 async def process_query(
     pool,
     project_id: UUID,
@@ -260,6 +280,7 @@ async def process_query(
     user_name: Optional[str] = None,
     user_email: Optional[str] = None,
     background_tasks=None,
+    voice_mode: bool = False,
 ) -> dict:
     """
     Core RAG pipeline shared by all channels.
@@ -351,13 +372,14 @@ async def process_query(
     max_tokens = 800
     bot_name = "Assistant"
     cfg: dict = {}
+    vc: dict = {}
     bot_type = "rag_faq"
     agentic_model = "gpt-4o"
 
     try:
         async with pool.acquire() as conn:
             proj = await conn.fetchrow(
-                "SELECT widget_config, chatbot_config, bot_type, agentic_model FROM projects WHERE id = $1",
+                "SELECT widget_config, chatbot_config, voice_config, bot_type, agentic_model FROM projects WHERE id = $1",
                 project_id,
             )
         if proj:
@@ -367,6 +389,9 @@ async def process_query(
 
             raw_cc = proj.get("chatbot_config")
             cfg = json.loads(raw_cc) if isinstance(raw_cc, str) else (raw_cc or {})
+
+            raw_vc = proj.get("voice_config")
+            vc = json.loads(raw_vc) if isinstance(raw_vc, str) else (raw_vc or {})
 
             if cfg.get("fallback_answer"):
                 fallback = cfg["fallback_answer"]
@@ -418,6 +443,11 @@ async def process_query(
             )
     else:
         system_prompt = _build_system_prompt(settings.rag_system_prompt, bot_name, cfg)
+
+    # Voice mode: the answer will be spoken aloud on a call, so steer the model
+    # toward short, plainly-spoken replies (and the operator's chosen tone).
+    if voice_mode:
+        system_prompt = system_prompt + _voice_directive(vc.get("tone"))
 
     # ── Session management ───────────────────────────────────────────────────
     if session_id:

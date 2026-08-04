@@ -967,6 +967,8 @@
     var body = { question: question, project_id: projectId };
     if (sessionId) body.session_id = sessionId;
     if (userIdentity) body.user_identity = userIdentity;
+    // In a voice call, ask the brain for a short, spoken-style answer.
+    if (_voiceCallActive) body.voice = true;
 
     var useStream = config.allow_streaming &&
       typeof window.ReadableStream !== "undefined" && typeof window.TextDecoder !== "undefined";
