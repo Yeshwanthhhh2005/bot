@@ -937,7 +937,7 @@
   // ── Streaming send ───────────────────────────────────────────────────────────
   // onAnswer (optional): invoked with the final answer text once a turn
   // completes (streaming or not). Voice call mode uses it to speak the reply.
-  function sendMessage(question, onAnswer) {
+  function sendMessage(question, onAnswer, onChunk) {
     // Bug 1: hard guard against sending when the project owner is over
     // quota. The input + send button are already disabled, but starter
     // pills and programmatic callers (sendBtn click handler) can still
@@ -946,6 +946,9 @@
     // onAnswer is only a callback in voice-call mode. Other callers pass a
     // second arg that isn't a function (tool-approval opts) — ignore those.
     var _ans = (typeof onAnswer === "function") ? onAnswer : null;
+    // _chunk fires with the answer-so-far as it streams (voice call uses it to
+    // speak sentence-by-sentence). Only ever set in call mode.
+    var _chunk = (typeof onChunk === "function") ? onChunk : null;
     if (isOffline) { if (_ans) try { _ans(null); } catch (_) {} return; }
 
     messages.push({ role: "user", content: question });
@@ -1024,6 +1027,7 @@
               }
             }
             if (botParts) renderText(botParts.bubble, fullAnswer);
+            if (_chunk) { try { _chunk(fullAnswer); } catch (_) {} }
             smartScroll();
           }
 
@@ -1467,6 +1471,13 @@
     var callAudio = new Audio();
     var audioUnlocked = false;
     var curUrl = null;
+    // Streaming speech queue — synthesize + play the answer sentence-by-sentence
+    // as it streams, so the caller hears the first sentence within ~1s instead
+    // of after the whole answer + one big synthesis.
+    var spokenLen = 0;      // chars of the answer already turned into sentences
+    var streamDone = false; // final answer received this turn
+    var ttsQ = [];          // queue of promises -> object URL (or null on fail)
+    var playing = false;    // an audio clip is currently playing
     // 0-sample silent WAV — just enough to satisfy the gesture requirement.
     var SILENT_WAV = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=";
 
@@ -1501,10 +1512,6 @@
       }
     }
 
-    function stopAudio() {
-      try { callAudio.pause(); } catch (_) {}
-      if (curUrl) { try { URL.revokeObjectURL(curUrl); } catch (_) {} curUrl = null; }
-    }
 
     function buildRec() {
       var r = new SpeechRec();
@@ -1541,7 +1548,7 @@
     }
 
     function startListening() {
-      stopAudio();
+      resetSpeech();   // stop any playback + clear the pending TTS queue (barge-in)
       refs.captionEl.textContent = "";
       if (hasSpeechRec) {
         rec = buildRec();
@@ -1610,42 +1617,103 @@
     function handleUtterance(text) {
       refs.captionEl.textContent = "“" + text + "”";
       setState("thinking");
-      // Safety net: never leave the call stuck on "Thinking…" if a turn errors
-      // on a path that doesn't invoke the callback.
-      var done = false;
+      resetSpeech();
+      // Safety net: if nothing ever gets synthesized (turn errors on a path
+      // that skips the callbacks), don't sit on "Thinking…" forever.
       var guard = setTimeout(function () {
-        if (!done && active && state === "thinking") setState("ready");
+        if (active && state === "thinking") setState("ready");
       }, 25000);
-      sendMessage(text, function (answer) {
-        done = true; clearTimeout(guard);
-        if (!active) return;
-        if (!answer) { setState("ready"); return; }
-        speak(answer);
-      });
+      sendMessage(text,
+        function (answer) {           // final answer
+          clearTimeout(guard);
+          if (!active) return;
+          if (answer) {
+            refs.captionEl.textContent = answer.length > 240 ? answer.slice(0, 240) + "…" : answer;
+            feedAnswer(answer, true);
+          } else {
+            streamDone = true;
+            drainSpeech();            // returns to "ready" if nothing queued
+          }
+        },
+        function (soFar) {            // streaming chunk
+          clearTimeout(guard);
+          if (!active) return;
+          refs.captionEl.textContent = soFar.length > 240 ? soFar.slice(0, 240) + "…" : soFar;
+          feedAnswer(soFar, false);
+        }
+      );
     }
 
-    function speak(text) {
-      setState("speaking");
-      var shown = String(text);
-      refs.captionEl.textContent = shown.length > 240 ? shown.slice(0, 240) + "…" : shown;
-      fetch(apiBase + "/api/widget/tts", {
+    // Reset the per-turn speech queue (also used to interrupt / barge-in).
+    function resetSpeech() {
+      spokenLen = 0; streamDone = false; playing = false;
+      // Revoke any URLs the (possibly still in-flight) queued fetches produce.
+      ttsQ.forEach(function (pr) {
+        if (pr && pr.then) pr.then(function (u) { if (u) { try { URL.revokeObjectURL(u); } catch (_) {} } }, function () {});
+      });
+      ttsQ = [];
+      try { callAudio.pause(); } catch (_) {}
+      if (curUrl) { try { URL.revokeObjectURL(curUrl); } catch (_) {} curUrl = null; }
+    }
+
+    function synthSentence(sentence) {
+      return fetch(apiBase + "/api/widget/tts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ project_id: projectId, text: shown.slice(0, 4000), voice: config.voice }),
+        body: JSON.stringify({ project_id: projectId, text: String(sentence).slice(0, 4000), voice: config.voice }),
       }).then(function (r) {
         if (!r.ok) throw new Error("tts " + r.status);
         return r.blob();
-      }).then(function (blob) {
-        if (!active) return;
+      }).then(function (blob) { return URL.createObjectURL(blob); })
+        .catch(function () { return null; });   // failed sentence is skipped
+    }
+
+    function enqueueSentence(sentence) {
+      if (!sentence) return;
+      ttsQ.push(synthSentence(sentence));   // start synthesis immediately (overlap)
+      drainSpeech();
+    }
+
+    // Pull complete sentences out of the growing answer and queue each for TTS.
+    function feedAnswer(soFar, isFinal) {
+      if (!active) return;
+      var pending = soFar.slice(spokenLen);
+      var re = /[\s\S]*?[.!?\n]+/g;   // minimal run ending at sentence punctuation
+      var m, consumed = 0;
+      while ((m = re.exec(pending)) !== null) {
+        var s = m[0].trim();
+        if (s) enqueueSentence(s);
+        consumed = re.lastIndex;
+      }
+      spokenLen += consumed;
+      if (isFinal) {
+        var rest = soFar.slice(spokenLen).trim();   // trailing text w/o punctuation
+        if (rest) { enqueueSentence(rest); }
+        spokenLen = soFar.length;
+        streamDone = true;
+        drainSpeech();
+      }
+    }
+
+    function drainSpeech() {
+      if (playing) return;
+      if (ttsQ.length === 0) {
+        if (streamDone && active && state !== "listening") setState("ready");
+        return;
+      }
+      playing = true;
+      ttsQ.shift().then(function (url) {
+        if (!active) { if (url) { try { URL.revokeObjectURL(url); } catch (_) {} } playing = false; return; }
+        if (!url) { playing = false; drainSpeech(); return; }   // skipped
+        if (state !== "speaking") setState("speaking");
         if (curUrl) { try { URL.revokeObjectURL(curUrl); } catch (_) {} }
-        curUrl = URL.createObjectURL(blob);
-        // Reuse the (gesture-unlocked) element so playback isn't autoplay-blocked.
-        callAudio.onended = function () { if (active) setState("ready"); };
-        callAudio.onerror = function () { if (active) setState("ready"); };
-        callAudio.src = curUrl;
+        curUrl = url;
+        callAudio.onended = function () { playing = false; drainSpeech(); };
+        callAudio.onerror = function () { playing = false; drainSpeech(); };
+        callAudio.src = url;
         var p = callAudio.play();
-        if (p && p.catch) p.catch(function () { if (active) setState("ready"); });
-      }).catch(function () { if (active) setState("ready"); });
+        if (p && p.catch) p.catch(function () { playing = false; drainSpeech(); });
+      }, function () { playing = false; drainSpeech(); });
     }
 
     function startCall() {
@@ -1668,7 +1736,7 @@
       active = false;
       _voiceCallActive = false;
       stopListening();
-      stopAudio();
+      resetSpeech();
       if (mediaStream) { mediaStream.getTracks().forEach(function (t) { try { t.stop(); } catch (_) {} }); mediaStream = null; }
       refs.orb.classList.remove("listening", "speaking", "thinking");
       refs.screen.classList.remove("active");
@@ -1684,9 +1752,9 @@
     refs.talkBtn.addEventListener("click", function () {
       unlockAudio();          // keep the reply-audio element playable (gesture)
       if (isOffline) return;
-      if (state === "ready") startListening();
+      // "ready" starts a turn; "speaking" barges in (interrupt + listen).
+      if (state === "ready" || state === "speaking") startListening();
       else if (state === "listening") stopListening();
-      else if (state === "speaking") { stopAudio(); setState("ready"); }
       // thinking: button is disabled, ignore
     });
   }
