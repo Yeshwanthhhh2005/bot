@@ -1457,7 +1457,25 @@
     var active = false;     // call screen open
     var state = "idle";     // idle | ready | listening | thinking | speaking
     var rec = null;
-    var callAudio = null;
+    // ONE reused <audio> element. The spoken reply plays several async hops
+    // after the user's tap, so browsers (Safari/iOS especially) would block it
+    // as autoplay. We "unlock" this element inside the tap gesture by playing a
+    // silent clip once; every later play() on the same element is then allowed.
+    var callAudio = new Audio();
+    var audioUnlocked = false;
+    var curUrl = null;
+    // 0-sample silent WAV — just enough to satisfy the gesture requirement.
+    var SILENT_WAV = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=";
+
+    function unlockAudio() {
+      if (audioUnlocked) return;
+      try {
+        callAudio.src = SILENT_WAV;
+        var p = callAudio.play();
+        if (p && p.then) p.then(function () { audioUnlocked = true; }).catch(function () {});
+        else audioUnlocked = true;
+      } catch (_) {}
+    }
 
     function setState(s) {
       state = s;
@@ -1481,7 +1499,8 @@
     }
 
     function stopAudio() {
-      if (callAudio) { try { callAudio.pause(); } catch (_) {} callAudio = null; }
+      try { callAudio.pause(); } catch (_) {}
+      if (curUrl) { try { URL.revokeObjectURL(curUrl); } catch (_) {} curUrl = null; }
     }
 
     function buildRec() {
@@ -1559,11 +1578,14 @@
         return r.blob();
       }).then(function (blob) {
         if (!active) return;
-        var url = URL.createObjectURL(blob);
-        callAudio = new Audio(url);
-        callAudio.onended = function () { URL.revokeObjectURL(url); callAudio = null; if (active) setState("ready"); };
-        callAudio.onerror = function () { URL.revokeObjectURL(url); callAudio = null; if (active) setState("ready"); };
-        callAudio.play().catch(function () { if (active) setState("ready"); });
+        if (curUrl) { try { URL.revokeObjectURL(curUrl); } catch (_) {} }
+        curUrl = URL.createObjectURL(blob);
+        // Reuse the (gesture-unlocked) element so playback isn't autoplay-blocked.
+        callAudio.onended = function () { if (active) setState("ready"); };
+        callAudio.onerror = function () { if (active) setState("ready"); };
+        callAudio.src = curUrl;
+        var p = callAudio.play();
+        if (p && p.catch) p.catch(function () { if (active) setState("ready"); });
       }).catch(function () { if (active) setState("ready"); });
     }
 
@@ -1595,10 +1617,12 @@
     // Expose teardown so closing the whole widget ends the call too.
     _endActiveCall = endCall;
 
-    refs.callBtn.addEventListener("click", startCall);
+    // Unlock audio on the button that opens the call too (it's a user gesture).
+    refs.callBtn.addEventListener("click", function () { unlockAudio(); startCall(); });
     refs.backBtn.addEventListener("click", endCall);
     refs.hangupBtn.addEventListener("click", endCall);
     refs.talkBtn.addEventListener("click", function () {
+      unlockAudio();          // keep the reply-audio element playable (gesture)
       if (isOffline) return;
       if (state === "ready") startListening();
       else if (state === "listening") stopListening();
