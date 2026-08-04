@@ -1452,11 +1452,14 @@
   // ElevenLabs tier). Refs are the DOM nodes built in createPanel.
   function setupCallMode(refs) {
     var SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRec) return;
+    var hasSpeechRec = !!SpeechRec;
+    var canRecord = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
+    if (!hasSpeechRec && !canRecord) return;
 
     var active = false;     // call screen open
     var state = "idle";     // idle | ready | listening | thinking | speaking
     var rec = null;
+    var mediaStream = null, mediaRec = null, chunks = [];
     // ONE reused <audio> element. The spoken reply plays several async hops
     // after the user's tap, so browsers (Safari/iOS especially) would block it
     // as autoplay. We "unlock" this element inside the tap gesture by playing a
@@ -1540,12 +1543,68 @@
     function startListening() {
       stopAudio();
       refs.captionEl.textContent = "";
-      rec = buildRec();
-      try { rec.start(); setState("listening"); } catch (_) { setState("ready"); }
+      if (hasSpeechRec) {
+        rec = buildRec();
+        try { rec.start(); setState("listening"); } catch (_) { setState("ready"); }
+      } else {
+        startRecording();
+      }
     }
 
     function stopListening() {
-      if (rec) { try { rec.stop(); } catch (_) {} }
+      if (hasSpeechRec) { if (rec) { try { rec.stop(); } catch (_) {} } }
+      else { stopRecording(); }
+    }
+
+    // ── MediaRecorder path (browsers without the speech API, e.g. Firefox) ──
+    // Record until the user taps again, then transcribe server-side (Whisper).
+    function startRecording() {
+      navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+        if (!active) { stream.getTracks().forEach(function (t) { try { t.stop(); } catch (_) {} }); return; }
+        mediaStream = stream;
+        chunks = [];
+        try { mediaRec = new MediaRecorder(stream); } catch (_) { mediaRec = new MediaRecorder(stream); }
+        mediaRec.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
+        mediaRec.onstop = function () {
+          if (mediaStream) { mediaStream.getTracks().forEach(function (t) { try { t.stop(); } catch (_) {} }); mediaStream = null; }
+          var type = (mediaRec && mediaRec.mimeType) || "audio/webm";
+          var blob = new Blob(chunks, { type: type });
+          chunks = [];
+          if (!active || !blob.size) { setState("ready"); return; }
+          transcribeBlob(blob, type);
+        };
+        mediaRec.start();
+        setState("listening");
+        // No native silence auto-stop here, so tell the user how to send.
+        refs.statusEl.textContent = "Listening… tap to send";
+      }).catch(function () {
+        refs.captionEl.textContent = "Microphone access is blocked. Allow it in your browser, then try again.";
+        setState("ready");
+      });
+    }
+
+    function stopRecording() {
+      if (mediaRec && mediaRec.state !== "inactive") { try { mediaRec.stop(); } catch (_) {} }
+    }
+
+    function transcribeBlob(blob, type) {
+      setState("thinking");
+      var ext = type.indexOf("ogg") >= 0 ? "ogg"
+              : type.indexOf("mp4") >= 0 ? "mp4"
+              : type.indexOf("wav") >= 0 ? "wav"
+              : type.indexOf("mpeg") >= 0 ? "mp3" : "webm";
+      var fd = new FormData();
+      fd.append("project_id", String(projectId || ""));
+      fd.append("audio", blob, "speech." + ext);
+      fetch(apiBase + "/api/widget/stt", { method: "POST", body: fd })
+        .then(function (r) { if (!r.ok) throw new Error("stt " + r.status); return r.json(); })
+        .then(function (d) {
+          if (!active) return;
+          var text = (d && d.text ? d.text : "").trim();
+          if (text) handleUtterance(text);
+          else { refs.captionEl.textContent = "Didn't catch that — try again."; setState("ready"); }
+        })
+        .catch(function () { if (active) setState("ready"); });
     }
 
     function handleUtterance(text) {
@@ -1610,6 +1669,7 @@
       _voiceCallActive = false;
       stopListening();
       stopAudio();
+      if (mediaStream) { mediaStream.getTracks().forEach(function (t) { try { t.stop(); } catch (_) {} }); mediaStream = null; }
       refs.orb.classList.remove("listening", "speaking", "thinking");
       refs.screen.classList.remove("active");
       state = "idle";
@@ -1638,12 +1698,15 @@
     var panelBg  = th ? th.panelBg : "#ffffff";
     var panelTxt = th ? th.panelText : "#1f2937";
 
-    // Voice call is offered only when the operator enabled voice AND the
-    // browser can transcribe speech (Chrome/Edge/Safari; not Firefox). When
-    // unsupported the header call button is simply omitted — the text mic
-    // and read-aloud still work.
-    var _callSupported = !!config.voice_enabled &&
-      !!(window.SpeechRecognition || window.webkitSpeechRecognition);
+    // Voice call is offered when the operator enabled voice AND the browser can
+    // capture speech — either via the built-in speech API (Chrome/Edge/Safari,
+    // preferred) OR MediaRecorder+getUserMedia (Firefox etc.), which records and
+    // transcribes server-side via /api/widget/stt. Only truly unsupported
+    // browsers omit the call button (text mic + read-aloud still work).
+    var _callSupported = !!config.voice_enabled && (
+      !!(window.SpeechRecognition || window.webkitSpeechRecognition) ||
+      !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder)
+    );
 
     var wrap = document.createElement("div");
     wrap.className = "botgpt-panel hidden";

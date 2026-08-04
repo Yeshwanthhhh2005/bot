@@ -11,7 +11,7 @@ import json
 import logging
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
@@ -75,3 +75,50 @@ async def widget_tts(body: TTSIn) -> Response:
         media_type="audio/mpeg",
         headers={"Cache-Control": "no-store", "Cross-Origin-Resource-Policy": "cross-origin"},
     )
+
+
+@router.post("/stt")
+async def widget_stt(
+    project_id: UUID = Form(...),
+    audio: UploadFile = File(...),
+) -> dict:
+    """Transcribe a short audio clip to text (voice-call fallback / phone STT).
+
+    Gated on the project having voice enabled, same as /tts. The browser
+    prefers its own speech recognition; this covers browsers without it.
+    """
+    from server.voice.stt import transcribe_openai, STTError, MAX_STT_BYTES
+
+    try:
+        pool = await get_pool()
+    except RuntimeError:
+        raise HTTPException(503, detail="Database not available")
+
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT voice_config FROM projects WHERE id = $1", project_id
+        )
+    if not row:
+        raise HTTPException(404, detail="Unknown project")
+
+    vc = _coerce_config(row["voice_config"])
+    if not vc.get("enabled", False):
+        raise HTTPException(403, detail="Voice is not enabled for this project")
+
+    data = await audio.read()
+    if not data:
+        raise HTTPException(400, detail="Empty audio")
+    if len(data) > MAX_STT_BYTES:
+        raise HTTPException(413, detail="Audio too large")
+
+    try:
+        text = await transcribe_openai(
+            data,
+            filename=audio.filename or "speech.webm",
+            language=vc.get("language"),
+        )
+    except STTError as e:
+        logger.warning("widget_stt: transcription failed for project=%s: %s", project_id, e)
+        raise HTTPException(502, detail=f"Transcription failed: {e}")
+
+    return {"text": text}
