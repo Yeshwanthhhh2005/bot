@@ -117,7 +117,8 @@ async def _get_or_create_subscription(pool, user_id: UUID):
     """Return the subscription row; auto-create a free entry on first touch."""
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
-            """SELECT s.*, p.name AS plan_name, p.queries_included
+            """SELECT s.*, p.name AS plan_name, p.queries_included,
+                      p.price_usd_cents, p.price_inr_paise
                FROM subscriptions s JOIN plans p ON p.id = s.plan_id
                WHERE s.user_id = $1""",
             user_id,
@@ -502,13 +503,16 @@ async def get_subscription(current_user: TokenData = Depends(get_current_user)) 
     if not sub_row:
         return {
             "plan": "Free", "plan_id": "free", "status": "active",
-            "is_subscription": False, "current_period_end": None,
+            "is_subscription": False, "current_period_start": None,
+            "current_period_end": None,
             "days_until_renewal": None, "topup_eligible": False,
+            "plan_price_usd_cents": 0, "plan_price_inr_paise": 0,
         }
 
     plan_id = sub_row["plan_id"]
     status = sub_row["status"]
     plan_name = sub_row["plan_name"]
+    period_start = sub_row["current_period_start"]
     period_end = sub_row["current_period_end"]
     remaining_queries = int(sub_row["remaining_queries"])
 
@@ -542,6 +546,10 @@ async def get_subscription(current_user: TokenData = Depends(get_current_user)) 
         and (days_until_renewal is None or days_until_renewal >= TOPUP_MIN_DAYS_BEFORE_RENEWAL)
     )
 
+    # When the paid period lapsed to free above, there's no meaningful start.
+    if plan_id == "free":
+        period_start = None
+
     return {
         "plan": plan_name,
         "plan_id": plan_id,
@@ -550,10 +558,15 @@ async def get_subscription(current_user: TokenData = Depends(get_current_user)) 
         "stripe_customer_id": sub_row["stripe_customer_id"],
         "remaining_queries": remaining_queries,
         "total_queries_purchased": int(sub_row["total_queries_purchased"]),
+        "current_period_start": period_start.isoformat() if period_start else None,
         "current_period_end": period_end.isoformat() if period_end else None,
         "days_until_renewal": days_until_renewal,
         "topup_eligible": topup_eligible,
         "topup_min_days": TOPUP_MIN_DAYS_BEFORE_RENEWAL,
+        # List price of the current plan in both currencies (the actual amount
+        # paid — incl. any discount — comes from the transaction history).
+        "plan_price_usd_cents": int(sub_row["price_usd_cents"] or 0),
+        "plan_price_inr_paise": int(sub_row["price_inr_paise"] or 0),
     }
 
 

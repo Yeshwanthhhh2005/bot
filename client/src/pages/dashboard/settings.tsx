@@ -9,6 +9,11 @@ import {
   Copy,
   ArrowRight,
   ExternalLink,
+  Calendar,
+  CalendarClock,
+  Receipt,
+  Zap,
+  Wallet,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -22,6 +27,56 @@ interface UsageMetric {
   used: number;
   limit: number;
   percent: number;
+}
+
+interface Subscription {
+  plan: string;
+  plan_id: string;
+  status: string;
+  is_subscription: boolean;
+  current_period_start: string | null;
+  current_period_end: string | null;
+  days_until_renewal: number | null;
+  remaining_queries?: number;
+  total_queries_purchased?: number;
+  plan_price_usd_cents?: number;
+  plan_price_inr_paise?: number;
+}
+
+interface Transaction {
+  id: string;
+  plan_id: string;
+  plan_name: string;
+  amount_paid: number; // minor units (paise / cents)
+  currency: string;
+  queries_added: number;
+  payment_gateway: string;
+  payment_id: string | null;
+  status: string;
+  created_at: string;
+}
+
+const PAID_TXN_STATES = new Set(["success", "paid", "completed", "captured", "succeeded"]);
+
+function fmtMoney(minor: number, currency: string): string {
+  const cur = (currency || "INR").toUpperCase();
+  const major = (minor || 0) / 100;
+  try {
+    return new Intl.NumberFormat(cur === "INR" ? "en-IN" : "en-US", {
+      style: "currency",
+      currency: cur,
+      maximumFractionDigits: 2,
+    }).format(major);
+  } catch {
+    return `${cur} ${major.toFixed(2)}`;
+  }
+}
+
+function fmtDate(iso: string | null): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return "—";
+  return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 }
 
 interface BillingUsage {
@@ -51,15 +106,34 @@ export default function Settings() {
   const [usageLoading, setUsageLoading] = useState(true);
   const [portalLoading, setPortalLoading] = useState(false);
 
+  const [subscription, setSubscription] = useState<Subscription | null>(null);
+  const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [planLoading, setPlanLoading] = useState(true);
+
   useEffect(() => {
     if (!token) return;
     let cancelled = false;
+    const auth = { headers: { Authorization: `Bearer ${token}` } };
+
     setUsageLoading(true);
-    fetch("/api/billing/usage", { headers: { Authorization: `Bearer ${token}` } })
+    fetch("/api/billing/usage", auth)
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => { if (!cancelled) setBilling(d); })
       .catch(() => {})
       .finally(() => { if (!cancelled) setUsageLoading(false); });
+
+    setPlanLoading(true);
+    Promise.all([
+      fetch("/api/billing/subscription", auth).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      fetch("/api/billing/transactions?limit=50", auth).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    ])
+      .then(([sub, txns]) => {
+        if (cancelled) return;
+        setSubscription(sub);
+        setTransactions(Array.isArray(txns?.transactions) ? txns.transactions : []);
+      })
+      .finally(() => { if (!cancelled) setPlanLoading(false); });
+
     return () => { cancelled = true; };
   }, [token]);
 
@@ -155,6 +229,27 @@ export default function Settings() {
 
   const isFreePlan = !billing || billing.plan_id === "free";
   const isPaidPlan = billing && billing.plan_id !== "free" && billing.plan_id !== "enterprise";
+
+  // Actual amount for the current plan: prefer the most recent successful
+  // payment (reflects any discount), else fall back to the plan's list price.
+  const latestPaidTxn = transactions.find((t) => PAID_TXN_STATES.has((t.status || "").toLowerCase()));
+  const isPaidSub = subscription && subscription.plan_id !== "free";
+  let planAmountLabel = "Free";
+  if (isPaidSub) {
+    if (latestPaidTxn) {
+      planAmountLabel = fmtMoney(latestPaidTxn.amount_paid, latestPaidTxn.currency);
+    } else if (subscription?.plan_price_inr_paise) {
+      planAmountLabel = fmtMoney(subscription.plan_price_inr_paise, "INR");
+    } else if (subscription?.plan_price_usd_cents) {
+      planAmountLabel = fmtMoney(subscription.plan_price_usd_cents, "USD");
+    }
+  }
+  const renewLabel =
+    subscription?.status === "canceling"
+      ? "Access ends"
+      : subscription?.is_subscription
+        ? "Renews on"
+        : "Expires on";
 
   const currentMonth = new Date().toLocaleString("en-US", {
     month: "long",
@@ -260,6 +355,189 @@ export default function Settings() {
                 )}
               </Button>
             </div>
+          </div>
+        </div>
+
+        {/* ── Current Plan ─────────────────────────────────── */}
+        <div className="glass-card rounded-2xl border-border overflow-hidden">
+          <div className="p-5 border-b border-border flex items-center justify-between bg-muted/40">
+            <div className="flex items-center gap-3">
+              <Wallet className="w-5 h-5 text-muted-foreground" />
+              <h3 className="font-medium">Current Plan</h3>
+            </div>
+            {!planLoading && subscription && <StatusBadge status={subscription.status ?? null} />}
+          </div>
+          <div className="p-6">
+            {planLoading ? (
+              <div className="flex justify-center py-6">
+                <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
+              </div>
+            ) : (
+              <>
+                {/* Plan name + amount headline */}
+                <div className="flex items-end justify-between gap-4 flex-wrap">
+                  <div>
+                    <p className="text-2xl font-semibold tracking-tight">
+                      {subscription?.plan ?? "Free"}
+                    </p>
+                    <p className="text-sm text-muted-foreground mt-0.5">
+                      {isPaidSub ? "Active subscription" : "Free plan"}
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-2xl font-semibold tracking-tight tabular-nums">{planAmountLabel}</p>
+                    {isPaidSub && subscription?.is_subscription && (
+                      <p className="text-xs text-muted-foreground mt-0.5">per billing cycle</p>
+                    )}
+                  </div>
+                </div>
+
+                {/* Detail grid */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mt-6">
+                  <div className="rounded-xl border border-border bg-muted/20 p-3">
+                    <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                      <Calendar className="w-3.5 h-3.5" /> Started
+                    </div>
+                    <p className="text-sm font-medium mt-1.5 tabular-nums">
+                      {fmtDate(subscription?.current_period_start ?? null)}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-border bg-muted/20 p-3">
+                    <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                      <CalendarClock className="w-3.5 h-3.5" /> {renewLabel}
+                    </div>
+                    <p className="text-sm font-medium mt-1.5 tabular-nums">
+                      {fmtDate(subscription?.current_period_end ?? null)}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-border bg-muted/20 p-3">
+                    <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                      <CalendarClock className="w-3.5 h-3.5" /> Days left
+                    </div>
+                    <p className="text-sm font-medium mt-1.5 tabular-nums">
+                      {subscription?.days_until_renewal != null ? `${subscription.days_until_renewal} days` : "—"}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-border bg-muted/20 p-3">
+                    <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                      <Zap className="w-3.5 h-3.5" /> Queries left
+                    </div>
+                    <p className="text-sm font-medium mt-1.5 tabular-nums">
+                      {subscription?.remaining_queries != null
+                        ? subscription.remaining_queries.toLocaleString()
+                        : "—"}
+                      {subscription?.total_queries_purchased
+                        ? ` / ${subscription.total_queries_purchased.toLocaleString()}`
+                        : ""}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Actions */}
+                <div className="flex flex-wrap items-center gap-3 mt-6">
+                  {isFreePlan ? (
+                    <Link href="/app/pricing">
+                      <Button size="sm" className="rounded-full gap-1.5">
+                        Upgrade plan <ArrowRight className="w-3.5 h-3.5" />
+                      </Button>
+                    </Link>
+                  ) : (
+                    <>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="rounded-full border-border gap-1.5"
+                        onClick={handlePortal}
+                        disabled={portalLoading}
+                      >
+                        {portalLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ExternalLink className="w-3.5 h-3.5" />}
+                        Manage Billing
+                      </Button>
+                      <Link href="/app/pricing">
+                        <Button size="sm" variant="ghost" className="rounded-full gap-1.5 text-muted-foreground hover:text-foreground">
+                          Change plan <ArrowRight className="w-3.5 h-3.5" />
+                        </Button>
+                      </Link>
+                    </>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* ── Billing History ──────────────────────────────── */}
+        <div className="glass-card rounded-2xl border-border overflow-hidden">
+          <div className="p-5 border-b border-border flex items-center gap-3 bg-muted/40">
+            <Receipt className="w-5 h-5 text-muted-foreground" />
+            <h3 className="font-medium">Billing History</h3>
+          </div>
+          <div className="p-6">
+            {planLoading ? (
+              <div className="flex justify-center py-6">
+                <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
+              </div>
+            ) : transactions.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-border px-4 py-8 text-center">
+                <Receipt className="w-6 h-6 text-muted-foreground/40 mx-auto mb-2" />
+                <p className="text-sm text-muted-foreground">No payments yet.</p>
+                <p className="text-xs text-muted-foreground/60 mt-1">
+                  Your invoices will appear here after your first purchase.
+                </p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto -mx-1">
+                <table className="w-full text-sm min-w-[520px]">
+                  <thead>
+                    <tr className="text-left text-xs text-muted-foreground uppercase tracking-wide">
+                      <th className="font-medium pb-3 pl-1">Date</th>
+                      <th className="font-medium pb-3">Plan</th>
+                      <th className="font-medium pb-3 text-right">Amount</th>
+                      <th className="font-medium pb-3 text-right pr-1">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {transactions.map((t) => {
+                      const paid = PAID_TXN_STATES.has((t.status || "").toLowerCase());
+                      return (
+                        <tr key={t.id} className="border-t border-border/60">
+                          <td className="py-3 pl-1 text-muted-foreground tabular-nums whitespace-nowrap">
+                            {fmtDate(t.created_at)}
+                          </td>
+                          <td className="py-3">
+                            <span className="font-medium">{t.plan_name || t.plan_id}</span>
+                            {t.queries_added > 0 && (
+                              <span className="text-xs text-muted-foreground ml-2">
+                                +{t.queries_added.toLocaleString()} queries
+                              </span>
+                            )}
+                            <span className="block text-[11px] text-muted-foreground/70 capitalize">
+                              {t.payment_gateway}
+                            </span>
+                          </td>
+                          <td className="py-3 text-right font-medium tabular-nums whitespace-nowrap">
+                            {fmtMoney(t.amount_paid, t.currency)}
+                          </td>
+                          <td className="py-3 text-right pr-1">
+                            <span
+                              className={`text-xs font-medium px-2 py-0.5 rounded-full ${
+                                paid
+                                  ? "bg-green-500/15 text-green-500"
+                                  : (t.status || "").toLowerCase() === "pending"
+                                    ? "bg-amber-500/15 text-amber-500"
+                                    : "bg-red-500/15 text-red-500"
+                              }`}
+                            >
+                              {paid ? "Paid" : (t.status || "—").charAt(0).toUpperCase() + (t.status || "—").slice(1)}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         </div>
 
