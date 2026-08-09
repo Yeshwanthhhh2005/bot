@@ -1471,7 +1471,7 @@
     // as autoplay. We "unlock" this element inside the tap gesture by playing a
     // silent clip once; every later play() on the same element is then allowed.
     var callAudio = new Audio();
-    var audioUnlocked = false;
+    callAudio.setAttribute("playsinline", "");   // iOS: don't force fullscreen
     var curUrl = null;
     // Streaming speech queue — synthesize + play the answer sentence-by-sentence
     // as it streams, so the caller hears the first sentence within ~1s instead
@@ -1480,16 +1480,17 @@
     var streamDone = false; // final answer received this turn
     var ttsQ = [];          // queue of promises -> object URL (or null on fail)
     var playing = false;    // an audio clip is currently playing
-    // 0-sample silent WAV — just enough to satisfy the gesture requirement.
+    // Complete, valid silent WAV used only to prime the audio element inside a
+    // user gesture so later programmatic play() isn't autoplay-blocked.
     var SILENT_WAV = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=";
 
+    // Re-primed on every tap (a user gesture). Kept idempotent-ish and cheap so
+    // the reply-audio element stays playable even on strict autoplay policies.
     function unlockAudio() {
-      if (audioUnlocked) return;
       try {
         callAudio.src = SILENT_WAV;
         var p = callAudio.play();
-        if (p && p.then) p.then(function () { audioUnlocked = true; }).catch(function () {});
-        else audioUnlocked = true;
+        if (p && p.catch) p.catch(function () {});
       } catch (_) {}
     }
 
@@ -1752,12 +1753,14 @@
     refs.backBtn.addEventListener("click", endCall);
     refs.hangupBtn.addEventListener("click", endCall);
     refs.talkBtn.addEventListener("click", function () {
-      unlockAudio();          // keep the reply-audio element playable (gesture)
       if (isOffline) return;
       // "ready" starts a turn; "speaking" barges in (interrupt + listen).
       if (state === "ready" || state === "speaking") startListening();
       else if (state === "listening") stopListening();
       // thinking: button is disabled, ignore
+      // Unlock LAST: startListening()'s resetSpeech() pauses callAudio, which
+      // would otherwise abort a primer started before it (leaving iOS locked).
+      unlockAudio();
     });
   }
 
