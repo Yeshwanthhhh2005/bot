@@ -1462,6 +1462,9 @@
     var canRecord = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
     if (!hasSpeechRec && !canRecord) return;
 
+    // TEMP diagnostics — visible in the browser console during a voice call.
+    function _vc() { try { console.warn.apply(console, ["[bp-voice]"].concat([].slice.call(arguments))); } catch (_) {} }
+
     var active = false;     // call screen open
     var state = "idle";     // idle | ready | listening | thinking | speaking
     var rec = null;
@@ -1618,6 +1621,7 @@
     }
 
     function handleUtterance(text) {
+      _vc("heard:", text);
       refs.captionEl.textContent = "“" + text + "”";
       setState("thinking");
       resetSpeech();
@@ -1628,6 +1632,7 @@
       }, 25000);
       sendMessage(text,
         function (answer) {           // final answer
+          _vc("final answer:", (answer || "").slice(0, 60));
           clearTimeout(guard);
           if (!active) return;
           if (answer) {
@@ -1660,6 +1665,7 @@
     }
 
     function synthSentence(sentence) {
+      _vc("tts fetch:", String(sentence).slice(0, 40));
       return fetch(apiBase + "/api/widget/tts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1667,8 +1673,8 @@
       }).then(function (r) {
         if (!r.ok) throw new Error("tts " + r.status);
         return r.blob();
-      }).then(function (blob) { return URL.createObjectURL(blob); })
-        .catch(function () { return null; });   // failed sentence is skipped
+      }).then(function (blob) { _vc("tts ok, bytes:", blob.size); return URL.createObjectURL(blob); })
+        .catch(function (e) { _vc("tts FAILED:", e && e.message); return null; });   // failed sentence is skipped
     }
 
     function enqueueSentence(sentence) {
@@ -1707,16 +1713,20 @@
       playing = true;
       ttsQ.shift().then(function (url) {
         if (!active) { if (url) { try { URL.revokeObjectURL(url); } catch (_) {} } playing = false; return; }
-        if (!url) { playing = false; drainSpeech(); return; }   // skipped
+        if (!url) { _vc("skip (no audio url)"); playing = false; drainSpeech(); return; }   // skipped
         if (state !== "speaking") setState("speaking");
         if (curUrl) { try { URL.revokeObjectURL(curUrl); } catch (_) {} }
         curUrl = url;
-        callAudio.onended = function () { playing = false; drainSpeech(); };
-        callAudio.onerror = function () { playing = false; drainSpeech(); };
+        callAudio.onended = function () { _vc("clip ended"); playing = false; drainSpeech(); };
+        callAudio.onerror = function (e) { _vc("audio element error", e && e.message); playing = false; drainSpeech(); };
         callAudio.src = url;
+        _vc("play() ...");
         var p = callAudio.play();
-        if (p && p.catch) p.catch(function () { playing = false; drainSpeech(); });
-      }, function () { playing = false; drainSpeech(); });
+        if (p && p.then) {
+          p.then(function () { _vc("play() OK — audio should be audible"); })
+           .catch(function (e) { _vc("play() BLOCKED:", e && e.name, e && e.message); playing = false; drainSpeech(); });
+        }
+      }, function () { _vc("tts promise rejected"); playing = false; drainSpeech(); });
     }
 
     function startCall() {
