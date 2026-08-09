@@ -232,8 +232,12 @@ export default function Settings() {
 
   // Actual amount for the current plan: prefer the most recent successful
   // payment (reflects any discount), else fall back to the plan's list price.
-  const latestPaidTxn = transactions.find((t) => PAID_TXN_STATES.has((t.status || "").toLowerCase()));
+  const paidTxns = transactions.filter((t) => PAID_TXN_STATES.has((t.status || "").toLowerCase()));
+  const latestPaidTxn = paidTxns[0]; // list is newest-first
+  const firstPaidTxn = paidTxns.length ? paidTxns[paidTxns.length - 1] : null; // oldest
   const isPaidSub = subscription && subscription.plan_id !== "free";
+  // "Started": the subscription period start, else the first payment date.
+  const startedIso = subscription?.current_period_start ?? firstPaidTxn?.created_at ?? null;
   let planAmountLabel = "Free";
   if (isPaidSub) {
     if (latestPaidTxn) {
@@ -399,7 +403,7 @@ export default function Settings() {
                       <Calendar className="w-3.5 h-3.5" /> Started
                     </div>
                     <p className="text-sm font-medium mt-1.5 tabular-nums">
-                      {fmtDate(subscription?.current_period_start ?? null)}
+                      {fmtDate(startedIso)}
                     </p>
                   </div>
                   <div className="rounded-xl border border-border bg-muted/20 p-3">
