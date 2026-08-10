@@ -1462,8 +1462,18 @@
     var canRecord = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
     if (!hasSpeechRec && !canRecord) return;
 
-    // TEMP diagnostics — visible in the browser console during a voice call.
-    function _vc() { try { console.warn.apply(console, ["[bp-voice]"].concat([].slice.call(arguments))); } catch (_) {} }
+    // TEMP diagnostics — visible in the browser console AND on the call screen
+    // (so it can be read on a phone where there's no console).
+    var _vcLog = [];
+    function _vc() {
+      var args = [].slice.call(arguments);
+      try { console.warn.apply(console, ["[bp-voice]"].concat(args)); } catch (_) {}
+      try {
+        _vcLog.push(args.join(" "));
+        if (_vcLog.length > 7) _vcLog.shift();
+        if (refs && refs.debugEl) refs.debugEl.textContent = _vcLog.join("\n");
+      } catch (_) {}
+    }
 
     var active = false;     // call screen open
     var state = "idle";     // idle | ready | listening | thinking | speaking
@@ -1483,9 +1493,9 @@
     var streamDone = false; // final answer received this turn
     var ttsQ = [];          // queue of promises -> object URL (or null on fail)
     var playing = false;    // an audio clip is currently playing
-    // Complete, valid silent WAV used only to prime the audio element inside a
-    // user gesture so later programmatic play() isn't autoplay-blocked.
-    var SILENT_WAV = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=";
+    // 50ms real silent WAV (not 0-length — iOS needs the primer to actually
+    // start to unlock the element for later programmatic play()).
+    var SILENT_WAV = "data:audio/wav;base64,UklGRkQDAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YSADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==";
 
     // Re-primed on every tap (a user gesture). Kept idempotent-ish and cheap so
     // the reply-audio element stays playable even on strict autoplay policies.
@@ -1543,6 +1553,7 @@
       });
       r.addEventListener("error", function (ev) {
         if (!active) return;
+        _vc("speech error:", ev.error);
         if (ev.error === "not-allowed" || ev.error === "service-not-allowed") {
           refs.captionEl.textContent = "Microphone access is blocked. Allow it in your browser, then try again.";
           setState("ready");
@@ -1556,6 +1567,7 @@
     function startListening() {
       resetSpeech();   // stop any playback + clear the pending TTS queue (barge-in)
       refs.captionEl.textContent = "";
+      _vc(hasSpeechRec ? "listening (speech api)" : "listening (recorder)");
       if (hasSpeechRec) {
         rec = buildRec();
         try { rec.start(); setState("listening"); } catch (_) { setState("ready"); }
@@ -2008,7 +2020,11 @@
       statusEl.textContent = "Tap to speak";
       var captionEl = document.createElement("div");
       captionEl.className = "botgpt-call-caption";
-      callBody.appendChild(orb); callBody.appendChild(statusEl); callBody.appendChild(captionEl);
+      // TEMP on-screen diagnostics (readable on a phone).
+      var debugEl = document.createElement("div");
+      debugEl.className = "botgpt-call-debug";
+      debugEl.style.cssText = "white-space:pre-wrap;font-size:10px;line-height:1.4;opacity:.65;margin-top:10px;max-height:110px;overflow:auto;font-family:monospace;text-align:left;width:100%;";
+      callBody.appendChild(orb); callBody.appendChild(statusEl); callBody.appendChild(captionEl); callBody.appendChild(debugEl);
 
       var callControls = document.createElement("div");
       callControls.className = "botgpt-call-controls";
@@ -2030,7 +2046,7 @@
 
       setupCallMode({
         callBtn: callBtn, screen: callScreen, orb: orb, statusEl: statusEl,
-        captionEl: captionEl, talkBtn: talkBtn, hangupBtn: hangupBtn, backBtn: callBack,
+        captionEl: captionEl, debugEl: debugEl, talkBtn: talkBtn, hangupBtn: hangupBtn, backBtn: callBack,
       });
     }
 
