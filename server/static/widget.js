@@ -1479,33 +1479,34 @@
     var state = "idle";     // idle | ready | listening | thinking | speaking
     var rec = null;
     var mediaStream = null, mediaRec = null, chunks = [];
-    // ONE reused <audio> element. The spoken reply plays several async hops
-    // after the user's tap, so browsers (Safari/iOS especially) would block it
-    // as autoplay. We "unlock" this element inside the tap gesture by playing a
-    // silent clip once; every later play() on the same element is then allowed.
-    var callAudio = new Audio();
-    callAudio.setAttribute("playsinline", "");   // iOS: don't force fullscreen
-    var curUrl = null;
+    // Playback uses the Web Audio API (not an <audio> element): iOS Safari can't
+    // reliably load audio from blob: URLs ("NotSupportedError: no supported
+    // source"). We decode the MP3 bytes ourselves and play the buffer, which
+    // works on iOS + desktop and also removes the autoplay unlock dance — an
+    // AudioContext resumed inside the tap gesture is allowed to play later.
+    var audioCtx = null;
+    var currentSource = null;
     // Streaming speech queue — synthesize + play the answer sentence-by-sentence
     // as it streams, so the caller hears the first sentence within ~1s instead
     // of after the whole answer + one big synthesis.
     var spokenLen = 0;      // chars of the answer already turned into sentences
     var streamDone = false; // final answer received this turn
-    var ttsQ = [];          // queue of promises -> object URL (or null on fail)
-    var playing = false;    // an audio clip is currently playing
-    // 50ms real silent WAV (not 0-length — iOS needs the primer to actually
-    // start to unlock the element for later programmatic play()).
-    var SILENT_WAV = "data:audio/wav;base64,UklGRkQDAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YSADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==";
+    var ttsQ = [];          // queue of promises -> decoded AudioBuffer (or null)
+    var playing = false;    // a clip is currently playing
 
-    // Re-primed on every tap (a user gesture). Kept idempotent-ish and cheap so
-    // the reply-audio element stays playable even on strict autoplay policies.
-    function unlockAudio() {
+    // Create/resume the AudioContext inside a user gesture so later playback is
+    // allowed (iOS/Chrome autoplay policy). Safe to call on every tap.
+    function ensureAudioCtx() {
       try {
-        callAudio.src = SILENT_WAV;
-        var p = callAudio.play();
-        if (p && p.catch) p.catch(function () {});
+        if (!audioCtx) {
+          var AC = window.AudioContext || window.webkitAudioContext;
+          if (AC) audioCtx = new AC();
+        }
+        if (audioCtx && audioCtx.state === "suspended" && audioCtx.resume) audioCtx.resume();
       } catch (_) {}
+      return audioCtx;
     }
+    var unlockAudio = ensureAudioCtx;   // callers use unlockAudio()
 
     function setState(s) {
       state = s;
@@ -1667,13 +1668,8 @@
     // Reset the per-turn speech queue (also used to interrupt / barge-in).
     function resetSpeech() {
       spokenLen = 0; streamDone = false; playing = false;
-      // Revoke any URLs the (possibly still in-flight) queued fetches produce.
-      ttsQ.forEach(function (pr) {
-        if (pr && pr.then) pr.then(function (u) { if (u) { try { URL.revokeObjectURL(u); } catch (_) {} } }, function () {});
-      });
-      ttsQ = [];
-      try { callAudio.pause(); } catch (_) {}
-      if (curUrl) { try { URL.revokeObjectURL(curUrl); } catch (_) {} curUrl = null; }
+      ttsQ = [];   // pending decode promises resolve to buffers that are simply dropped
+      if (currentSource) { try { currentSource.onended = null; currentSource.stop(0); } catch (_) {} currentSource = null; }
     }
 
     function synthSentence(sentence) {
@@ -1684,9 +1680,19 @@
         body: JSON.stringify({ project_id: projectId, text: String(sentence).slice(0, 4000), voice: config.voice }),
       }).then(function (r) {
         if (!r.ok) throw new Error("tts " + r.status);
-        return r.blob();
-      }).then(function (blob) { _vc("tts ok, bytes:", blob.size); return URL.createObjectURL(blob); })
-        .catch(function (e) { _vc("tts FAILED:", e && e.message); return null; });   // failed sentence is skipped
+        return r.arrayBuffer();
+      }).then(function (buf) {
+        _vc("tts ok, bytes:", buf.byteLength);
+        var ctx = ensureAudioCtx();
+        if (!ctx) { _vc("no AudioContext"); return null; }
+        // Decode to a playable buffer (callback form for old-Safari compat).
+        return new Promise(function (resolve) {
+          try {
+            ctx.decodeAudioData(buf, function (decoded) { resolve(decoded); },
+                                     function () { _vc("decode failed"); resolve(null); });
+          } catch (e) { _vc("decode threw:", e && e.message); resolve(null); }
+        });
+      }).catch(function (e) { _vc("tts FAILED:", e && e.message); return null; });
     }
 
     function enqueueSentence(sentence) {
@@ -1723,20 +1729,28 @@
         return;
       }
       playing = true;
-      ttsQ.shift().then(function (url) {
-        if (!active) { if (url) { try { URL.revokeObjectURL(url); } catch (_) {} } playing = false; return; }
-        if (!url) { _vc("skip (no audio url)"); playing = false; drainSpeech(); return; }   // skipped
+      ttsQ.shift().then(function (buffer) {
+        if (!active) { playing = false; return; }
+        if (!buffer) { _vc("skip (no audio buffer)"); playing = false; drainSpeech(); return; }
         if (state !== "speaking") setState("speaking");
-        if (curUrl) { try { URL.revokeObjectURL(curUrl); } catch (_) {} }
-        curUrl = url;
-        callAudio.onended = function () { _vc("clip ended"); playing = false; drainSpeech(); };
-        callAudio.onerror = function (e) { _vc("audio element error", e && e.message); playing = false; drainSpeech(); };
-        callAudio.src = url;
-        _vc("play() ...");
-        var p = callAudio.play();
-        if (p && p.then) {
-          p.then(function () { _vc("play() OK — audio should be audible"); })
-           .catch(function (e) { _vc("play() BLOCKED:", e && e.name, e && e.message); playing = false; drainSpeech(); });
+        var ctx = ensureAudioCtx();
+        if (!ctx) { _vc("no AudioContext at play"); playing = false; drainSpeech(); return; }
+        try {
+          var srcNode = ctx.createBufferSource();
+          srcNode.buffer = buffer;
+          srcNode.connect(ctx.destination);
+          currentSource = srcNode;
+          srcNode.onended = function () {
+            if (currentSource === srcNode) currentSource = null;
+            _vc("clip ended");
+            playing = false; drainSpeech();
+          };
+          _vc("play (webaudio) ...");
+          srcNode.start(0);
+          _vc("playing — should be audible");
+        } catch (e) {
+          _vc("webaudio play error:", e && e.message);
+          playing = false; drainSpeech();
         }
       }, function () { _vc("tts promise rejected"); playing = false; drainSpeech(); });
     }
@@ -1780,9 +1794,7 @@
       if (state === "ready" || state === "speaking") startListening();
       else if (state === "listening") stopListening();
       // thinking: button is disabled, ignore
-      // Unlock LAST: startListening()'s resetSpeech() pauses callAudio, which
-      // would otherwise abort a primer started before it (leaving iOS locked).
-      unlockAudio();
+      unlockAudio();   // resume the AudioContext within this tap gesture
     });
   }
 
