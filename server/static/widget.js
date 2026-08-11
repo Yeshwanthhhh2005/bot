@@ -1805,12 +1805,16 @@
     var panelBg  = th ? th.panelBg : "#ffffff";
     var panelTxt = th ? th.panelText : "#1f2937";
 
-    // Voice call is offered when the operator enabled voice AND the browser can
-    // capture speech — either via the built-in speech API (Chrome/Edge/Safari,
-    // preferred) OR MediaRecorder+getUserMedia (Firefox etc.), which records and
-    // transcribes server-side via /api/widget/stt. Only truly unsupported
-    // browsers omit the call button (text mic + read-aloud still work).
-    var _callSupported = !!config.voice_enabled && (
+    // TEMP: voice CALL parked while we finish it. Flip to true to re-enable the
+    // 📞 header button + call screen. The read-aloud 🔊 and dictation mic are
+    // unaffected. (Call playback now uses Web Audio — see setupCallMode.)
+    var VOICE_CALL_ENABLED = false;
+
+    // Voice call is offered when it's enabled, the operator enabled voice, AND
+    // the browser can capture speech — either via the built-in speech API
+    // (Chrome/Edge/Safari, preferred) OR MediaRecorder+getUserMedia (Firefox
+    // etc.), which records and transcribes server-side via /api/widget/stt.
+    var _callSupported = VOICE_CALL_ENABLED && !!config.voice_enabled && (
       !!(window.SpeechRecognition || window.webkitSpeechRecognition) ||
       !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder)
     );
