@@ -54,7 +54,7 @@ export function QueriesExhaustedModal({ open, onClose }: Props) {
                 You've used all your queries
               </h3>
               <p className="text-sm text-muted-foreground mt-1.5 leading-relaxed">
-                Top up to keep chatting — query packs are one-time and never
+                Top up to keep chatting. Query packs are one-time and never
                 expire. Pick the size that fits.
               </p>
             </div>

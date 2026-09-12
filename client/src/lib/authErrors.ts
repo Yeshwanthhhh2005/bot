@@ -14,12 +14,12 @@ export function friendlyAuthError(
   if (raw.includes("error sending") || raw.includes("sending confirmation") ||
       raw.includes("sending recovery") || raw.includes("sending magic") ||
       raw.includes("unexpected_failure"))
-    return "We couldn't send the email just now. Please try again in a minute — if it keeps happening, contact support.";
+    return "We couldn't send the email just now. Please try again in a minute. If it keeps happening, contact support.";
 
   if (raw.includes("invalid login credentials"))
     return "Incorrect email or password.";
   if (raw.includes("email not confirmed"))
-    return "Please verify your email first — enter the code we sent to your inbox.";
+    return "Please verify your email first. Enter the code we sent to your inbox.";
   if (raw.includes("already registered") || raw.includes("already been registered") || raw.includes("user already exists"))
     return "An account with this email already exists. Try signing in instead.";
   if (raw.includes("token has expired") || raw.includes("expired or is invalid") ||

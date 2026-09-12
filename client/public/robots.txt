@@ -11,8 +11,12 @@ User-agent: *
 Allow: /
 Disallow: /app/
 Disallow: /api/
-Disallow: /login
-Disallow: /signup
+# NOTE: /login and /signup are deliberately CRAWLABLE. They serve
+# <meta name="robots" content="noindex,follow">, and a page must be crawlable
+# for Google to SEE that directive and drop it from the index. Blocking them
+# here (the old behaviour) left a stale URL-only "Create Account" result
+# ranking for the brand query, because the crawler could never fetch the
+# noindex. Do not re-add these Disallow lines.
 Disallow: /reset-password
 
 Sitemap: https://botplexus.com/sitemap.xml

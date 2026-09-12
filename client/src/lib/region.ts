@@ -11,7 +11,7 @@ import { useEffect, useState } from "react";
 
 export interface DetectedRegion {
   country: string | null;       // ISO 3166-1 alpha-2, or null when unresolved
-  currency: string;             // lowercase ISO 4217 — matches transactions.currency
+  currency: string;             // lowercase ISO 4217. Matches transactions.currency
   currency_symbol: string;
   gateway: "razorpay" | "stripe" | "phonepe";
   supports_upi: boolean;

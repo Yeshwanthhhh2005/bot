@@ -87,7 +87,7 @@ export function shouldBlockGatedRequest(url: string): boolean {
   }
   if (matchedHref === null) return false;
   const flagKey = FLAG_BY_HREF[matchedHref];
-  if (FEATURE_FLAGS[flagKey]) return false; // feature is live — let it through
+  if (FEATURE_FLAGS[flagKey]) return false; // feature is live. Let it through
   // On a gated page: allow shared layout endpoints, block everything else.
   return !_NEVER_BLOCK.some((re) => re.test(url));
 }

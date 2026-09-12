@@ -110,7 +110,7 @@ export function PlanUsageCard({ className = "" }: PlanUsageCardProps) {
           </div>
         </div>
         <p className="text-[11px] text-muted-foreground mt-2">
-          Usage info loading — refresh if it doesn't appear.
+          Usage info loading. Refresh if it doesn't appear.
         </p>
       </div>
     );

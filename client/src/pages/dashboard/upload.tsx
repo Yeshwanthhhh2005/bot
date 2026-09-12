@@ -241,13 +241,13 @@ function DocumentPreviewDialog({
                       <pre className="p-4 text-xs font-mono whitespace-pre-wrap break-words leading-relaxed text-foreground/80">
                         {data.parsed_text || "(No text was extracted from this document)"}
                         {truncated
-                          ? "\n\n— Showing first 50,000 characters. Document may contain more content. —"
+                          ? "\n\n[ Showing first 50,000 characters. Document may contain more content. ]"
                           : ""}
                       </pre>
                     </ScrollArea>
                     <div className="flex items-center justify-between shrink-0">
                       <p className="text-[11px] text-muted-foreground">
-                        Edit this text to correct or add content — your chatbot re-learns instantly.
+                        Edit this text to correct or add content. Your chatbot re-learns instantly.
                       </p>
                       <Button
                         variant="outline" size="sm" className="gap-1.5"

@@ -16,16 +16,24 @@ const SSR_ENTRY = path.resolve("dist/server/entry-server.js");
 // own positioning); real page copy stays in the React components.
 const ROUTES = {
   "/": {
-    title: "BotPlexus — No-Code AI Chatbot Platform for FAQ & Agentic Bots",
+    title: "BotPlexus",
     desc: "Build AI chatbots in minutes. FAQ bots answer from your own content (RAG); Agentic bots also book meetings, raise tickets, and capture leads. Embed on any site with one line of code.",
   },
   "/pricing": {
-    title: "Pricing — BotPlexus",
+    title: "Pricing | BotPlexus",
     desc: "BotPlexus pricing plans. Start free, then scale with monthly plans for FAQ and Agentic AI chatbots.",
   },
-  "/terms": { title: "Terms of Service — BotPlexus", desc: "BotPlexus Terms of Service." },
-  "/privacy": { title: "Privacy Policy — BotPlexus", desc: "BotPlexus Privacy Policy." },
-  "/refund": { title: "Refund Policy — BotPlexus", desc: "BotPlexus Refund Policy." },
+  "/terms": { title: "Terms of Service | BotPlexus", desc: "BotPlexus Terms of Service." },
+  "/privacy": { title: "Privacy Policy | BotPlexus", desc: "BotPlexus Privacy Policy." },
+  "/refund": { title: "Refund Policy | BotPlexus", desc: "BotPlexus Refund Policy." },
+
+  // Auth routes are prerendered ONLY to carry a real <meta robots="noindex">.
+  // They used to be blocked via robots.txt Disallow, which backfired: a blocked
+  // URL cannot be crawled, so Google could never see a noindex and kept serving
+  // a stale URL-only "Create Account" result for the brand query. Letting the
+  // crawler in and returning noindex is the documented way to get a URL DROPPED.
+  "/signup": { title: "Create Account | BotPlexus", desc: "Create your BotPlexus account.", noindex: true },
+  "/login":  { title: "Log In | BotPlexus",         desc: "Log in to BotPlexus.",           noindex: true },
 };
 
 // Structured data (JSON-LD) so Google/AI understand the "BotPlexus" ENTITY —
@@ -128,12 +136,23 @@ for (const [route, meta] of Object.entries(ROUTES)) {
       /<meta name="description"[^>]*>/,
       `<meta name="description" content="${meta.desc}" />`
     );
-    // self-referencing canonical for this route
-    const ld = `<script type="application/ld+json">${JSON.stringify(jsonLdFor(route))}</script>`;
-    html = html.replace(
-      "</head>",
-      `  <link rel="canonical" href="${BASE}${route}" />\n  ${ld}\n</head>`
-    );
+    // A noindex route gets the directive and nothing else: no canonical (it must
+    // not compete with the homepage for the brand query) and no JSON-LD entity
+    // markup (that describes the product, not a signup form).
+    if (meta.noindex) {
+      html = html.replace(
+        "</head>",
+        `  <meta name="robots" content="noindex,follow" />
+</head>`
+      );
+    } else {
+      // self-referencing canonical for this route
+      const ld = `<script type="application/ld+json">${JSON.stringify(jsonLdFor(route))}</script>`;
+      html = html.replace(
+        "</head>",
+        `  <link rel="canonical" href="${BASE}${route}" />\n  ${ld}\n</head>`
+      );
+    }
 
     const outDir = route === "/" ? DIST : path.join(DIST, route.replace(/^\//, ""));
     fs.mkdirSync(outDir, { recursive: true });

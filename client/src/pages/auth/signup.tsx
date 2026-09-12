@@ -128,7 +128,7 @@ export default function Signup() {
         // expired one — they're indistinguishable by design. So we don't claim
         // the code "expired" (which pushed users to resend when they'd simply
         // fat-fingered a digit); we state both possibilities plainly.
-        setOtpError("That code didn't work — it may be mistyped or expired. Re-check the digits, or request a new code below.");
+        setOtpError("That code didn't work. It may be mistyped or expired. Re-check the digits, or request a new code below.");
         return;
       }
       setLocation("/app/widget");
@@ -279,7 +279,7 @@ export default function Signup() {
               <p className="mt-4 text-center text-xs text-muted-foreground">
                 {expiresIn > 0
                   ? `Your code expires in ${Math.floor(expiresIn / 60)}:${String(expiresIn % 60).padStart(2, "0")}`
-                  : "Your code has expired — request a new one below."}
+                  : "Your code has expired. Request a new one below."}
               </p>
               <div className="mt-2 text-center text-sm">
                 <span className="text-muted-foreground">Didn't get it? </span>
