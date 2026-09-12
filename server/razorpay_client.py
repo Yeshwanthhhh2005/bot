@@ -99,23 +99,76 @@ async def create_plan(name: str, amount_paise: int, notes: dict) -> str:
         raise RazorpayError(str(e)) from e
 
 
-async def create_subscription(plan_id: str, notes: dict, *, total_count: int = SUBSCRIPTION_TOTAL_COUNT) -> dict:
+async def create_or_fetch_customer(
+    *, email: str, name: str | None = None, contact: str | None = None
+) -> str:
+    """Return a Razorpay Customer id for this buyer, creating one if needed.
+
+    ``fail_existing: 0`` makes Razorpay return the EXISTING customer instead of
+    erroring when one already matches the email/contact, so this is safe to call
+    on every checkout without tracking the id ourselves.
+
+    Why this exists: a Subscription created without a customer_id ends up with
+    ``customer_id: None``, and the UPI-Autopay mandate token minted at checkout
+    then has no customer to attach to. Razorpay charges the first invoice, finds
+    it cannot schedule a second (``charge_at: None``), and cancels the
+    subscription minutes later — which is exactly what happened to
+    sub_TIuAQUo9aaZqqR and sub_SvW9wgL3QZsAGX (both: paid_count=1,
+    auth_attempts=0, cancelled within the hour).
+    """
+    client = _get_client()
+    payload: dict = {"email": email, "fail_existing": 0}
+    if name:
+        payload["name"] = name
+    if contact:
+        payload["contact"] = contact
+    try:
+        cust = await run_in_threadpool(lambda: client.customer.create(payload))
+        return cust["id"]
+    except Exception as e:  # noqa: BLE001
+        logger.exception("razorpay create_or_fetch_customer failed: %s", e)
+        raise RazorpayError(str(e)) from e
+
+
+async def create_subscription(
+    plan_id: str,
+    notes: dict,
+    *,
+    total_count: int = SUBSCRIPTION_TOTAL_COUNT,
+    customer_id: str | None = None,
+    email: str | None = None,
+    contact: str | None = None,
+) -> dict:
     """Create a Subscription against a Razorpay Plan.
 
     The returned object's id is passed to Razorpay checkout, where the customer
     authorises the mandate (UPI Autopay / card). The first charge and every
     renewal then fire a ``subscription.charged`` webhook.
+
+    ``customer_id`` is REQUIRED in practice for recurring to survive: without it
+    the mandate token is orphaned and Razorpay cancels the subscription right
+    after the first charge (see create_or_fetch_customer). ``notify_info`` lets
+    Razorpay send the RBI-mandated pre-debit notification 24h before each
+    renewal — UPI Autopay debits are rejected without it.
     """
     client = _get_client()
+    payload: dict = {
+        "plan_id": plan_id,
+        "total_count": total_count,
+        "customer_notify": 1,
+        "notes": notes,
+    }
+    if customer_id:
+        payload["customer_id"] = customer_id
+    notify_info = {}
+    if email:
+        notify_info["notify_email"] = email
+    if contact:
+        notify_info["notify_phone"] = contact
+    if notify_info:
+        payload["notify_info"] = notify_info
     try:
-        return await run_in_threadpool(
-            lambda: client.subscription.create({
-                "plan_id": plan_id,
-                "total_count": total_count,
-                "customer_notify": 1,
-                "notes": notes,
-            })
-        )
+        return await run_in_threadpool(lambda: client.subscription.create(payload))
     except Exception as e:  # noqa: BLE001
         logger.exception("razorpay create_subscription failed: %s", e)
         raise RazorpayError(str(e)) from e

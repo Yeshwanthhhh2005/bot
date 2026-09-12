@@ -929,6 +929,26 @@ async def checkout_razorpay(
         raise HTTPException(400, detail="Not a subscription plan")
 
     rzp_plan_id = await _ensure_razorpay_plan(pool, plan)
+
+    # Bind the subscription to a Razorpay Customer. Without this the mandate
+    # token minted at checkout is orphaned (subscription.customer_id is None),
+    # no renewal can be scheduled, and Razorpay cancels the subscription minutes
+    # after the first charge — the "first cycle paid, then cancelled" bug.
+    customer_id: str | None = None
+    try:
+        customer_id = await razorpay_client.create_or_fetch_customer(
+            email=current_user.email
+        )
+    except RazorpayError as e:
+        # Don't hard-fail checkout: a one-off charge still beats no sale, and
+        # the webhook path grants the quota either way. Loudly logged so a
+        # recurring-setup regression is visible instead of silent.
+        logger.error(
+            "razorpay: could not create/fetch customer for %s (%s); "
+            "subscription will be created WITHOUT a customer and will not renew",
+            current_user.user_id, e,
+        )
+
     try:
         sub = await razorpay_client.create_subscription(
             rzp_plan_id,
@@ -938,6 +958,8 @@ async def checkout_razorpay(
                 "queries_included": str(plan["queries_included"]),
                 "purchase_type": "subscription",
             },
+            customer_id=customer_id,
+            email=current_user.email,
         )
     except RazorpayError as e:
         raise HTTPException(502, detail=f"Razorpay rejected the subscription: {e}")
