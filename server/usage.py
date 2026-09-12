@@ -366,11 +366,23 @@ _LAPSED_SUBSCRIPTION_PREDICATE = """
 # plan_id-only downgrade would create. last_paid_plan_id is cleared so feature
 # gating (get_plan_for_user's COALESCE) resolves to free; the full purchase
 # history is still preserved in the transactions table.
+#
+# remaining_queries drops to the FREE PLAN'S OWN ALLOWANCE, not to 0. Zeroing it
+# (the original behaviour) left a lapsed customer permanently unable to send a
+# single query — strictly worse off than someone who never paid, since a fresh
+# signup is seeded with plans.free.query_limit and there is no monthly free-tier
+# replenish to ever restore it. Sourced from the plans table so it tracks the
+# configured free tier instead of hard-coding 25; COALESCE guards the row being
+# absent. Serving is gated on `remaining_queries > 0` alone (see
+# increment_query_usage) — `status` stays 'expired' for reporting and to keep
+# the sweep idempotent.
 _EXPIRE_SET_CLAUSE = """
     SET plan_id = 'free',
         last_paid_plan_id = NULL,
         status = 'expired',
-        remaining_queries = 0,
+        remaining_queries = COALESCE(
+            (SELECT query_limit FROM plans WHERE id = 'free'), 25
+        ),
         razorpay_subscription_id = NULL,
         stripe_subscription_id = NULL,
         updated_at = now()
