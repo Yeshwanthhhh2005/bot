@@ -645,8 +645,8 @@ export function HelpAndComplaints() {
               <p className="text-xs text-emerald-700/80 dark:text-emerald-300/80 mt-1">
                 Our team will review it and get back to you shortly. Your
                 ticket ID is{" "}
-                <span className="font-mono font-bold">#{confirmation.ticket_id}</span>{" "}
-                — keep it for reference. You can track its status below.
+                <span className="font-mono font-bold">#{confirmation.ticket_id}</span>
+                {". Keep it for reference. You can track its status below."}
               </p>
             </div>
             <button

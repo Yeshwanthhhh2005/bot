@@ -19,9 +19,26 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from typing import Coroutine, TypeVar
 
 logger = logging.getLogger(__name__)
+
+
+def inline_mode() -> bool:
+    """True when work must finish inside the request instead of after it.
+
+    On serverless hosts (Vercel), the instance can be frozen or scaled away
+    once the response is sent, so a task left running "in the background"
+    may never finish. Set BACKGROUND_INLINE=true there. Vercel's own
+    VERCEL=1 variable turns it on too, in case BACKGROUND_INLINE is not set.
+    """
+    flag = (os.getenv("BACKGROUND_INLINE") or "").strip().lower()
+    if flag in ("1", "true", "yes", "on"):
+        return True
+    if flag in ("0", "false", "no", "off"):
+        return False
+    return (os.getenv("VERCEL") or "").strip() == "1"
 
 _T = TypeVar("_T")
 

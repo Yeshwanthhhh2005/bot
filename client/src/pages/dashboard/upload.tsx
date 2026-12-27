@@ -24,7 +24,12 @@ import { parseApiError } from "@/lib/api-error";
 const API = "/api/documents";
 const UPLOAD_URL = "/api/documents/upload";
 const SCRAPE_URL = "/api/documents/scrape";
-const MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024;
+// Vercel rejects request bodies over 4.5 MB before they reach the server, so
+// files are capped at 4 MB (leaving room for multipart overhead) and sent one
+// per request. Override at build time with VITE_UPLOAD_MAX_MB on hosts without
+// that limit. The server enforces its own cap via UPLOAD_MAX_SIZE_MB.
+const MAX_FILE_SIZE_MB = Number(import.meta.env.VITE_UPLOAD_MAX_MB) || 4;
+const MAX_FILE_SIZE_BYTES = MAX_FILE_SIZE_MB * 1024 * 1024;
 const ALLOWED_EXTENSIONS = [".pdf", ".docx", ".xlsx", ".csv", ".tsv", ".txt", ".log", ".md", ".markdown", ".html", ".htm", ".xml", ".json", ".yaml", ".yml"];
 
 function isAllowedFile(file: File): boolean {
@@ -35,7 +40,7 @@ function isAllowedFile(file: File): boolean {
 function validateFiles(files: File[]): string | null {
   for (const f of files) {
     if (!isAllowedFile(f)) return `"${f.name}" has an unsupported format. Use PDF, DOCX, XLSX, CSV/TSV, TXT, MD, HTML, XML, JSON, or YAML.`;
-    if (f.size > MAX_FILE_SIZE_BYTES) return `"${f.name}" is too large. Maximum size is 50MB.`;
+    if (f.size > MAX_FILE_SIZE_BYTES) return `"${f.name}" is too large. Maximum size is ${MAX_FILE_SIZE_MB}MB.`;
   }
   return null;
 }
@@ -241,13 +246,13 @@ function DocumentPreviewDialog({
                       <pre className="p-4 text-xs font-mono whitespace-pre-wrap break-words leading-relaxed text-foreground/80">
                         {data.parsed_text || "(No text was extracted from this document)"}
                         {truncated
-                          ? "\n\n— Showing first 50,000 characters. Document may contain more content. —"
+                          ? "\n\n[ Showing first 50,000 characters. Document may contain more content. ]"
                           : ""}
                       </pre>
                     </ScrollArea>
                     <div className="flex items-center justify-between shrink-0">
                       <p className="text-[11px] text-muted-foreground">
-                        Edit this text to correct or add content — your chatbot re-learns instantly.
+                        Edit this text to correct or add content. Your chatbot re-learns instantly.
                       </p>
                       <Button
                         variant="outline" size="sm" className="gap-1.5"
@@ -475,12 +480,24 @@ export default function FileUpload() {
   const uploadMutation = useMutation({
     mutationFn: async (files: File[]) => {
       if (!pid) throw new Error("No project selected. Please refresh the page.");
-      const form = new FormData();
-      files.forEach((file) => form.append("files", file));
       const url = `${UPLOAD_URL}?project_id=${encodeURIComponent(pid)}`;
-      const res = await fetch(url, { method: "POST", body: form, headers: token ? { Authorization: `Bearer ${token}` } : {} });
-      if (!res.ok) throw new Error(await parseApiError(res));
-      return res.json() as Promise<DocumentRow[]>;
+      // One request per file keeps each request body under the host's limit.
+      const uploaded: DocumentRow[] = [];
+      for (const file of files) {
+        const form = new FormData();
+        form.append("files", file);
+        const res = await fetch(url, { method: "POST", body: form, headers: token ? { Authorization: `Bearer ${token}` } : {} });
+        if (!res.ok) {
+          const reason = res.status === 413
+            ? `"${file.name}" is too large. Maximum size is ${MAX_FILE_SIZE_MB}MB.`
+            : await parseApiError(res);
+          // Files sent before this one are already saved; refresh so they show up.
+          if (uploaded.length) queryClient.invalidateQueries({ queryKey: [API] });
+          throw new Error(reason);
+        }
+        uploaded.push(...((await res.json()) as DocumentRow[]));
+      }
+      return uploaded;
     },
     onSuccess: () => { setValidationError(null); queryClient.invalidateQueries({ queryKey: [API] }); },
   });
@@ -777,7 +794,7 @@ export default function FileUpload() {
           <FormatBadge label="XML" color="text-orange-300" />
           <FormatBadge label="JSON" color="text-cyan-400" />
           <FormatBadge label="YAML" color="text-pink-400" />
-          <span className="text-xs text-muted-foreground ml-1">· TSV, LOG too · Max 50 MB</span>
+          <span className="text-xs text-muted-foreground ml-1">· TSV, LOG too · Max {MAX_FILE_SIZE_MB} MB</span>
         </div>
 
         <input ref={fileInputRef} type="file" accept=".pdf,.docx,.xlsx,.csv,.tsv,.txt,.log,.md,.markdown,.html,.htm,.xml,.json,.yaml,.yml" multiple className="hidden" onChange={handleSelectFiles} />

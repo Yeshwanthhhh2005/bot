@@ -37,7 +37,7 @@ describe("useAuth", () => {
     spy.mockRestore();
   });
 
-  it("starts unauthenticated — user and token are null", async () => {
+  it("starts unauthenticated. User and token are null", async () => {
     const { result } = renderHook(() => useAuth(), { wrapper });
 
     await waitFor(() => expect(result.current.isLoading).toBe(false));

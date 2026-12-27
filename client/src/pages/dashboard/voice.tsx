@@ -186,7 +186,7 @@ export default function VoiceAgent() {
           <Mic className="w-7 h-7 text-primary" /> Voice Agent
         </h1>
         <p className="text-muted-foreground mt-2">
-          Give your assistant a voice. It answers out loud from the same knowledge as your chatbot —
+          Give your assistant a voice. It answers out loud from the same knowledge as your chatbot,
           so voice replies always match your chat replies.
         </p>
       </div>

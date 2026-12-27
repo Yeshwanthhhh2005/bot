@@ -38,6 +38,22 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/documents", tags=["documents"])
 
+
+async def _run_or_defer(background_tasks: BackgroundTasks, fn, *args) -> None:
+    """Queue ``fn(*args)`` to run after the response, or run it now.
+
+    On serverless hosts (see server.background.inline_mode) nothing is
+    guaranteed to run after the response, so the work is awaited here and the
+    request returns once the document is processed. The frontend polls status
+    either way, so both paths look the same to it.
+    """
+    from server.background import inline_mode
+
+    if inline_mode():
+        await fn(*args)
+    else:
+        background_tasks.add_task(fn, *args)
+
 async def _get_user_default_project(pool, user_id: UUID) -> UUID:
     """Return the user's first project (owned or team member). Raises 400 if none found."""
     async with pool.acquire() as conn:
@@ -608,7 +624,7 @@ async def upload_documents(
                 await conn.execute("DELETE FROM documents WHERE id = $1", doc_id)
             raise HTTPException(500, detail="File upload failed. Please try again.")
 
-        background_tasks.add_task(_process_document_task, doc_id)
+        await _run_or_defer(background_tasks, _process_document_task, doc_id)
         await increment_document_usage(pool, current_user.user_id)
         result.append(
             DocumentOut(
@@ -966,7 +982,7 @@ async def reprocess_document(
         )
 
     # Always re-parse, re-chunk, and re-embed from scratch on reprocess
-    background_tasks.add_task(_process_document_task, document_id)
+    await _run_or_defer(background_tasks, _process_document_task, document_id)
 
     return DocumentOut(
         id=row["id"],
@@ -1139,6 +1155,10 @@ async def scrape_url(
     if not pages:
         raise HTTPException(422, detail="No content found at the provided URL")
 
+    from server.background import inline_mode
+
+    inline = inline_mode()
+    inline_jobs: list = []
     result: list[DocumentOut] = []
     for page_url, page_text in pages:
         parsed = urlparse(page_url)
@@ -1166,7 +1186,10 @@ async def scrape_url(
                 page_url, sync_interval, sync_status_val, content_hash,
             )
         doc_id = row["id"]
-        background_tasks.add_task(_scrape_and_process, doc_id, page_text)
+        if inline:
+            inline_jobs.append(_scrape_and_process(doc_id, page_text))
+        else:
+            background_tasks.add_task(_scrape_and_process, doc_id, page_text)
         result.append(DocumentOut(
             id=doc_id,
             name=page_url,
@@ -1178,6 +1201,12 @@ async def scrape_url(
             next_sync_at=row["next_sync_at"].isoformat() if row.get("next_sync_at") else None,
             sync_status=sync_status_val,
         ))
+
+    if inline_jobs:
+        # Serverless host: process every page before returning (the processing
+        # semaphore still caps concurrency). A page that outlives the request
+        # stays in 'processing' and the recovery sweep picks it up later.
+        await _asyncio_for_sem.gather(*inline_jobs, return_exceptions=True)
 
     return result
 
@@ -1286,5 +1315,5 @@ async def sync_now(
             document_id,
         )
 
-    background_tasks.add_task(_sync_document, document_id, row["source_url"])
+    await _run_or_defer(background_tasks, _sync_document, document_id, row["source_url"])
     return {"status": "syncing"}

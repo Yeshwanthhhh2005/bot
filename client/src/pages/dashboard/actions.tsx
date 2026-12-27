@@ -359,7 +359,7 @@ function ActionModal({
                 value={form.description}
                 onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
               />
-              <p className="text-[10px] text-muted-foreground">Be specific — this determines when and how the AI uses this action.</p>
+              <p className="text-[10px] text-muted-foreground">Be specific. This determines when and how the AI uses this action.</p>
             </div>
           </div>
         )}

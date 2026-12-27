@@ -194,7 +194,7 @@ export default function Help() {
           </table>
         </div>
         <p className="mt-4 text-xs text-muted-foreground bg-muted/40 rounded-lg px-3 py-2">
-          Maximum file size: 50 MB per file. You can upload up to 20 files at once.
+          Maximum file size: 4 MB per file. You can upload up to 20 files at once.
         </p>
       </Section>
 
@@ -352,7 +352,7 @@ asyncio.run(main())`}
           />
           <FaqItem
             q="Documents are stuck in processing"
-            a="Check that your file is in a supported format and under 50 MB. Scanned PDFs (images) are not supported, only text-based PDFs work. Use the Reprocess button on the File Upload page to retry. If the error persists, try re-uploading the file."
+            a="Check that your file is in a supported format and under 4 MB. Scanned PDFs (images) are not supported, only text-based PDFs work. Use the Reprocess button on the File Upload page to retry. If the error persists, try re-uploading the file."
           />
           <FaqItem
             q="The widget doesn't appear on my website"

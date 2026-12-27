@@ -71,6 +71,7 @@ from server.routes import reviews as reviews_routes
 from server.routes import complaints as complaints_routes
 from server.routes import custom_plans as custom_plans_routes
 from server.routes import specific_questions as specific_questions_routes
+from server.routes import cron as cron_routes
 from server.routes.admin import (
     auth as admin_auth_routes,
     overview as admin_overview_routes,
@@ -720,6 +721,7 @@ def metrics(request: Request):
 # ----- Routers -----
 
 app.include_router(health.router)
+app.include_router(cron_routes.router)
 app.include_router(auth_routes.router)
 app.include_router(projects.router)
 app.include_router(documents.router)

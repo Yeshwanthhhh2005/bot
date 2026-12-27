@@ -262,10 +262,51 @@ async def _mark_failed(
 
 # ── Background delivery worker ────────────────────────────────────────────────
 
+async def run_deliveries_once(pool) -> int:
+    """Attempt up to 50 pending deliveries whose next_retry_at has passed.
+
+    Returns how many were attempted (0 when another worker holds the advisory
+    lock). The lock is taken and released on the same connection, because an
+    advisory lock belongs to the database session that took it. Used by the
+    loop below and by the scheduled cron endpoint (server/routes/cron.py).
+    """
+    async with pool.acquire() as lock_conn:
+        locked = await lock_conn.fetchval(
+            "SELECT pg_try_advisory_lock($1)", _ADVISORY_LOCK_ID
+        )
+        if not locked:
+            logger.debug("webhook delivery: another worker holds the lock, skipping")
+            return 0
+        try:
+            async with pool.acquire() as conn:
+                rows = await conn.fetch(
+                    """SELECT id, webhook_action_id, payload, attempts
+                       FROM webhook_deliveries
+                       WHERE status = 'pending'
+                         AND next_retry_at <= NOW()
+                         AND attempts < $1
+                       ORDER BY next_retry_at
+                       LIMIT 50""",
+                    _MAX_ATTEMPTS,
+                )
+            if rows:
+                logger.info(
+                    "webhook delivery: dispatching %d pending delivery(s)", len(rows)
+                )
+                await asyncio.gather(
+                    *(_send_delivery(pool, r) for r in rows),
+                    return_exceptions=True,
+                )
+            return len(rows)
+        finally:
+            await lock_conn.execute(
+                "SELECT pg_advisory_unlock($1)", _ADVISORY_LOCK_ID
+            )
+
+
 async def _delivery_loop(pool) -> None:
     """
-    Wake every 30 s. Fetch up to 50 pending deliveries whose next_retry_at has
-    passed and attempt them concurrently.
+    Wake every _POLL_INTERVAL seconds and run one delivery pass.
 
     Uses a PostgreSQL advisory lock so only one uvicorn worker runs deliveries
     at a time; other workers skip their cycle cleanly.
@@ -273,38 +314,7 @@ async def _delivery_loop(pool) -> None:
     while True:
         await asyncio.sleep(_POLL_INTERVAL)
         try:
-            async with pool.acquire() as conn:
-                locked = await conn.fetchval(
-                    "SELECT pg_try_advisory_lock($1)", _ADVISORY_LOCK_ID
-                )
-            if not locked:
-                logger.debug("webhook delivery: another worker holds the lock, skipping")
-                continue
-            try:
-                async with pool.acquire() as conn:
-                    rows = await conn.fetch(
-                        """SELECT id, webhook_action_id, payload, attempts
-                           FROM webhook_deliveries
-                           WHERE status = 'pending'
-                             AND next_retry_at <= NOW()
-                             AND attempts < $1
-                           ORDER BY next_retry_at
-                           LIMIT 50""",
-                        _MAX_ATTEMPTS,
-                    )
-                if rows:
-                    logger.info(
-                        "webhook delivery: dispatching %d pending delivery(s)", len(rows)
-                    )
-                    await asyncio.gather(
-                        *(_send_delivery(pool, r) for r in rows),
-                        return_exceptions=True,
-                    )
-            finally:
-                async with pool.acquire() as conn:
-                    await conn.execute(
-                        "SELECT pg_advisory_unlock($1)", _ADVISORY_LOCK_ID
-                    )
+            await run_deliveries_once(pool)
         except Exception:
             logger.exception("webhook delivery: unhandled loop error")
 

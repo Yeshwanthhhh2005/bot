@@ -129,7 +129,7 @@ export function CustomPlanSection() {
           razorpay_order_id: result.razorpay_order_id, razorpay_signature: result.razorpay_signature,
         }),
       });
-      if (!verify.ok) throw new Error("Payment verification failed — if charged, your balance will update shortly.");
+      if (!verify.ok) throw new Error("Payment verification failed. If charged, your balance will update shortly.");
       toast({ title: "Wallet topped up", description: `₹${rupeeAmt} added to your pay-as-you-go balance.` });
       refresh();
     } catch (e) {
