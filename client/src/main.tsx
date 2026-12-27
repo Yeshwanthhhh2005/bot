@@ -10,8 +10,22 @@ import "./index.css";
 // path + query + hash) before React mounts. The browser knows its own real
 // hostname, so — unlike a server-side Host check, which can't work here because
 // Cloudflare rewrites the Host to the run.app origin — this cannot loop.
+// The same applies to Vercel's *.vercel.app deployment URLs. To test a
+// deployment on its own URL before DNS points at it, open it once with
+// ?stay=1; that tab then stays put for the rest of the session.
 const CANONICAL_HOST = "botplexus.com";
-if (window.location.hostname.endsWith(".run.app")) {
+function stayOnThisHost(): boolean {
+  try {
+    if (new URLSearchParams(window.location.search).has("stay")) {
+      sessionStorage.setItem("bp-stay-on-host", "1");
+    }
+    return sessionStorage.getItem("bp-stay-on-host") === "1";
+  } catch {
+    return false;
+  }
+}
+const host = window.location.hostname;
+if ((host.endsWith(".run.app") || host.endsWith(".vercel.app")) && !stayOnThisHost()) {
   window.location.replace(
     `https://${CANONICAL_HOST}${window.location.pathname}${window.location.search}${window.location.hash}`,
   );

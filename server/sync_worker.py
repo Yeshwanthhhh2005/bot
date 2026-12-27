@@ -87,40 +87,49 @@ async def _sync_document(pool, doc_id, source_url: str, sync_interval_hours: int
     await _scrape_and_process(doc_id, text)
 
 
-async def _sync_loop(pool) -> None:
-    """Main loop: find due documents and sync them.
-    Uses a PostgreSQL advisory lock so only one worker syncs at a time.
+async def run_sync_once(pool) -> int:
+    """Sync every document that is due, once. Returns how many were due.
+
+    Holds a PostgreSQL advisory lock so only one worker syncs at a time; returns
+    0 without doing anything when another worker holds it. Used by the loop
+    below and by the scheduled cron endpoint (server/routes/cron.py).
     """
+    async with pool.acquire() as conn:
+        locked = await conn.fetchval(
+            "SELECT pg_try_advisory_lock($1)", _ADVISORY_LOCK_ID
+        )
+        if not locked:
+            logger.debug("auto_sync: another worker holds the lock, skipping")
+            return 0
+        try:
+            rows = await conn.fetch(
+                """SELECT id, source_url, sync_interval_hours
+                   FROM documents
+                   WHERE sync_status IN ('scheduled', 'synced')
+                     AND next_sync_at IS NOT NULL
+                     AND next_sync_at <= NOW()
+                   LIMIT 20""",
+            )
+            if rows:
+                logger.info("auto_sync: %d document(s) due for sync", len(rows))
+                tasks = [
+                    _sync_document(pool, r["id"], r["source_url"], r["sync_interval_hours"])
+                    for r in rows
+                ]
+                await asyncio.gather(*tasks, return_exceptions=True)
+            return len(rows)
+        finally:
+            await conn.execute(
+                "SELECT pg_advisory_unlock($1)", _ADVISORY_LOCK_ID
+            )
+
+
+async def _sync_loop(pool) -> None:
+    """Main loop: find due documents and sync them every _POLL_INTERVAL."""
     while True:
         await asyncio.sleep(_POLL_INTERVAL)
         try:
-            async with pool.acquire() as conn:
-                locked = await conn.fetchval(
-                    "SELECT pg_try_advisory_lock($1)", _ADVISORY_LOCK_ID
-                )
-                if not locked:
-                    logger.debug("auto_sync: another worker holds the lock, skipping")
-                    continue
-                try:
-                    rows = await conn.fetch(
-                        """SELECT id, source_url, sync_interval_hours
-                           FROM documents
-                           WHERE sync_status IN ('scheduled', 'synced')
-                             AND next_sync_at IS NOT NULL
-                             AND next_sync_at <= NOW()
-                           LIMIT 20""",
-                    )
-                    if rows:
-                        logger.info("auto_sync: %d document(s) due for sync", len(rows))
-                        tasks = [
-                            _sync_document(pool, r["id"], r["source_url"], r["sync_interval_hours"])
-                            for r in rows
-                        ]
-                        await asyncio.gather(*tasks, return_exceptions=True)
-                finally:
-                    await conn.execute(
-                        "SELECT pg_advisory_unlock($1)", _ADVISORY_LOCK_ID
-                    )
+            await run_sync_once(pool)
         except Exception as e:
             logger.exception("auto_sync loop error: %s", e)
 
@@ -133,7 +142,7 @@ async def start_sync_loop(pool) -> None:
 
 # ── Stuck-document recovery worker ────────────────────────────────────────────
 
-async def _run_recovery(pool) -> None:
+async def _run_recovery(pool, *, inline: bool = False) -> None:
     """
     Find documents stuck in 'processing' or 'embedding' longer than the configured
     timeout and either re-queue them (reprocess_count < 3) or permanently fail them.
@@ -141,6 +150,10 @@ async def _run_recovery(pool) -> None:
     Uses the same resume logic as the /reprocess endpoint:
       - If some chunks were already embedded, call _embed_document_task to continue.
       - Otherwise call _process_document_task to restart parse → chunk → embed.
+
+    With ``inline=True`` the retries are awaited before returning instead of
+    being spawned as background tasks (for serverless hosts, where nothing is
+    guaranteed to run after the request ends).
     """
     from server.config import get_settings
     from server.routes.documents import _embed_document_task, _process_document_task
@@ -162,6 +175,7 @@ async def _run_recovery(pool) -> None:
 
     logger.info("recovery: found %d stuck document(s) (timeout=%dm)", len(rows), timeout_min)
 
+    inline_jobs: list = []
     for row in rows:
         doc_id = row["id"]
         filename = row["filename"]
@@ -216,15 +230,42 @@ async def _run_recovery(pool) -> None:
                     "recovery: resuming embedding at chunk %d for doc_id=%s",
                     already_embedded, doc_id,
                 )
-                asyncio.create_task(
-                    _embed_document_task(doc_id),
-                    name=f"recovery_embed_{doc_id}",
-                )
+                job = _embed_document_task(doc_id)
+                job_name = f"recovery_embed_{doc_id}"
             else:
-                asyncio.create_task(
-                    _process_document_task(doc_id),
-                    name=f"recovery_process_{doc_id}",
-                )
+                job = _process_document_task(doc_id)
+                job_name = f"recovery_process_{doc_id}"
+            if inline:
+                inline_jobs.append(job)
+            else:
+                asyncio.create_task(job, name=job_name)
+
+    if inline_jobs:
+        await asyncio.gather(*inline_jobs, return_exceptions=True)
+
+
+async def run_recovery_once(pool, *, inline: bool = False) -> bool:
+    """Run one recovery pass under the recovery advisory lock.
+
+    Returns False without doing anything when another worker holds the lock.
+    Advisory locks belong to the database session that took them, so the same
+    connection is held from lock to unlock (unlocking on a different pooled
+    connection would fail and leave the lock stuck).
+    """
+    async with pool.acquire() as lock_conn:
+        locked = await lock_conn.fetchval(
+            "SELECT pg_try_advisory_lock($1)", _RECOVERY_LOCK_ID
+        )
+        if not locked:
+            logger.debug("recovery: another worker holds the lock, skipping this cycle")
+            return False
+        try:
+            await _run_recovery(pool, inline=inline)
+        finally:
+            await lock_conn.execute(
+                "SELECT pg_advisory_unlock($1)", _RECOVERY_LOCK_ID
+            )
+    return True
 
 
 async def _recovery_loop(pool) -> None:
@@ -236,20 +277,7 @@ async def _recovery_loop(pool) -> None:
     while True:
         await asyncio.sleep(_RECOVERY_POLL_INTERVAL)
         try:
-            async with pool.acquire() as conn:
-                locked = await conn.fetchval(
-                    "SELECT pg_try_advisory_lock($1)", _RECOVERY_LOCK_ID
-                )
-            if not locked:
-                logger.debug("recovery: another worker holds the lock, skipping this cycle")
-                continue
-            try:
-                await _run_recovery(pool)
-            finally:
-                async with pool.acquire() as conn:
-                    await conn.execute(
-                        "SELECT pg_advisory_unlock($1)", _RECOVERY_LOCK_ID
-                    )
+            await run_recovery_once(pool)
         except Exception:
             logger.exception("recovery: unhandled error in recovery loop")
 

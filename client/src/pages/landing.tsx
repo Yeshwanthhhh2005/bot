@@ -603,7 +603,7 @@ export default function Landing() {
             <AccordionItem value="q2" className="border border-white/10 rounded-lg px-4 overflow-hidden">
               <AccordionTrigger className="hover:no-underline hover:text-primary transition-colors py-4 text-left text-sm sm:text-base">What file formats are supported?</AccordionTrigger>
               <AccordionContent className="text-muted-foreground text-sm sm:text-base pb-4">
-                PDF, DOCX, CSV, TXT, HTML, Excel, Markdown, and JSON. Each file can be up to 50 MB, and you can upload many files to build one knowledge base.
+                PDF, DOCX, CSV, TXT, HTML, Excel, Markdown, and JSON. Each file can be up to 4 MB, and you can upload many files to build one knowledge base.
               </AccordionContent>
             </AccordionItem>
             <AccordionItem value="q3" className="border border-white/10 rounded-lg px-4 overflow-hidden">

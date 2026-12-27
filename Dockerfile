@@ -4,17 +4,17 @@ FROM node:20-alpine AS frontend
 
 WORKDIR /app
 
-# Vite inlines VITE_* at build time. Pass real values via --build-arg in CI.
-# Empty defaults are deliberate so missing args fail fast (Supabase config
-# becomes obviously empty in the bundle).
-ARG VITE_SUPABASE_URL=""
-ARG VITE_SUPABASE_ANON_KEY=""
-ARG VITE_API_BASE_URL=""
-ARG VITE_RELEASE=""
-ENV VITE_SUPABASE_URL=$VITE_SUPABASE_URL \
-    VITE_SUPABASE_ANON_KEY=$VITE_SUPABASE_ANON_KEY \
-    VITE_API_BASE_URL=$VITE_API_BASE_URL \
-    VITE_RELEASE=$VITE_RELEASE
+# Vite inlines VITE_* at build time. CI can pass them with --build-arg; any
+# that are not passed fall back to the public defaults in client-build.env
+# (sourced in the build step below). That fallback is what Vercel builds use,
+# since Vercel does not document passing build args to a Dockerfile.
+# The ARGs have no default on purpose: an unset ARG is absent from the build
+# environment, so the fallback can tell "not passed" from "passed".
+ARG VITE_SUPABASE_URL
+ARG VITE_SUPABASE_ANON_KEY
+ARG VITE_API_BASE_URL
+ARG VITE_RELEASE
+ARG VITE_UPLOAD_MAX_MB
 
 # Install deps first (cached layer).
 # Use --include=dev explicitly: vite and the React plugin are devDependencies,
@@ -35,8 +35,10 @@ COPY vite.config.ts tsconfig.json components.json postcss.config.js ./
 COPY vite-plugin-meta-images.ts ./
 # Build orchestrator + SSR prerender of public marketing routes (best-effort).
 COPY scripts/build.mjs scripts/vite.ssr.config.mjs scripts/prerender.mjs ./scripts/
+# Public (non-secret) defaults for the VITE_* values above.
+COPY client-build.env ./
 
-RUN npm run build
+RUN set -a && . ./client-build.env && set +a && npm run build
 
 
 # ── Stage 2: Python backend ───────────────────────────────────────────────────
@@ -74,7 +76,10 @@ COPY --from=frontend --chown=app:app /app/dist/public ./dist/public
 # Writable uploads dir (override via volume in prod; for ephemeral dev only).
 RUN mkdir -p /app/uploads && chown -R app:app /app/uploads
 
-# Runtime config
+# Runtime config. PORT is 5000 here; hosts that route to a different port
+# override it (Cloud Run: --port 5000; Vercel: set PORT=5000 in the project's
+# environment variables, since Vercel routes to port 80 unless PORT is set and
+# the non-root user below cannot bind port 80).
 ENV SERVE_STATIC=true \
     ENVIRONMENT=production \
     HOST=0.0.0.0 \
@@ -88,7 +93,7 @@ EXPOSE 5000
 # Liveness probe — orchestrators (Docker Swarm, ECS, plain `docker run`)
 # will mark the container unhealthy after 3 consecutive failures.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
-    CMD curl --fail --silent http://127.0.0.1:5000/health || exit 1
+    CMD curl --fail --silent "http://127.0.0.1:${PORT:-5000}/health" || exit 1
 
 USER app
 
@@ -100,4 +105,4 @@ USER app
 # the rate limiter — we therefore require the operator to set
 # FORWARDED_ALLOW_IPS explicitly (matches the TRUSTED_PROXIES env var used
 # by the in-process middleware). Default empty = trust no proxies.
-CMD ["sh", "-c", "uvicorn server.main:app --host 0.0.0.0 --port 5000 --workers ${WEB_CONCURRENCY:-2} --limit-concurrency 200 --proxy-headers --forwarded-allow-ips \"${FORWARDED_ALLOW_IPS:-127.0.0.1}\""]
+CMD ["sh", "-c", "uvicorn server.main:app --host 0.0.0.0 --port ${PORT:-5000} --workers ${WEB_CONCURRENCY:-2} --limit-concurrency 200 --proxy-headers --forwarded-allow-ips \"${FORWARDED_ALLOW_IPS:-127.0.0.1}\""]

@@ -1,0 +1,2 @@
+# The Docker build sources this file with sh, which breaks on CRLF line endings.
+client-build.env text eol=lf
